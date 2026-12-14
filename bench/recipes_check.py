@@ -58,35 +58,37 @@ def videos(query):
     return res
 
 
-# ---------------------------------------------------------------- footage: a CC0 clip where Apple Vision finds a person in most frames
+# ---------------------------------------------------------------- footage: a CC0 photo of a person (the one the tracking check used), made into
+# a 6 s slow push-in at 30 fps. Commons video search hit rate limits and returned unsuitable clips, so one known file is fetched instead.
 src = None
-tried = []
-for q in ["woman walking", "man walking", "person dancing", "woman hair wind", "girl running", "people talking", "man talking"]:
-    for v in videos(q):
-        if v["title"] in tried:
+TITLES = ["File:Cosplayer of Ai Asato giving heart hand gesture 20200823a.jpg", "File:Dr Prash Ladva.jpg"]
+for title in TITLES:
+    try:
+        q = urllib.parse.urlencode({"action": "query", "titles": title, "prop": "imageinfo", "iiprop": "url|extmetadata|size", "iiurlwidth": 1920, "format": "json"})
+        pg = next(iter(json.loads(get("https://commons.wikimedia.org/w/api.php?" + q))["query"]["pages"].values()))
+        ii = pg["imageinfo"][0]
+        lic = ii["extmetadata"].get("LicenseShortName", {}).get("value", "").strip()
+        if lic.upper() not in ("CC0", "PUBLIC DOMAIN"):
+            print("skip", title, lic)
             continue
-        tried.append(v["title"])
-        try:
-            raw = out / "raw.bin"
-            raw.write_bytes(get(v["url"]))
-            cand = out / "cand.mp4"
-            ff("-i", raw, "-t", 6, "-vf", "scale=1280:-2,fps=30", "-an", "-c:v", "libx264", "-crf", 16, "-pix_fmt", "yuv420p", cand)
-            hits = 0
-            for t in (0.5, 2.5, 4.5):
-                ff("-ss", t, "-i", cand, "-frames:v", 1, out / "probe.png")
-                j = json.loads(subprocess.run([av, "mask", str(out / "probe.png"), str(out / "probe_m.png")], capture_output=True, text=True).stdout or "{}")
-                hits += bool(j.get("subjects"))
-            print("candidate", v["title"], v["license"], "subject in", hits, "of 3")
-            if hits == 3:
-                src = {**v, "file": str(out / "source.mp4")}
-                cand.rename(out / "source.mp4")
-                break
-        except Exception as e:  # noqa: BLE001
-            print("skip", v["title"], str(e)[:120])
-        if len(tried) > 25:
+        img = out / "photo.jpg"
+        img.write_bytes(get(ii["thumburl"]))
+        cand = out / "cand.mp4"
+        ff("-loop", 1, "-i", img, "-t", 6, "-vf", "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,zoompan=z='1+0.12*on/180':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1280x720:fps=30",
+           "-c:v", "libx264", "-crf", 16, "-pix_fmt", "yuv420p", cand)
+        hits = 0
+        for tt in (0.5, 2.5, 4.5):
+            ff("-ss", tt, "-i", cand, "-frames:v", 1, out / "probe.png")
+            j = json.loads(subprocess.run([av, "mask", str(out / "probe.png"), str(out / "probe_m.png")], capture_output=True, text=True).stdout or "{}")
+            hits += bool(j.get("subjects"))
+        print("candidate", title, lic, "subject in", hits, "of 3")
+        if hits == 3:
+            src = {"title": title, "page": ii["descriptionurl"], "license": lic, "w": 1280, "h": 720, "file": str(out / "source.mp4"),
+                   "note": "still photo made into a 6 s push-in"}
+            cand.rename(out / "source.mp4")
             break
-    if src:
-        break
+    except Exception as e:  # noqa: BLE001
+        print("skip", title, str(e)[:160])
 R["source"] = src and {k: src[k] for k in ("title", "page", "license", "w", "h")}
 if not src:
     print("RESULT " + json.dumps(R))
