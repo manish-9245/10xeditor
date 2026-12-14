@@ -2037,6 +2037,62 @@ def audio_fx(project: str, clip: str, preset: str) -> dict:
     return {"audio_clips": n, "preset": preset}
 
 
+STEMS_VENV = Path(os.environ.get("TENX_HOME", Path.home() / ".10xeditor")) / "stems-venv"
+_STEMS = ("vocals", "instrumental", "drums", "bass", "other")
+
+
+@mcp.tool()
+def separate_audio(project: str, asset: str, stems: list[str] | None = None, model: str = "htdemucs") -> dict:
+    """Split the sound of an audio or video asset into stems with a local model (Demucs, no key, runs on this machine) and add each stem as a new
+    audio asset. stems: any of vocals, instrumental (the source minus the vocals, so the two always add back to the original), drums, bass, other; default ["vocals", "instrumental"].
+    Use it to pull a vocal out of a song, drop background music under speech, or keep only the instrumental. Max 10 minutes of audio per call.
+    Needs the optional stems install (about 2 GB): run `10x repair --stems` once."""
+    stems = list(dict.fromkeys(stems or ["vocals", "instrumental"]))
+    bad = [x for x in stems if x not in _STEMS]
+    if bad or not stems:
+        raise ValueError(f"stems: any of {', '.join(_STEMS)}; got {bad or 'nothing'}")
+    if not re.fullmatch(r"[a-z0-9_]{1,32}", model):
+        raise ValueError("model must be a Demucs model name such as htdemucs")
+    py = STEMS_VENV / "bin" / "python"
+    if not py.exists() or run([str(py), "-c", "import demucs, torch"], 120).returncode:
+        raise RuntimeError("stem separation is not installed. run: 10x repair --stems")
+    p = load(project)
+    a = p["assets"].get(asset) or (_ for _ in ()).throw(ValueError(f"unknown asset {asset}"))
+    if a["kind"] == "image" or (a["kind"] == "video" and not a.get("has_audio")):
+        raise ValueError(f"{asset} ({a['name']}) has no sound to separate")
+    if a["dur"] > 600:
+        raise ValueError(f"{a['name']} is {round(a['dur'] / 60, 1)} min; the limit is 10 min. Trim it first (export a section) and separate that.")
+    out = pdir(project) / "stems" / f"{asset}-{model}"
+    out.mkdir(parents=True, exist_ok=True)
+    raw = out / "in.f32"
+    r = run([exe("ffmpeg"), "-v", "error", "-y", "-i", a["path"], "-vn", "-ac", "2", "-ar", "44100", "-f", "f32le", str(raw)], 600)
+    if r.returncode or not raw.exists():
+        raise ValueError(f"could not decode the sound of {a['name']}: {r.stderr.strip()[-300:]}")
+    t0 = _time.time()
+    r = run([str(py), str(Path(__file__).with_name("stems.py")), str(raw), "2", "44100", str(out), model, ",".join(stems)], 3600)
+    took = _time.time() - t0
+    if r.returncode:
+        msg = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+        if "No such file" in msg or "ModuleNotFoundError" in msg:
+            msg += ". run: 10x repair --stems"
+        raise RuntimeError(f"stem separation failed: {msg[:400]}")
+    info = json.loads(r.stdout.strip().splitlines()[-1])
+    made = {}
+    for name, f in info["stems"].items():
+        wav = out / f"{name}.wav"
+        r = run([exe("ffmpeg"), "-v", "error", "-y", "-f", "f32le", "-ar", "44100", "-ac", "2", "-i", f, "-c:a", "pcm_s24le", str(wav)], 600)
+        Path(f).unlink(missing_ok=True)
+        if r.returncode:
+            raise RuntimeError(f"could not write the {name} stem: {r.stderr.strip()[-300:]}")
+        aid = _ingest(p, str(wav), f"{Path(a['name']).stem} ({name})")
+        made[name] = {"asset": aid, "dur": p["assets"][aid]["dur"]}
+    raw.unlink(missing_ok=True)
+    save(p)
+    mins = max(a["dur"] / 60, 1e-6)
+    return {"stems": made, "source_dur": a["dur"], "model": info["model"], "device": info["device"],
+            "seconds_per_minute_of_audio": round(took / mins, 1), "note": "Add a stem with add_clip like any audio asset; the source is unchanged."}
+
+
 @mcp.tool()
 def apply_lut(project: str, clip: str, cube_path: str) -> dict:
     """Apply a .cube colour LUT (film looks) to a video clip."""

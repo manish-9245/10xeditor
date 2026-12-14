@@ -67,7 +67,7 @@ Built and tested on real files. "Tested" means run and the output checked; where
 | 6 | Shot ranking | Built: `rank_shots` | 12 real clips ranked in 3.3 s; the group shot with 5 faces came first. Scores are an aesthetics model, not taste. |
 | 7 | Cut-outs | Built: `apple_cutout` | Clean car cut-out; text-behind-subject composite rendered through the real tools. |
 | 8 | HTML bridge | Built: `hf_overlay` | A 4 s HyperFrames overlay rendered to a transparent MOV in 7.6 s and placed. Needs internet (GSAP from a CDN) and Chrome. |
-| 9 | Voice isolation / stems | Not built | `audio_fx` denoise and eq_voice presets exist. True stem separation is not wired in. |
+| 9 | Voice isolation / stems | Built: `separate_audio` (optional install) | Demucs htdemucs in its own venv (`10x repair --stems`). Pipeline tested on Linux CPU with an untrained model of the same shape (the weights host was unreachable there): durations match and vocals + instrumental null to -115 dB. Separation quality and Apple Silicon speed still need a run with the real weights. |
 | 10 | Multi-cam sync | Built: `sync_offset` | Known offsets of -2.0 s and +3.5 s recovered exactly; unrelated audio scored 3 sigma against 34 for real matches (confidence 0). It returns an offset; placing the second camera is a manual `add_clip`. |
 | 11 | Colour match | Built: `match_color` | Brightness, contrast and saturation adjusted toward a reference photo. A simple three-number match, not a full grade transfer. |
 | 12 | AI music with vocals | Not built | |
