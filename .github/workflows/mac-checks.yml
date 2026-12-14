@@ -5,6 +5,7 @@ on:
     branches: [claude/mac-checks]
 jobs:
   tracking:
+    if: contains(github.event.head_commit.message, '[tracking]')
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -22,3 +23,24 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: tracking, path: "out/*.jpg"}
+  fx:
+    if: contains(github.event.head_commit.message, '[fx]')
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: ci}
+      - uses: actions/checkout@v4
+        with: {ref: fix/9-verify-transitions, path: app}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: brew install ffmpeg mlt >/dev/null && melt -version | head -1
+      - run: |
+          curl -fsSL -o ec.zip https://github.com/storytold/effectcraft/releases/download/v0.26.0/effectcraft-cli-0.26.0-macos-universal.zip
+          [ "$(shasum -a 256 ec.zip | awk '{print $1}')" = 07bab56824ada3801cefee396beb901b275196fcbe9da80dc967744dc1703a90 ]
+          unzip -qo ec.zip -d ecx && cp ecx/*/effectcraft-cli ./effectcraft-cli && chmod +x effectcraft-cli && ./effectcraft-cli --version
+          python -m venv v && v/bin/pip install -q -r app/requirements.txt
+          EFFECTCRAFT_BIN="$PWD/effectcraft-cli" v/bin/python ci/bench/fx_check.py "$PWD/app" "$PWD/out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: fx, path: "out/*.jpg"}
