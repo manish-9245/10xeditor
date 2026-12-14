@@ -23,7 +23,35 @@ t 3-all          "bash /tmp/tenx-src/install.sh --all --yes"
 touch /tmp/tenx-marker; sleep 1
 t 4-second-run   "bash /tmp/tenx-src/install.sh --all --yes"
 t 5-doctor       "10x doctor"
-t 6-mcp-list     "cd /tmp && claude mcp list"
+# claude mcp list only checks servers in a folder the user trusted (normally answered in claude's first-run prompt);
+# record that answer for the folder the check runs in, the way the prompt would.
+as "mkdir -p ~/work && python3 - <<'PY'
+import json, os
+p = os.path.expanduser('~/.claude.json')
+d = json.load(open(p)) if os.path.exists(p) else {}
+d.setdefault('projects', {}).setdefault(os.path.realpath(os.path.expanduser('~/work')), {})['hasTrustDialogAccepted'] = True
+json.dump(d, open(p, 'w'))
+PY"
+t 6-mcp-list     "cd ~/work && claude mcp list"
+cat > /tmp/handshake.py <<'PY'
+import asyncio, json, subprocess, sys
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+async def main(name):
+    out = subprocess.run(["claude", "mcp", "get", name], capture_output=True, text=True).stdout
+    cmd = next(l.split(":", 1)[1].strip() for l in out.splitlines() if l.strip().startswith("Command:"))
+    args = next((l.split(":", 1)[1].strip() for l in out.splitlines() if l.strip().startswith("Args:")), "").split()
+    async with stdio_client(StdioServerParameters(command=cmd, args=args)) as (r, w):
+        async with ClientSession(r, w) as s:
+            await s.initialize()
+            tools = (await s.list_tools()).tools
+            print(json.dumps({"server": name, "tools": len(tools)}))
+for n in sys.argv[1:]:
+    asyncio.run(main(n))
+PY
+chmod a+r /tmp/handshake.py
+t 6b-handshake   "cd ~/work && ~/.10xeditor/venv/bin/python /tmp/handshake.py kdenlive-pro garageband-pro"
 t 7-live-site    "curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | bash -s -- --dry-run"
 echo; echo "== files changed by the second run"; as "cd ~ && find .10xeditor .claude .local claude-animation-skills rea-video -newer /tmp/tenx-marker -type f 2>/dev/null | grep -v '/__pycache__/' | head -40" | clean
+echo "== second run, lines that did something instead of finding it installed:"; grep "✓\|!" "$L/4-second-run.txt" | grep -v "already\|Darwin\|python \|Kdenlive\|fluidsynth\|GarageBand\|git$\|Claude Code\|local checkout\|on your PATH\|All good\|soundfont" || echo none
 echo "== personal paths left in logs:"; grep -rlE "/Users/[A-Za-z0-9._-]+" "$L" || echo none
