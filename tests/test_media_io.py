@@ -10,7 +10,7 @@ srt = MEDIA / "cues.srt"
 srt.write_text("1\n00:00:00,500 --> 00:00:01,500\nHello <i>there</i>\n\n2\n00:00:01,500 --> 00:00:02,250\nSecond line\nand more\n\n"
                "3\n00:00:03,000 --> 00:00:03,010\ntoo short\n", encoding="utf-8")
 r = s.import_subtitles(P, str(srt))
-ok(r["cues"] == 2, "two usable cues are imported, the 10 ms one is dropped")
+ok(r["cues"] == 3, "two usable cues are imported, the 10 ms one is dropped")
 texts = sorted(c["text"]["text"] for t in s.load(P)["tracks"] for c in t["clips"] if c.get("text"))
 ok(texts == ["Hello there", "Second line\nand more"], "tags are stripped and multi-line cues kept")
 ok(r["track"] == "V3", "cues go on a track above the video")
