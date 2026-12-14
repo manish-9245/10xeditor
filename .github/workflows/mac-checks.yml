@@ -4,20 +4,21 @@ on:
   push:
     branches: [claude/mac-checks]
 jobs:
-  judge:
+  tracking:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with: {ref: fix/12-judge-music}
+        with: {path: ci}
+      - uses: actions/checkout@v4
+        with: {ref: fix/10-tracking, path: app}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: brew install ffmpeg fluid-synth >/dev/null
+      - run: brew install ffmpeg mlt >/dev/null && which melt && melt -version | head -1
       - run: |
-          python -m venv app && app/bin/pip install -q -r requirements.txt
-          mkdir -p home/models
-          python -m venv home/judge-venv && home/judge-venv/bin/pip install -q -r requirements-judge.txt
-          curl -fsSL -o home/models/audiobox-aesthetics.pt https://dl.fbaipublicfiles.com/audiobox-aesthetics/checkpoint.pt
-          ls -l home/models; shasum -a 256 home/models/audiobox-aesthetics.pt; du -sh home/judge-venv
-          curl -fsSL -o gu.sf2 https://github.com/mrbumpy409/GeneralUser-GS/raw/main/GeneralUser-GS.sf2
-          JUDGE_TENX_HOME="$PWD/home" GBPRO_SOUNDFONT="$PWD/gu.sf2" /usr/bin/time -p app/bin/python tests/test_judge.py
+          SDKROOT="$(xcrun --show-sdk-path)" /usr/bin/swiftc -O -swift-version 5 app/mcp/kdenlive-pro/apple/main.swift -o av && ./av avail
+          python -m venv v && v/bin/pip install -q -r app/requirements.txt
+          v/bin/python ci/bench/track_check.py "$PWD/app" "$PWD/av" "$PWD/out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: tracking, path: "out/*.jpg"}
