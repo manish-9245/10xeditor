@@ -100,7 +100,12 @@ for c in v1:
     e = 2.6 + s.secs(p, c["start"])
     ok(abs(s.secs(p, c["in"]) - (e - got[c["asset"]])) <= 1 / 30 + 1e-6, f"{c['id']} source in matches its event time")
 hidden = [t for t in p["tracks"] if t.get("hidden")]
-ok(len(hidden) == 3 and all(t["kind"] == "video" and len(t["clips"]) == 1 for t in hidden), "each synced angle is kept whole on its own hidden track")
+ok(len(hidden) == 3 and all(t["kind"] == "video" and len(t["clips"]) == 1 for t in hidden), "each synced angle is on its own hidden track")
+ok([t["name"] for t in hidden] == r["hidden_tracks"]["tracks"], "the reply names the hidden tracks")
+for t in hidden:
+    h = t["clips"][0]
+    ok(h["start"] == 0 and h["dur"] == v1[-1]["start"] + v1[-1]["dur"] and abs(s.secs(p, h["in"]) - (2.6 - got[h["asset"]])) <= 1 / 30 + 1e-6,
+       f"{t['name']} covers the whole shared window from the right source point")
 ok(r["audio"]["track"] == "A1" and r["audio"]["from"] == A["cam_a"], "the reference sound is the audio bed")
 bed = s.find_clip(p, r["audio"]["clip"])[1]
 ok(abs(s.secs(p, bed["in"]) - 2.6) <= 1 / 30 + 1e-6 and bed["start"] == 0, "audio bed starts at the shared window")
@@ -142,7 +147,24 @@ r2 = s.multicam(P2, [B["cam_a"], B["cam_b"], B["cam_c"]], switch="manual",
 ok([(c["at_s"], c["angle"]) for c in r2["cuts"]] == [(0.0, 2), (2.0, 0), (5.0, 1), (6.6, 2)], f"manual cuts kept: {r2['cuts']}")
 why = {d["at_s"]: d["why"] for d in r2["dropped_cuts"]}
 ok("min_shot_s" in why.get(2.5, "") and "min_shot_s" in why.get(5.5, "") and "outside" in why.get(30, ""), f"too-close and out-of-range cuts are dropped with a reason: {r2['dropped_cuts']}")
+p2 = s.load(P2)
+v1b = sorted(next(t for t in p2["tracks"] if t["name"] == "V1")["clips"], key=lambda c: c["start"])
+ok([(round(s.secs(p2, c["start"]), 2), c["asset"]) for c in v1b] == [(c["at_s"], c["asset"]) for c in r2["cuts"]], "the saved V1 matches the manual cuts")
 raises(s.multicam, "mc2", [B["cam_a"], B["cam_b"]], switch="manual", start_s=60, contains="cuts=")
+raises(s.multicam, "mc2", [B["cam_a"], B["cam_b"]], start_s=-1, contains="start_s")
+raises(s.multicam, "mc2", [B["cam_a"], B["cam_b"]], start_s=60, dur_s=0, contains="dur_s")
+
+# ---- a rejected angle before the others, a negative first cut, and a short event
+P3 = "mc3"
+s.new_project(P3, width=320, height=180, fps="30/1")
+C = {k: s.ingest(P3, files[k])["asset"] for k in ("cam_a", "stray", "cam_b", "cam_c")}
+order = [C["cam_a"], C["stray"], C["cam_b"], C["cam_c"]]
+r3 = s.multicam(P3, order, switch="manual", dur_s=6, cuts=[{"at_s": -1, "angle": 2}, {"at_s": 3, "angle": 3}])
+ok([(c["at_s"], c["angle"], c["asset"]) for c in r3["cuts"]] == [(0.0, 2, C["cam_b"]), (3.0, 3, C["cam_c"])],
+   f"cut angles index the assets list even with a rejected angle before them, and V1 starts at 0: {r3['cuts']}")
+ok(any(d["at_s"] == -1 for d in r3["dropped_cuts"]), "the negative cut is dropped with a reason")
+r4 = s.multicam(P3, order, switch="beats", start_s=20, dur_s=2)
+ok(len(r4["cuts"]) == 1 and r4["cuts"][0]["angle"] == 0, f"a 2 s event is one shot, no beat analysis: {r4['cuts']}")
 raises(s.multicam, "mc2", [B["cam_a"], B["cam_b"]], switch="manual", start_s=60, cuts=[{"at_s": 0, "angle": 5}], contains="not one of the synced angles")
 
 print(f"multicam OK ({N} assertions)")

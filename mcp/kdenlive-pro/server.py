@@ -4512,8 +4512,9 @@ def multicam(project: str, assets: list[str], switch: str = "beats", cuts: list[
     assets = asset ids, the first is the reference (its sound becomes the audio bed on an audio track). Angles that do not sync with confidence >= 0.5
     are rejected and listed. switch = "beats" (cut on the beat of the reference audio, rotating angles) | "manual" (cuts=[{"at_s": 0, "angle": 0},
     {"at_s": 4.2, "angle": 2}, ...], at_s counted from start_s, angle = index into assets) | "speaker" (needs speaker detection, not available yet).
-    No shot is shorter than min_shot_s. Every synced angle is also kept whole on its own hidden track above V1, so you can re-cut later by
-    moving or splitting V1 clips. Covers only the time all accepted angles share; dur_s limits it further."""
+    No shot is shorter than min_shot_s; an event shorter than 3 s is one shot (too short to find a beat). Each synced angle is also laid on its own
+    hidden track above V1, trimmed to the same shared window, so you can re-cut later by moving or splitting V1 clips. Covers only the time all
+    accepted angles share; dur_s limits it further. Returned cut angles are indexes into assets."""
     if switch not in ("beats", "manual", "speaker"):
         raise ValueError('switch: "beats" | "manual" | "speaker"')
     if switch == "speaker":
@@ -4522,6 +4523,10 @@ def multicam(project: str, assets: list[str], switch: str = "beats", cuts: list[
         raise ValueError("give at least two angles (asset ids)")
     if min_shot_s <= 0:
         raise ValueError("min_shot_s must be > 0")
+    if start_s < 0:
+        raise ValueError("start_s must be >= 0")
+    if dur_s is not None and dur_s <= 0:
+        raise ValueError("dur_s must be > 0 (or leave it out for the whole shared time)")
     p = load(project)
     A = []
     for aid in assets:
@@ -4543,7 +4548,7 @@ def multicam(project: str, assets: list[str], switch: str = "beats", cuts: list[
     # event time e: the reference starts at e=0, angle i covers [offset_i, offset_i + dur_i]
     e0 = max(x["offset_s"] for x in angles)
     e1 = min(x["offset_s"] + p["assets"][x["asset"]]["dur"] for x in angles)
-    if dur_s:
+    if dur_s is not None:
         e1 = min(e1, e0 + dur_s)
     if e1 - e0 < min_shot_s:
         raise ValueError(f"the angles share only {round(max(0, e1 - e0), 2)}s, less than min_shot_s")
@@ -4559,11 +4564,16 @@ def multicam(project: str, assets: list[str], switch: str = "beats", cuts: list[
             if k is None:
                 raise ValueError(f"cut at {c['at_s']}s: angle {ang} is not one of the synced angles")
             want.append((float(c["at_s"]), k))
+        for at, _ in want:
+            if at < 0:
+                dropped.append({"at_s": at, "why": "outside the shared time"})
+        lead = want[0][1]
+        want = [w for w in want if w[0] >= 0]
         if not want or want[0][0] > 0:
-            want.insert(0, (0.0, want[0][1] if want else 0))
+            want.insert(0, (0.0, lead))
         plan = []
         for at, k in want:
-            if at < 0 or at >= span:
+            if at >= span:
                 dropped.append({"at_s": at, "why": "outside the shared time"})
             elif plan and plan[-1][1] == k:
                 continue
@@ -4571,6 +4581,8 @@ def multicam(project: str, assets: list[str], switch: str = "beats", cuts: list[
                 dropped.append({"at_s": at, "why": f"closer than min_shot_s ({min_shot_s}s)"})
             else:
                 plan.append((at, k))
+    elif span < 3:
+        plan, dropped = [(0.0, 0)], []
     else:
         bt = _beats(p["assets"][A[0]]["path"], e0, span)["beats_s"]
         plan = [(t - e0, k) for t, k in _mc_cuts_beats(bt, e0, e1, len(angles), min_shot_s)]
@@ -4599,9 +4611,10 @@ def multicam(project: str, assets: list[str], switch: str = "beats", cuts: list[
         an += 1
     bed = place(p, ensure_track(p, f"A{an}"), {"asset": A[0], "in": frames(p, e0), "dur": edges[-1], "start": T0, "filters": [], "multicam": grp})
     save(p)
-    return {"angles": angles, "rejected": rejected, "cuts": [{"at_s": round(start_s + secs(p, f), 3), "angle": k, "asset": angles[k]["asset"]} for (_, k), f in zip(plan, edges)],
+    return {"angles": angles, "rejected": rejected, "cuts": [{"at_s": round(start_s + secs(p, f), 3), "angle": A.index(angles[k]["asset"]), "asset": angles[k]["asset"]} for (_, k), f in zip(plan, edges)],
             "dropped_cuts": dropped, "v1_clips": made, "audio": {"clip": bed["id"], "track": f"A{an}", "from": A[0]},
-            "range_s": [round(start_s, 3), round(start_s + secs(p, edges[-1]), 3)], "event_window_s": [round(e0, 3), round(e1, 3)]}
+            "range_s": [round(start_s, 3), round(start_s + secs(p, edges[-1]), 3)], "event_window_s": [round(e0, 3), round(e1, 3)],
+            "hidden_tracks": {"tracks": [x["track"] for x in angles], "cover": "the shared window only, same range as V1"}}
 
 
 def main():

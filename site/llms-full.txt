@@ -116,6 +116,7 @@ YouTube (official API key optional, yt-dlp download), NASA, Wikimedia Commons, I
 - `highlight_reel`: One call:
 - `cut_by_text`: Edit video by editing its transcript:
 - `sync_offset`: How far `other` is shifted from `ref`, found by matching their audio (works for two cameras or a camera + a separate recorder filming the same event).
+- `multicam`: Multi-camera edit of one event. Syncs every angle to the first by audio (angles below 0.5 confidence are rejected), cuts V1 between them and puts the first angle's sound on an audio track. `switch="beats"` cuts on the beat, rotating angles; `switch="manual"` takes `cuts=[{"at_s": 0, "angle": 0}, {"at_s": 4.2, "angle": 2}]` (seconds from `start_s`, angle = index into `assets`). No shot is shorter than `min_shot_s`; each angle also sits on a hidden track for re-cutting.
 - `match_color`: Make a clip's look match a reference shot (a photo, or a frame of a video):
 - `hf_overlay`: Render an HTML/CSS/GSAP motion graphic with HyperFrames into a TRANSPARENT clip and place it on the timeline.
 
