@@ -10,7 +10,9 @@ xattr -dr com.apple.quarantine "$K" 2>/dev/null
 echo "== version: $(defaults read "$K/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null)"
 echo "== kdenlive --help:"; T 30 "$M/kdenlive" --help 2>&1 | head -40
 echo "== strings: dbus object paths and revert"; strings "$M/kdenlive" | grep -E "^/[A-Za-z]+(/|$)|org\.kde\.kdenlive|file_revert|MainWindow_1|reloadProject|slotRevert" | sort -u | head -30
-eval "$(dbus-daemon --session --fork --print-address=1 --print-pid=1 | awk 'NR==1{print "export DBUS_SESSION_BUS_ADDRESS="$0} NR==2{print "DBUSPID="$0}')"
+# Homebrew's session config listens on launchd's socket, which a CI shell does not have: give it a plain socket instead
+eval "$(dbus-daemon --session --address="unix:path=$O/bus" --nofork --print-address=1 --print-pid=1 >"$O/bus.txt" 2>"$O/bus.err" & sleep 3; awk 'NR==1{print "export DBUS_SESSION_BUS_ADDRESS="$0} NR==2{print "DBUSPID="$0}' "$O/bus.txt")"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$O/bus}"; cat "$O/bus.err" 2>/dev/null | head -3
 echo "== bus: $DBUS_SESSION_BUS_ADDRESS"
 python3 -m venv v >/dev/null && v/bin/pip install -q -r "$APP/requirements.txt"
 export KDENLIVE_PRO_ROOT="$O/projects" TENX_HOME="$O/tenx"; mkdir -p "$TENX_HOME"
