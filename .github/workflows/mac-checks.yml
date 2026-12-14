@@ -57,3 +57,22 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: installer, path: "/tmp/tenx-logs/*"}
+  recipes:
+    if: contains(github.event.head_commit.message, '[recipes]')
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: ci}
+      - uses: actions/checkout@v4
+        with: {ref: fix/8-verify-recipes, path: app}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: brew install ffmpeg mlt >/dev/null && melt -version | head -1
+      - run: |
+          SDKROOT="$(xcrun --show-sdk-path)" /usr/bin/swiftc -O -swift-version 5 app/mcp/kdenlive-pro/apple/main.swift -o av && ./av avail
+          python -m venv v && v/bin/pip install -q -r app/requirements.txt
+          v/bin/python ci/bench/recipes_check.py "$PWD/app" "$PWD/av" "$PWD/out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: recipes, path: "out/*.jpg"}
