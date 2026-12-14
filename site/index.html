@@ -164,6 +164,17 @@ h2{font-size:clamp(30px,4.4vw,52px);letter-spacing:-.035em;line-height:1.05;marg
 .st.v{border-left:3px solid var(--lime)}.st.a{border-left:3px solid var(--mag)}.st.l{border-left:3px solid var(--cy)}.st.d{border-left:3px solid var(--am)}
 .legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:10px;font-size:12px;color:var(--mu)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+/* media */
+.med{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:38px}
+@media(max-width:900px){.med{grid-template-columns:1fr}}
+.mc{border:1px solid var(--line);border-radius:var(--r);padding:26px;background:linear-gradient(180deg,var(--s1),#0c0c13);position:relative;overflow:hidden}
+.mc:before{content:"";position:absolute;right:-50px;top:-50px;width:170px;height:170px;border-radius:50%;filter:blur(46px);opacity:.3;background:var(--c)}
+.mc .em{font-size:30px;margin-bottom:10px;display:block}
+.mc h3{font-size:21px;letter-spacing:-.03em;margin-bottom:6px}
+.mc p{color:#b3b3c6;font-size:14.5px}
+.mc .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.mc .tags span{font:11.5px var(--mono);padding:4px 8px;border-radius:7px;background:#0b0b11;border:1px solid var(--line);color:#c7c7d8}
+.mc code.q{display:block;margin-top:14px;font:12px/1.5 var(--mono);color:var(--cy);background:#08080d;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 /* toolbox */
 .bento{display:grid;grid-template-columns:repeat(6,1fr);gap:14px;margin-top:40px}
 .bt{border:1px solid var(--line);border-radius:var(--r);padding:22px;background:var(--s1);position:relative;overflow:hidden;transition:.25s}
@@ -229,7 +240,7 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
 
 <nav><div class="wrap">
   <a class="logo" href="#top"><svg viewBox="0 0 64 64"><path d="M36 4 14 36h15l-4 24 25-34H35z" fill="#d4ff3a"/></svg>10<b>x</b>editor</a>
-  <div class="links"><a href="#install">Install</a><a href="#flows">Flows</a><a href="#lights">Lights</a><a href="#toolbox">Toolbox</a><a href="#status">Honest status</a>
+  <div class="links"><a href="#install">Install</a><a href="#flows">Flows</a><a href="#lights">Lights</a><a href="#media">Media</a><a href="#toolbox">Toolbox</a><a href="#status">Honest status</a>
   <a class="btn" href="https://github.com/manish-9245/10xeditor" target="_blank" rel="noopener">★ GitHub</a></div>
 </div></nav>
 
@@ -471,6 +482,21 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
  </div>
 </div></section>
 
+<section id="media"><div class="wrap">
+ <div class="eyebrow reveal">Media</div>
+ <h2 class="reveal">Songs, clips and memes, found and dropped in</h2>
+ <p class="sec-lede reveal">Ask in plain English. Claude searches, downloads into your project and logs the source of every file.</p>
+ <div class="med reveal">
+  <div class="mc" style="--c:var(--mag)"><span class="em">▶</span><h3>YouTube songs & videos</h3><p>Search with the official API (or keyless fallback), then download the audio as mp3 or the video up to 1080p with <b>yt-dlp</b>. Find a reference reel's original song, grab a track, pull a clip. Placed straight on the timeline.</p>
+   <div class="tags"><span>search</span><span>mp3 audio</span><span>mp4 up to 1080p</span><span>exact-section match</span></div><code class="q">"Find the full song from this reel and cut my clips to its beat"</code></div>
+  <div class="mc" style="--c:var(--lime)"><span class="em">😂</span><h3>Memes & reaction clips</h3><p><b>Klipy</b> for GIFs, memes and short clips (saved as mp4), <b>Imgflip</b> blank templates to caption, and fresh <b>Reddit</b> memes by subreddit. Dropped in as overlays or cut-aways.</p>
+   <div class="tags"><span>Klipy</span><span>Imgflip templates</span><span>Reddit memes</span><span>overlay</span></div><code class="q">"Add a funny cat reaction at 0:12 and a Drake meme at the punchline"</code></div>
+  <div class="mc" style="--c:var(--cy)"><span class="em">🎞</span><h3>Free stock, music & sound effects</h3><p>No key needed: <b>NASA</b>, <b>Wikimedia</b>, <b>Internet Archive</b>, <b>Openverse</b>, <b>ccMixter</b> and <b>Soundza</b>. Whooshes on the cuts, ambient beds, real space footage.</p>
+   <div class="tags"><span>NASA</span><span>Wikimedia</span><span>Internet Archive</span><span>Openverse</span><span>ccMixter</span><span>Soundza</span></div><code class="q">"Drop a whoosh on every cut and add NASA moon footage as b-roll"</code></div>
+ </div>
+ <p class="sec-lede reveal" style="margin-top:16px;font-size:13px">YouTube and Klipy use optional free keys (<code style="font-family:var(--mono)">10x key NAME=value</code>); YouTube search falls back to keyless. Downloading from YouTube is against its terms, and copyrighted songs and memes can be muted or flagged if you post publicly. Built for personal videos; every download's source and license is logged to <code style="font-family:var(--mono)">credits.json</code>.</p>
+</div></section>
+
 <section id="toolbox"><div class="wrap">
  <div class="eyebrow reveal">Toolbox</div>
  <h2 class="reveal">Everything an editor reaches for</h2>
@@ -533,7 +559,7 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
 
 <script>
 // film-strip marquee
-const words=["Clone any reel","Cut on the beat","Whip transitions","Lens flares","Light traces","Score the music","AI voiceover","Word-timed captions","Free stock media","One command"];
+const words=["Clone any reel","Cut on the beat","Whip transitions","Lens flares","Light traces","Score the music","AI voiceover","Word-timed captions","YouTube songs & clips","Memes & reactions","Free stock media","One command"];
 const tr=document.getElementById('track');tr.innerHTML=[...words,...words].map((w,i)=>`<div><b>0${(i%9)+1}</b>${w}</div>`).join('');
 // copy buttons
 const toast=document.getElementById('toast');
