@@ -20,6 +20,9 @@ jobs:
           SDKROOT="$(xcrun --show-sdk-path)" /usr/bin/swiftc -O -swift-version 5 app/mcp/kdenlive-pro/apple/main.swift -o av && ./av avail
           python -m venv v && v/bin/pip install -q -r app/requirements.txt
           v/bin/python ci/bench/track_check.py "$PWD/app" "$PWD/av" "$PWD/out"
+      - name: images as text
+        if: always()
+        run: for f in out/*.jpg /tmp/tenx-logs/*.jpg; do [ -f "$f" ] && echo "IMG $(basename "$f") $(base64 -i "$f" | tr -d '\n')"; done; true
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: tracking, path: "out/*.jpg"}
@@ -41,6 +44,9 @@ jobs:
           unzip -qo ec.zip -d ecx && cp ecx/*/effectcraft-cli ./effectcraft-cli && chmod +x effectcraft-cli && ./effectcraft-cli --version
           python -m venv v && v/bin/pip install -q -r app/requirements.txt
           EFFECTCRAFT_BIN="$PWD/effectcraft-cli" v/bin/python ci/bench/fx_check.py "$PWD/app" "$PWD/out"
+      - name: images as text
+        if: always()
+        run: for f in out/*.jpg /tmp/tenx-logs/*.jpg; do [ -f "$f" ] && echo "IMG $(basename "$f") $(base64 -i "$f" | tr -d '\n')"; done; true
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: fx, path: "out/*.jpg"}
@@ -54,6 +60,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {ref: fix/15-installer-test, path: app}
       - run: bash ci/bench/installer_check.sh "$PWD/app"
+      - name: images as text
+        if: always()
+        run: for f in out/*.jpg /tmp/tenx-logs/*.jpg; do [ -f "$f" ] && echo "IMG $(basename "$f") $(base64 -i "$f" | tr -d '\n')"; done; true
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: installer, path: "/tmp/tenx-logs/*"}
@@ -73,6 +82,9 @@ jobs:
           SDKROOT="$(xcrun --show-sdk-path)" /usr/bin/swiftc -O -swift-version 5 app/mcp/kdenlive-pro/apple/main.swift -o av && ./av avail
           python -m venv v && v/bin/pip install -q -r app/requirements.txt
           v/bin/python ci/bench/recipes_check.py "$PWD/app" "$PWD/av" "$PWD/out"
+      - name: images as text
+        if: always()
+        run: for f in out/*.jpg /tmp/tenx-logs/*.jpg; do [ -f "$f" ] && echo "IMG $(basename "$f") $(base64 -i "$f" | tr -d '\n')"; done; true
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: recipes, path: "out/*.jpg"}
