@@ -38,4 +38,4 @@ site/              the website source
 - Optional keys (YouTube search, Klipy) live in `~/.kdenlive-pro/keys.env`; set with `10x key NAME=value`.
 - Not yet verified: opening exported `.kdenlive` files in the Kdenlive window, GarageBand menu automation, judging music by ear.
 
-MIT licensed.
+**License: proprietary, all rights reserved.** The source is public to read, but you need written permission from the author to use, copy, modify or redistribute it. See [LICENSE](LICENSE). To ask, open an issue.
