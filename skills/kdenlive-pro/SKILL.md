@@ -114,3 +114,20 @@ Also available directly: the `effectcraft` MCP server (upstream engine, 700+ com
 - **`ec_transition(project, at_s, style, dur_s=0.4, intensity=1)` / `ec_transitions(project, cuts=[...])`**: runs the picture around a CUT through After-Effects-style motion that peaks exactly on the cut (so the cut is hidden at full blur, all real footage, no frozen frames). Styles: `whip_left|right|up|down` (slide + motion blur), `punch` (zoom + radial blur + glow), `spin`, `glitch` (displace + hue flicker + shake), `flash`, `shake`, `blur_pull`. Verified visually: whip, punch, glitch. Use `ec_transitions` for many cuts (renders the timeline once). Hard cuts by default; transitions only on story turns, a different style each time, durations 0.3-0.5 s.
 - **Titler**: `add_text(..., titler=True)` makes a real Kdenlive Titler clip (double-click it in the Kdenlive window to edit); auto-fits its box. Default `titler=False` keeps the fast filter text.
 - **Write your own with `ec_script`**: EffectCraft supports text layers + animators, JS expressions (`wiggle`, `loopOut`, `valueAtTime`), cameras + 3D layers, null-object parenting, track mattes (`trackMatteType`), motion-blur switch, time remap, adjustment layers, pre-compose, and importing mp4 footage. Verified in the CLI. Pro habits: animate with eased dense keys, parent everything to one null controller, add motion blur to anything fast, glow ADD-blended light, grain + slight blur last so graphics sit in the plate.
+
+### I. Editor use-case playbook (all of these are tested)
+| Job | Do this |
+|---|---|
+| Phone clips (rotated, VFR, 4K, 24/30/60 fps mixed) | `ingest` + `add_clip` as normal; rotation is honored and reported as the display size; mixed fps keep their duration |
+| Photos incl. iPhone HEIC | `ingest` the file; `add_clip` with dur_s; `animate` zoom_in for Ken Burns |
+| Cut / split / delete / duplicate / undo | `split_clip`, `remove_clip(ripple)`, `duplicate_clip`, `undo`. A split gives each half its own link group |
+| Speed ramp / slow-mo / reverse | `split_clip` into segments, then `set_speed` per segment (ripple); negative speed = reverse |
+| J-cut / L-cut | `move_clip(audio_clip, start_s, unlink=True)` moves only that clip and cuts its link |
+| Picture in picture, logo watermark, split screen | `overlay` (picks a free track itself, opacity, position, scale) or `transform` |
+| Part of the picture only (colour pop, spotlight, blur background, glow) | `ec_region_fx` with a feathered mask; give to_x/to_y to make it follow a subject |
+| Subtitles | have an .srt: `import_subtitles`. Need one: `export_srt(media)` then `import_subtitles`. Word-pop captions: `caption_timeline` |
+| Titles | `add_title` (lower_third, card, big, corner_tag), `kinetic_title`, `add_text(titler=True)` for editable Titler clips; quotes, &, <, emoji and newlines are safe |
+| Audio clean-up | `audio_fx`: voice_clean, denoise, eq_voice, compress, normalize, radio, telephone, bass_boost, echo, deep_voice, chipmunk; then `duck_music`, `set_target_loudness` |
+| Deliver | `export_media`: youtube_1080, youtube_4k, reels_9x16, square_1x1, whatsapp_small (small file), gif, prores (master), mp3, wav, thumbnail |
+Guards you can rely on: a failed edit leaves the project unchanged; rendering with a moved/deleted source file stops with "missing source file(s)" instead of rendering black; odd file names (spaces, quotes, accents, &) work. A 40-clip 80 s timeline draft-renders in about 30 s.
+**Not covered:** multi-camera sync, AI upscaling, and Google Images search (Google serves nothing to scripts now; use Openverse/Wikimedia/NASA or a keyed source the user supplies).

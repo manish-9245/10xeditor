@@ -79,6 +79,14 @@ def rate(s: str) -> list[int]:
     return [int(n), int(d or 1)] if int(d or 1) else [30, 1]
 
 
+def _check_media(p: dict) -> None:
+    """Fail loudly if a clip on the timeline points at a file that was moved or deleted (melt would silently render black)."""
+    used = {c["asset"] for t in p["tracks"] for c in t["clips"] if c.get("asset")}
+    gone = [f'{p["assets"][a]["name"]} ({p["assets"][a]["path"]})' for a in sorted(used) if a in p["assets"] and not Path(p["assets"][a]["path"]).exists()]
+    if gone:
+        raise ValueError("missing source file(s), re-ingest or restore them: " + "; ".join(gone))
+
+
 def probe(path: str) -> dict:
     r = run([exe("ffprobe"), "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path], 60)
     if r.returncode:
@@ -90,8 +98,17 @@ def probe(path: str) -> dict:
     img = bool(v) and ("image2" in fmt.get("format_name", "") or fmt.get("format_name", "").endswith("_pipe")
                        or float(fmt.get("duration", 0) or 0) == 0)
     kind = "image" if img else "video" if v else "audio"
+    w, h = (v["width"], v["height"]) if v else (0, 0)
+    rot = 0
+    if v:   # phone videos store sideways pixels + a rotation flag; report the size people actually see
+        rot = int(float((v.get("tags") or {}).get("rotate", 0) or 0))
+        for sd in v.get("side_data_list", []) or []:
+            if "rotation" in sd:
+                rot = int(float(sd["rotation"]))
+        if abs(rot) % 180 == 90:
+            w, h = h, w
     return {"kind": kind, "dur": float(fmt.get("duration") or 0), "has_audio": bool(a),
-            "w": v["width"] if v else 0, "h": v["height"] if v else 0,
+            "w": w, "h": h, "rotation": rot,
             "fps": rate(v.get("avg_frame_rate", "0/1") if v and v.get("avg_frame_rate") != "0/0" else "30/1") if v else None}
 
 
@@ -865,11 +882,15 @@ def split_clip(project: str, clip: str, at_s: float) -> dict:
     p = load(project)
     _, c0 = find_clip(p, clip)
     at, made = frames(p, at_s), []
+    newg = f"g{p['next']}x" if c0.get("group") else None   # the right half is its own linked pair, so editing one half never touches the other
+    grp = {id(c) for _, c in _members(p, c0)}
     for t in p["tracks"]:
         for c in list(t["clips"]):
-            if c.get("group") == c0.get("group") and c["start"] < at < c["start"] + c["dur"]:
+            if id(c) in grp and c["start"] < at < c["start"] + c["dur"]:
                 cut = at - c["start"]
                 right = {**c, "in": c.get("in", 0) + cut, "start": at, "dur": c["dur"] - cut, "filters": [dict(f) for f in c["filters"]]}
+                if newg:
+                    right["group"] = newg
                 c["dur"] = cut
                 right["id"] = f"c{p['next']}"
                 p["next"] += 1
@@ -924,6 +945,7 @@ def export_kdenlive(project: str, open_app: bool = False) -> dict:
 def render(project: str, output: str | None = None, crf: int = 20, preset: str = "fast", start_s: float | None = None, end_s: float | None = None, draft: bool = False) -> dict:
     """Render to MP4 (H.264/AAC) with melt. Honors set_target_loudness. Optional start_s/end_s render a section. draft=True = fast half-size preview (use while iterating, final render without it)."""
     p = load(project)
+    _check_media(p)
     d = pdir(project)
     xml = d / "_render.mlt"
     xml.write_text(build_xml(p, render=True))
@@ -1175,6 +1197,20 @@ def s_imgflip(kind, query, n):
     return [r_("imgflip", "meme", m["name"], m["url"], "Meme template (copyright unclear; fine for commentary/parody, not guaranteed)", "", f"https://imgflip.com/meme/{m['id']}") for m in ms[:n]]
 
 
+def s_gimages(kind, query, n):
+    """google-images-download (hardikvasa): headless Chrome via Selenium, URLs only (no_download); download_media fetches the chosen one. Local personal use."""
+    code = ("import sys\nfrom google_images_download import google_images_download as g\n"
+            "g.googleimagesdownload().download({'keywords': sys.argv[1], 'limit': int(sys.argv[2]), 'no_download': True, 'print_urls': True, 'silent_mode': False})\n")
+    try:
+        pr = subprocess.run([sys.executable, "-I", "-c", code, query, str(max(1, min(n, 20)))], capture_output=True, text=True, timeout=150)
+    except subprocess.TimeoutExpired:
+        raise ValueError("google images timed out")
+    urls = [l.split("Image URL:", 1)[1].strip() for l in pr.stdout.splitlines() if "Image URL:" in l]
+    if not urls:
+        raise ValueError("google images returned nothing (Google blocks headless Chrome at times, or Chrome/chromedriver is missing): " + (pr.stdout + pr.stderr)[-160:].replace("\n", " "))
+    return [r_("gimages", "image", f"{query} #{i + 1}", u, "Unknown (Google Images; personal local use only)", "", u) for i, u in enumerate(urls[:n]) if u.startswith("http")]
+
+
 def s_memeapi(kind, query, n):  # query = subreddit name, e.g. memes, dankmemes, wholesomememes
     sub = re.sub(r"[^A-Za-z0-9_]", "", query) or "memes"
     d = http_json(f"https://meme-api.com/gimme/{sub}/{min(n, 20)}")
@@ -1233,10 +1269,10 @@ def s_ccmixter(kind, query, n):
     return out
 
 
-PROVIDERS = {"openverse": s_openverse, "imgflip": s_imgflip, "memeapi": s_memeapi, "klipy": s_klipy, "youtube": s_youtube, "nasa": s_nasa, "ccmixter": s_ccmixter,
+PROVIDERS = {"gimages": s_gimages, "openverse": s_openverse, "imgflip": s_imgflip, "memeapi": s_memeapi, "klipy": s_klipy, "youtube": s_youtube, "nasa": s_nasa, "ccmixter": s_ccmixter,
              "wikimedia": s_wikimedia, "soundza": s_soundza, "internetarchive": s_archive}
 BY_KIND = {"video": ["youtube", "nasa", "wikimedia", "internetarchive"], "music": ["youtube", "ccmixter", "openverse", "internetarchive", "wikimedia"],
-           "meme": ["imgflip", "klipy", "memeapi"], "sfx": ["soundza", "openverse", "wikimedia"], "image": ["nasa", "openverse", "wikimedia"]}
+           "meme": ["imgflip", "klipy", "memeapi"], "sfx": ["soundza", "openverse", "wikimedia"], "image": ["nasa", "openverse", "wikimedia", "gimages"]}
 
 
 @mcp.tool()
@@ -1646,7 +1682,10 @@ def beat_montage(project: str, footage: list[str], music: str, beats_per_cut: in
         else:
             ins = pos[a] if pos[a] + d <= A["dur"] else 0.0
             pos[a] = ins + d
-        c = place(p, v1, {"asset": a, "in": frames(p, ins), "dur": max(1, frames(p, d)), "start": frames(p, cuts[i]), "filters": []})
+        f0, f1 = frames(p, cuts[i]), frames(p, cuts[i + 1])   # snap both edges to whole frames so neighbours never overlap by a frame
+        if f1 - f0 < 2:
+            continue
+        c = place(p, v1, {"asset": a, "in": frames(p, ins), "dur": f1 - f0, "start": f0, "filters": []})
         if fill:
             c["filters"].append({"service": "crop", "kid": "crop", "params": {"center": 1, "use_profile": 1}})
         made.append(c["id"])
@@ -1849,11 +1888,14 @@ def voiceover(project: str, text: str, voice: str = "af_heart", speed: float = 1
 
 # ---------------------------------------------------------------- everyday timeline ops
 @mcp.tool()
-def move_clip(project: str, clip: str, start_s: float | None = None, track: str | None = None) -> dict:
-    """Move a clip (and its linked partner) to a new start time and/or another track of the same kind. Fails if it would overlap something."""
+def move_clip(project: str, clip: str, start_s: float | None = None, track: str | None = None, unlink: bool = False) -> dict:
+    """Move a clip (and its linked partner) to a new start time and/or another track of the same kind. Fails if it would overlap something.
+    unlink=True moves ONLY this clip and cuts its link to its partner: that is how you make a J-cut or L-cut (audio starts before / ends after the picture)."""
     p = load(project)
     t0, c0 = find_clip(p, clip)
-    mem = _members(p, c0)
+    mem = [(t0, c0)] if unlink else _members(p, c0)
+    if unlink:
+        c0["group"] = None
     delta = frames(p, start_s) - c0["start"] if start_s is not None else 0
     tgt0 = ensure_track(p, track) if track else t0
     if tgt0["kind"] != t0["kind"]:
@@ -1930,11 +1972,14 @@ POS = {"top_left": (4, 4), "top_right": (None, 4), "bottom_left": (4, None), "bo
 
 
 @mcp.tool()
-def overlay(project: str, asset: str, start_s: float, dur_s: float, position: str = "bottom_right", scale_pct: float = 38, track: str = "V2",
+def overlay(project: str, asset: str, start_s: float, dur_s: float, position: str = "bottom_right", scale_pct: float = 38, track: str = "",
             in_s: float = 0, opacity: float = 1.0) -> dict:
     """One call: place a video/image/meme/GIF asset as a picture-in-picture overlay. position: top_left|top_right|bottom_left|bottom_right|center|top|bottom.
     The overlay keeps its own aspect ratio, fitted inside the scale_pct square-ish box."""
     p = load(project)
+    if not track:   # first video track above V1 that is free for this window, so several overlays can coexist
+        track = _free_track(p, frames(p, start_s), max(1, frames(p, dur_s)), base=2)["name"]
+        save(p)
     r = add_clip(project, asset, track=track, start_s=start_s, in_s=in_s, dur_s=dur_s, with_audio=False)
     w = h = scale_pct
     mx = 4
@@ -1965,7 +2010,12 @@ def sfx_at(project: str, sfx: str, times_s: list[float], gain: float = 0.8, trac
 AUDIO_FX = {"voice_clean": [("avfilter.highpass", {"av.f": "90"}), ("avfilter.afftdn", {}), ("avfilter.acompressor", {"av.threshold": "0.1", "av.ratio": "3"})],
             "telephone": [("avfilter.highpass", {"av.f": "400"}), ("avfilter.lowpass", {"av.f": "3200"})],
             "bass_boost": [("avfilter.bass", {"av.g": "8"})], "echo": [("avfilter.aecho", {"av.in_gain": "0.8", "av.out_gain": "0.8", "av.delays": "250", "av.decays": "0.4"})],
-            "deep_voice": [("rbpitch", {"pitchscale": "0.8"})], "chipmunk": [("rbpitch", {"pitchscale": "1.4"})]}
+            "deep_voice": [("rbpitch", {"pitchscale": "0.8"})], "chipmunk": [("rbpitch", {"pitchscale": "1.4"})],
+            "denoise": [("avfilter.afftdn", {})],
+            "eq_voice": [("avfilter.highpass", {"av.f": "80"}), ("avfilter.equalizer", {"av.f": "3000", "av.t": "q", "av.w": "1", "av.g": "3"})],
+            "compress": [("avfilter.acompressor", {"av.threshold": "0.1", "av.ratio": "4", "av.makeup": "2"})],
+            "normalize": [("avfilter.dynaudnorm", {})],
+            "radio": [("avfilter.highpass", {"av.f": "300"}), ("avfilter.lowpass", {"av.f": "5000"}), ("avfilter.acompressor", {"av.threshold": "0.08", "av.ratio": "6"})]}
 
 
 @mcp.tool()
@@ -2344,6 +2394,172 @@ def ec_transition(project: str, at_s: float, style: str = "whip_left", dur_s: fl
 def ec_transitions(project: str, cuts: list[dict]) -> list[dict]:
     """Many transitions in one pass (renders the timeline once). cuts = [{at_s, style, dur_s?, intensity?}, ...]. See ec_transition for the styles."""
     return _ec_transitions(project, cuts)
+
+
+
+_EC_REGION_JSX = r"""
+// Effect on PART of the picture: bottom = the window untouched or "outside-treated", top = a duplicate with a feathered mask. Mask can travel from `from` to `to`.
+var comp=app.project.items.addComp("G",W,H,1,DUR,FPS);
+var it=app.project.importFile(new ImportOptions(new File(P.win)));
+var base=comp.layers.add(it);base.name="outside";
+var top=comp.layers.add(it);top.name="inside";
+var FX=P.effect,AM=P.amount,INV=P.invert;
+function mk(cx,cy,w,h,kind){var k=0.5523,sh=new Shape();
+  if(kind=="rect"){sh.vertices=[[cx-w/2,cy-h/2],[cx+w/2,cy-h/2],[cx+w/2,cy+h/2],[cx-w/2,cy+h/2]];sh.inTangents=[[0,0],[0,0],[0,0],[0,0]];sh.outTangents=[[0,0],[0,0],[0,0],[0,0]];}
+  else{sh.vertices=[[cx,cy-h/2],[cx+w/2,cy],[cx,cy+h/2],[cx-w/2,cy]];
+    sh.inTangents=[[-w/2*k,0],[0,-h/2*k],[w/2*k,0],[0,h/2*k]];sh.outTangents=[[w/2*k,0],[0,h/2*k],[-w/2*k,0],[0,-h/2*k]];}
+  sh.closed=true;return sh;}
+var m=top.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+var c0=ecPx(P.from),c1=ecPx(P.to||P.from),w=P.w/100*W,h=P.h/100*H;
+var path=m.property("ADBE Mask Shape");
+if(P.to){var N=Math.max(4,Math.round(DUR*FPS));for(var i=0;i<=N;i++){var u=i/N,e=u*u*(3-2*u);path.setValueAtTime(DUR*u,mk(c0[0]+(c1[0]-c0[0])*e,c0[1]+(c1[1]-c0[1])*e,w,h,P.shape));}}
+else path.setValue(mk(c0[0],c0[1],w,h,P.shape));
+m.property("ADBE Mask Feather").setValue([P.feather,P.feather]);
+if(INV)m.inverted=true;
+// effect lives on whichever layer shows the treated look
+function treat(L,kind){
+  if(kind=="color_pop"){var q=ecFx(L,"ADBE HUE SATURATION");q.property(3).setValue(-100);}
+  else if(kind=="spotlight"){var b=ecFx(L,"ADBE Brightness & Contrast 2");b.property(1).setValue(-AM);}
+  else if(kind=="blur_bg"){ecFx(L,"ADBE Gaussian Blur 2").property(1).setValue(AM);}
+  else if(kind=="glow"){var g=ecFx(L,"ADBE Glo2");g.property(2).setValue(45);g.property(3).setValue(AM*0.6);g.property(4).setValue(AM/25);}
+  else if(kind=="tint"){var t=ecFx(L,"ADBE Tint");t.property(1).setValue(ecC(P.color));t.property(3).setValue(AM);}
+  else if(kind=="exposure"){var e2=ecFx(L,"ADBE Brightness & Contrast 2");e2.property(1).setValue(AM);}
+  else if(kind=="glitch"){var td=ecFx(L,"ADBE Turbulent Displace");td.property(2).setValue(AM);td.property(3).setValue(50);}
+  else if(kind=="pixelate"){var mo=ecFx(L,"ADBE Mosaic");mo.property(1).setValue(Math.round(AM));mo.property(2).setValue(Math.round(AM));}
+  else throw "unknown effect "+kind;
+}
+// "outside" effects (color_pop, spotlight, blur_bg) are applied to the BASE; "inside" effects (glow, tint, exposure, glitch, pixelate) to the masked top.
+if(FX=="color_pop"||FX=="spotlight"||FX=="blur_bg")treat(base,FX);else treat(top,FX);
+if(FX=="zoom"){var s2=top.property("Transform").property("Scale");s2.setValue([AM,AM]);}
+ecSave();
+"""
+_EC_REGION_FX = ["color_pop", "spotlight", "blur_bg", "glow", "tint", "exposure", "glitch", "pixelate", "zoom"]
+
+
+@mcp.tool()
+def ec_region_fx(project: str, at_s: float, dur_s: float, effect: str, x_pct: float = 50, y_pct: float = 50, w_pct: float = 50, h_pct: float = 40,
+                 to_x_pct: float | None = None, to_y_pct: float | None = None, shape: str = "ellipse", feather_px: float = 90, amount: float = 60,
+                 color: str = "#ff7a2f", invert: bool = False) -> dict:
+    """Apply an effect to PART of the picture (a feathered mask), the way editors isolate a subject. effect = color_pop (everything outside stays B&W)
+    | spotlight (outside dims by `amount`) | blur_bg (outside blurs) | glow | tint | exposure | glitch | pixelate | zoom (magnifier). shape = ellipse|rect;
+    centre x/y_pct, size w/h_pct; give to_x_pct/to_y_pct to make the mask TRAVEL across the window (follow a subject). invert=True flips inside/outside.
+    Read the coordinates off a gridded frame first (extract_frame), then check with a contact sheet."""
+    if effect not in _EC_REGION_FX:
+        raise ValueError(f"effect must be one of {_EC_REGION_FX}")
+    p = load(project)
+    base = render(project)["file"]
+    total = probe(base)["dur"]
+    du = max(0.3, dur_s)
+    st = min(max(0.0, at_s), max(0.0, total - du))
+    d = pdir(project) / "ec"
+    d.mkdir(exist_ok=True)
+    win = d / f"rg_{uuid.uuid4().hex[:6]}.mp4"
+    r = run([exe("ffmpeg"), "-y", "-v", "error", "-ss", f"{st:.3f}", "-t", f"{du:.3f}", "-i", base, "-an", "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", str(win)], 120)
+    if r.returncode != 0 or not win.exists():
+        raise RuntimeError("window cut failed: " + r.stderr[-300:])
+    prm = {"win": str(win), "effect": effect, "amount": amount, "invert": invert, "shape": shape, "feather": feather_px, "color": color,
+           "from": [x_pct, y_pct], "w": w_pct, "h": h_pct}
+    if to_x_pct is not None and to_y_pct is not None:
+        prm["to"] = [to_x_pct, to_y_pct]
+    aid, f = _ec_render(project, _EC_REGION_JSX, prm, du, name="rg_" + effect)
+    cid = _ec_place(project, aid, st, du)
+    return {"clip": cid, "effect": effect, "at_s": round(st, 3), "dur_s": du, "file": str(f)}
+
+
+
+def _srt_time(t: str) -> float:
+    h, m, rest = t.strip().split(":")
+    sec, ms = re.split(r"[,.]", rest)
+    return int(h) * 3600 + int(m) * 60 + int(sec) + int(ms.ljust(3, "0")[:3]) / 1000
+
+
+@mcp.tool()
+def import_subtitles(project: str, srt_path: str, offset_s: float = 0, size: int = 64, color: str = "#ffffff", outline_color: str = "#000000",
+                     y_pct: float = 74, titler: bool = False, track: str = "") -> dict:
+    """Burn in an existing .srt subtitle file (any language, multi-line cues). offset_s shifts every cue. Cues are placed on one track above all video tracks
+    (or `track`), snapped to whole frames so none overlap. titler=True makes real editable Kdenlive Titler clips. Use export_srt to make an .srt from speech."""
+    p = load(project)
+    raw = Path(srt_path).expanduser().read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
+    cues = []
+    for blk in re.split(r"\n\s*\n", raw.strip()):
+        ls = [l for l in blk.split("\n") if l.strip() != ""]
+        k = next((i for i, l in enumerate(ls) if "-->" in l), None)
+        if k is None:
+            continue
+        a, b = (x.strip().split(" ")[0] for x in ls[k].split("-->"))
+        txt = "\n".join(re.sub(r"<[^>]+>|\{[^}]*\}", "", l) for l in ls[k + 1:]).strip()
+        if txt:
+            cues.append((_srt_time(a) + offset_s, _srt_time(b) + offset_s, txt))
+    if not cues:
+        raise ValueError("no cues found in that .srt")
+    if not track:
+        used = [int(t["name"][1:]) for t in p["tracks"] if t["kind"] == "video" and t["clips"]]
+        track = f"V{max([3] + [u + 1 for u in used])}"
+    fps = max(1, frames(p, 1.0))
+    prev, n = 0, 0
+    for a, b, txt in sorted(cues):
+        f0, f1 = max(round(a * fps), prev), round(b * fps)
+        if f0 < 0 or f1 - f0 < 2:
+            continue
+        prev = f1
+        add_text(project, txt, f0 / fps, (f1 - f0) / fps, track=track, size=size, color=color, geometry=f"5%/{y_pct}%:90%x20%", outline_px=max(3, size // 12),
+                 outline_color=outline_color, weight=800, titler=titler)
+        n += 1
+    return {"cues": n, "track": track}
+
+
+@mcp.tool()
+def export_srt(path: str, output: str = "", max_words: int = 7) -> dict:
+    """Transcribe speech in any audio/video file (local Parakeet) and write a .srt next to it (or to `output`). Lines break on sentence ends or after max_words."""
+    ws = transcribe(path)["words"]
+    if not ws:
+        raise ValueError("no speech found")
+    lines, cur = [], []
+    for w in ws:
+        cur.append(w)
+        if w["w"].endswith((".", "?", "!")) or len(cur) >= max_words:
+            lines.append(cur)
+            cur = []
+    if cur:
+        lines.append(cur)
+    ts = lambda t: f"{int(t // 3600):02d}:{int(t % 3600 // 60):02d}:{int(t % 60):02d},{int(round((t % 1) * 1000)) % 1000:02d}0"[:12]
+    body = "\n".join(f"{i + 1}\n{ts(l[0]['s'])} --> {ts(l[-1]['e'])}\n{' '.join(x['w'] for x in l)}\n" for i, l in enumerate(lines))
+    out = Path(output).expanduser() if output else Path(path).with_suffix(".srt")
+    out.write_text(body, encoding="utf-8")
+    return {"file": str(out), "cues": len(lines)}
+
+
+_EXPORT_PRESETS = {
+    "youtube_1080": ("mp4", ["-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]),
+    "youtube_4k": ("mp4", ["-vf", "scale=3840:2160:flags=lanczos:force_original_aspect_ratio=decrease,pad=3840:2160:(ow-iw)/2:(oh-ih)/2:black", "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]),
+    "reels_9x16": ("mp4", ["-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]),
+    "square_1x1": ("mp4", ["-vf", "scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]),
+    "whatsapp_small": ("mp4", ["-vf", "scale='min(720,iw)':-2", "-c:v", "libx264", "-crf", "28", "-preset", "slow", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart"]),
+    "gif": ("gif", ["-vf", "fps=15,scale=480:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse", "-an"]),
+    "prores": ("mov", ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le"]),
+    "mp3": ("mp3", ["-vn", "-c:a", "libmp3lame", "-b:a", "256k"]),
+    "wav": ("wav", ["-vn", "-c:a", "pcm_s16le"]),
+}
+
+
+@mcp.tool()
+def export_media(project: str, preset: str = "youtube_1080", output: str = "", at_s: float = 1.0) -> dict:
+    """Deliver the project in a ready-to-share format. preset = youtube_1080 | youtube_4k | reels_9x16 | square_1x1 | whatsapp_small (small file) | gif | prores (editing master)
+    | mp3 | wav (audio only) | thumbnail (jpg frame at at_s). Renders the project first, then converts; the aspect is kept with black bars or a centre crop (square)."""
+    master = render(project)["file"]
+    stem = Path(master).with_suffix("")
+    if preset == "thumbnail":
+        out = Path(output).expanduser() if output else Path(str(stem) + "_thumb.jpg")
+        extract_frame(master, at_s, str(out))
+        return {"file": str(out), "preset": preset}
+    if preset not in _EXPORT_PRESETS:
+        raise ValueError("preset: " + " | ".join(list(_EXPORT_PRESETS) + ["thumbnail"]))
+    ext, args = _EXPORT_PRESETS[preset]
+    out = Path(output).expanduser() if output else Path(f"{stem}_{preset}.{ext}")
+    r = run([exe("ffmpeg"), "-y", "-v", "error", "-i", master, *args, str(out)], 1800)
+    if r.returncode != 0 or not out.exists():
+        raise RuntimeError("export failed: " + r.stderr[-300:])
+    return {"file": str(out), "preset": preset, "mb": round(out.stat().st_size / 1048576, 2)}
 
 
 

@@ -369,7 +369,7 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
   <div class="col"><h5>Claude Code</h5>
    <div class="box k"><b>Skill: kdenlive-pro</b><span>workflow, recipes, limits</span></div><div class="box m"><b>Skill: garageband-pro</b><span>music workflow</span></div><div class="box"><b>Animation pack</b><span>15 styles, optional</span></div></div>
   <div class="col"><h5>MCP servers</h5>
-   <div class="box k"><b>kdenlive-pro</b><span>66 tools · cut, grade, light, caption, render</span></div><div class="box m"><b>garageband-pro</b><span>50 tools · compose, mix, master</span></div></div>
+   <div class="box k"><b>kdenlive-pro</b><span>74 tools · cut, mask, grade, light, caption, export</span></div><div class="box m"><b>garageband-pro</b><span>50 tools · compose, mix, master</span></div></div>
   <div class="col"><h5>Engines</h5>
    <div class="box c"><b>Kdenlive / MLT melt</b><span>renders the project</span></div><div class="box c"><b>FFmpeg · yt-dlp</b><span>fit, probe, fetch</span></div><div class="box c"><b>FluidSynth</b><span>MIDI to audio</span></div><div class="box c"><b>Kokoro · Parakeet</b><span>voice + word timing</span></div><div class="box c"><b>EffectCraft</b><span>After-Effects-style motion graphics</span></div></div>
   <div class="col"><h5>Output</h5>
@@ -531,7 +531,7 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
    <li>GarageBand menu automation (needs macOS Accessibility permission). Opening MIDI works.</li>
    <li>Music quality is measured, not judged by ear</li>
    <li>Idea→video and explainer flows have not run as one chain</li>
-   <li>Titles can now be real Kdenlive Titler clips (<code>titler=True</code>); the fast default is still filter text. Low-res source clips stay soft: lanczos upscaling only, no AI upscaler installed.</li><li>Pro transitions (whip, punch, glitch) are checked on frames; the other seven styles (spin, flash, shake, blur_pull, three more whips) are built but not yet looked at. Opened in the Kdenlive window: exports load; the effect ids Kdenlive didn't know were fixed. GarageBand: MIDI import verified in the real window, tempo is not adopted from the file.</li>
+   <li>Tested on 40 real editor cases (rotated phone clips, mixed frame rates, 4K, HEIC photos, speed ramps, J/L cuts, overlays, subtitles, every audio preset and export preset, odd file names, missing media); the failures it found are fixed. Google Images search is wired in but Google serves it nothing, so it returns no results.</li><li>Titles can now be real Kdenlive Titler clips (<code>titler=True</code>); the fast default is still filter text. Low-res source clips stay soft: lanczos upscaling only, no AI upscaler installed.</li><li>Pro transitions (whip, punch, glitch) are checked on frames; the other seven styles (spin, flash, shake, blur_pull, three more whips) are built but not yet looked at. Opened in the Kdenlive window: exports load; the effect ids Kdenlive didn't know were fixed. GarageBand: MIDI import verified in the real window, tempo is not adopted from the file.</li>
   </ul></div>
  </div>
 </div></section>
