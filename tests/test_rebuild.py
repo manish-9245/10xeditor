@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SCRATCH = Path(tempfile.mkdtemp(prefix="10x-rebuild-"))
+SCRATCH = Path(tempfile.mkdtemp(prefix="10x-rebuild-")).resolve()   # macOS: /var is a link to /private/var, and render() compares resolved paths
 os.environ["KDENLIVE_PRO_ROOT"] = str(SCRATCH / "projects")
 os.environ["TENX_HOME"] = str(SCRATCH / "tenx")
 (SCRATCH / "tenx").mkdir()
