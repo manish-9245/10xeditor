@@ -2312,6 +2312,9 @@ var bk=comp.layers.addSolid([0,0,0],"bk",W,H,1);
 var L=comp.layers.add(app.project.importFile(new ImportOptions(new File(P.win))));L.name="win";
 var T=L.property("Transform"),pos=T.property("Position"),sc=T.property("Scale"),rot=T.property("Rotation");
 var B=pos.value,M=DUR/2,N=Math.max(6,Math.round(DUR*FPS)),K=P.intensity,ST=P.style;
+// styles that move the picture off its frame get a blurred, enlarged copy underneath, so the gaps show picture instead of black bars
+if(ST.indexOf("whip")==0||ST=="spin"||ST=="shake"){var fl=comp.layers.add(L.source);fl.name="fill";fl.moveAfter(L);fl.property("Transform").property("Scale").setValue([160,160]);
+  ecFx(fl,"ADBE Gaussian Blur 2").property(1).setValue(90);}
 function a(t){var u=t<M?t/M:(DUR-t)/M;return Math.pow(Math.max(0,Math.min(1,u)),2.2);}   // 0 -> 1 on the cut -> 0
 function sg(t){return t<M?-1:1;}
 function rnd(i,k){var x=Math.sin(i*12.9898+k*78.233)*43758.5453;return x-Math.floor(x);}
