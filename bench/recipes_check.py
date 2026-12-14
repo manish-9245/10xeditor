@@ -33,6 +33,18 @@ def frame(path, t, w=None, h=None):
     return np.frombuffer(r.stdout, np.uint8).reshape(H, W, 3)
 
 
+def label(path, text):
+    """Write a label in the top-left corner (Homebrew's ffmpeg has no drawtext)."""
+    from PIL import Image, ImageDraw, ImageFont
+    im = Image.open(path).convert("RGB")
+    d = ImageDraw.Draw(im)
+    f = ImageFont.load_default(size=22)
+    x0, y0, x1, y1 = d.textbbox((8, 8), text, font=f)
+    d.rectangle((x0 - 4, y0 - 4, x1 + 4, y1 + 4), fill=(0, 0, 0))
+    d.text((8, 8), text, font=f, fill=(255, 255, 0))
+    im.save(path)
+
+
 def videos(query):
     q = urllib.parse.urlencode({"action": "query", "generator": "search", "gsrnamespace": 6, "gsrsearch": f"{query} filetype:video",
                                 "gsrlimit": 40, "prop": "imageinfo", "iiprop": "url|extmetadata|size|mime", "format": "json"})
@@ -188,9 +200,11 @@ for look in sorted(s._LOOKS):
 lab = []
 for i, (look, f) in enumerate(tiles):
     p = out / f"look_{i:02d}.png"
-    ff("-ss", 1.5, "-i", f, "-frames:v", 1, "-vf", f"scale=400:-2,drawtext=text='{look}':x=8:y=8:fontsize=24:fontcolor=white:box=1:boxcolor=black@0.6", p)
+    ff("-ss", 1.5, "-i", f, "-frames:v", 1, "-vf", f"scale=400:-2", p)
+    label(p, look)
     lab.append(p)
-ff("-ss", 2.0, "-i", src["file"], "-frames:v", 1, "-vf", "scale=400:-2,drawtext=text='source':x=8:y=8:fontsize=24:fontcolor=white:box=1:boxcolor=black@0.6", out / "look_src.png")
+ff("-ss", 2.0, "-i", src["file"], "-frames:v", 1, "-vf", "scale=400:-2", out / "look_src.png")
+label(out / "look_src.png", "source")
 lab.insert(0, out / "look_src.png")
 ins = sum((["-i", str(p)] for p in lab), [])
 n = len(lab)

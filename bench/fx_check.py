@@ -41,17 +41,30 @@ def project(name, two=True):
         s.add_clip(name, b, "V1", 2, dur_s=2)
 
 
+def label(path, text):
+    """Write a label in the top-left corner (Homebrew's ffmpeg has no drawtext)."""
+    from PIL import Image, ImageDraw, ImageFont
+    im = Image.open(path).convert("RGB")
+    d = ImageDraw.Draw(im)
+    f = ImageFont.load_default(size=22)
+    x0, y0, x1, y1 = d.textbbox((8, 8), text, font=f)
+    d.rectangle((x0 - 4, y0 - 4, x1 + 4, y1 + 4), fill=(0, 0, 0))
+    d.text((8, 8), text, font=f, fill=(255, 255, 0))
+    im.save(path)
+
+
 def sheet(rows, dst):
     # rows: [(label, video, [t...])]; one row of frames per style, label burnt in
     tiles = []
-    for label, video, ts in rows:
-        row = out / f"row_{label}.png"
+    for name_, video, ts in rows:
+        row = out / f"row_{name_}.png"
         inputs, filt = [], []
         for i, t in enumerate(ts):
             inputs += ["-ss", f"{t:.3f}", "-i", str(video)]
             filt.append(f"[{i}:v]scale=256:-2,trim=end_frame=1[f{i}]")
-        filt.append("".join(f"[f{i}]" for i in range(len(ts))) + f"hstack=inputs={len(ts)},drawtext=text='{label}':x=8:y=8:fontsize=22:fontcolor=yellow:box=1:boxcolor=black@0.6[r]")
+        filt.append("".join(f"[f{i}]" for i in range(len(ts))) + f"hstack=inputs={len(ts)}[r]")
         subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(filt), "-map", "[r]", "-frames:v", "1", str(row)], check=True)
+        label(row, name_)
         tiles.append(row)
     args = sum((["-i", str(t)] for t in tiles), [])
     subprocess.run(["ffmpeg", "-v", "error", "-y", *args, "-filter_complex", "".join(f"[{i}:v]" for i in range(len(tiles))) + f"vstack=inputs={len(tiles)}", str(dst)], check=True)

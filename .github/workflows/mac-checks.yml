@@ -18,7 +18,7 @@ jobs:
       - run: brew install ffmpeg mlt >/dev/null && which melt && melt -version | head -1
       - run: |
           SDKROOT="$(xcrun --show-sdk-path)" /usr/bin/swiftc -O -swift-version 5 app/mcp/kdenlive-pro/apple/main.swift -o av && ./av avail
-          python -m venv v && v/bin/pip install -q -r app/requirements.txt
+          python -m venv v && v/bin/pip install -q -r app/requirements.txt pillow
           v/bin/python ci/bench/track_check.py "$PWD/app" "$PWD/av" "$PWD/out"
       - name: images as text
         if: always()
@@ -42,7 +42,7 @@ jobs:
           curl -fsSL -o ec.zip https://github.com/storytold/effectcraft/releases/download/v0.26.0/effectcraft-cli-0.26.0-macos-universal.zip
           [ "$(shasum -a 256 ec.zip | awk '{print $1}')" = 07bab56824ada3801cefee396beb901b275196fcbe9da80dc967744dc1703a90 ]
           unzip -qo ec.zip -d ecx && cp ecx/*/effectcraft-cli ./effectcraft-cli && chmod +x effectcraft-cli && ./effectcraft-cli --version
-          python -m venv v && v/bin/pip install -q -r app/requirements.txt
+          python -m venv v && v/bin/pip install -q -r app/requirements.txt pillow
           EFFECTCRAFT_BIN="$PWD/effectcraft-cli" v/bin/python ci/bench/fx_check.py "$PWD/app" "$PWD/out"
       - name: images as text
         if: always()
@@ -80,7 +80,7 @@ jobs:
       - run: brew install ffmpeg mlt >/dev/null && melt -version | head -1
       - run: |
           SDKROOT="$(xcrun --show-sdk-path)" /usr/bin/swiftc -O -swift-version 5 app/mcp/kdenlive-pro/apple/main.swift -o av && ./av avail
-          python -m venv v && v/bin/pip install -q -r app/requirements.txt
+          python -m venv v && v/bin/pip install -q -r app/requirements.txt pillow
           v/bin/python ci/bench/recipes_check.py "$PWD/app" "$PWD/av" "$PWD/out"
       - name: images as text
         if: always()
