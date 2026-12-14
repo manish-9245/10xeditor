@@ -44,3 +44,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: fx, path: "out/*.jpg"}
+  installer:
+    if: contains(github.event.head_commit.message, '[installer]')
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: ci}
+      - uses: actions/checkout@v4
+        with: {ref: fix/15-installer-test, path: app}
+      - run: bash ci/bench/installer_check.sh "$PWD/app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: installer, path: "/tmp/tenx-logs/*"}
