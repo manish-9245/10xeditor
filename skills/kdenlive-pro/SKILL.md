@@ -71,3 +71,20 @@ Recipe for "make a reel from these clips/photos, to this song":
 5. `kinetic_title` (stacked pop-in lines), `progress_bar`, only when the user wants text/graphics; "no text" means none.
 6. Draft render, storyboard sheet, fix, final render. Quality tip: sources are often 576x1024, so `portrait_fit` upscales and sharpens lightly.
 - Opacity inside the affine filter does not fade; fade overlays with a `brightness` alpha filter (the light/flash tools do this).
+
+## G. Motion graphics and light work with EffectCraft (bespoke, never generic)
+
+EffectCraft is an After-Effects-style compositor (shape layers, Trim Paths, keyframes, 300+ effects, ExtendScript/JSX). Tools: `ec_preview` (design loop), `ec_script` (any JSX), and starting points `ec_light_signature`, `ec_flare`, `ec_shockwave`, `ec_sweep`, `ec_leak`. Renders come back as transparent ProRes 4444 and sit on a free track.
+
+**The standard: it must look like a senior motion designer made it for THIS shot.** Presets are scaffolding, not the deliverable. Never ship a stock effect dropped on a shot unchanged.
+
+Process for every hero moment:
+1. **Study the real frame.** `portrait_fit` the shot exactly as it will appear in the edit, `extract_frame`, then overlay a grid (`ffmpeg ... drawgrid=w=108:h=60`) and READ coordinates off it as % of the frame. The effect must sit exactly on the actual feature (light bar, badge, headlight, wheel hub), not on guessed numbers.
+2. **Design in JSX, per shot.** Choose what the subject suggests: a bar that ignites from the badge outward, rails that follow, rings where it lands. Build it with `ecLine`, `ecBloom`, `ecFlare`, `ecStreak`, `ecDisc` or raw AE calls.
+3. **Preview before placing.** `ec_preview(project, jsx, dur, [times], plate=frame.png)` returns a contact sheet. `Read` it. Fix and repeat until it is right. Only then `ec_script` the same JSX (without the plate) to put it on the timeline.
+4. **Restraint is the quality signal.** Layer a wide soft halo, a mid colour stroke and a thin white-hot core, all with ADD blend; ease motion (dense keys, not linear); flicker LEDs on ignition; leave a soft afterglow. Never blow out faces: keep bloom sizes and peaks modest, dim the footage under the effect (`dim` 0.2 to 0.3), and keep rings and streaks small. If a frame looks "loud", it is wrong.
+5. **Edit with intent.** Hard cuts on the beat are the default. Use a whip, punch or flash only where the story turns (cover pulled off, the drop, the final hero). One signature light moment per hero shot. No random effect cycle, no leaks and flashes as wallpaper.
+
+JSX facts (all verified): shape layers are positioned from the comp centre, so set `Position` to `[0,0]` and use absolute pixel vertices. Match names that work: `ADBE Glo2` (props `-0002` threshold, `-0003` radius, `-0004` intensity), `ADBE Gaussian Blur 2`, `ADBE Lens Flare` (center `-0001`, brightness `-0002`), `CC Light Rays`, `ADBE Fractal Noise`, `ADBE Radial Blur`, `ADBE Echo`, `ADBE Turbulent Displace`, `ADBE Tint`, `ADBE Fill`. Not available: `ADBE Directional Blur`, `ADBE Optical Flares`. Use `layer.blendingMode = BlendingMode.ADD` for light. Pre-defined in your script: `P.W/H/fps/dur`, `ecC(hex)`, `ecPx([x%,y%])`, `ecPlate(comp)` (call right after `addComp` when previewing), `ecSave()` (call last). The comp must be named `G` unless you pass `comp=`.
+
+Also available directly: the `effectcraft` MCP server (upstream engine, 700+ commands, confined to Downloads/Movies/Pictures/KdenliveProjects) for hand-built compositions; or run `~/.10xeditor/effectcraft/effectcraft-cli script file.jsx` yourself.

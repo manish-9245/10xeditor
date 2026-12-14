@@ -304,7 +304,7 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
   <div class="node"><div class="ic">⌨️</div><span class="n">1</span><h4>Run one command</h4><p>curl | bash. Checksum-verified kit download.</p></div>
   <div class="node"><div class="ic">🔎</div><span class="n">2</span><h4>Discover</h4><p>Python, Kdenlive, fluidsynth, GarageBand, Claude Code.</p></div>
   <div class="node"><div class="ic">📦</div><span class="n">3</span><h4>Install the gaps</h4><p>Homebrew formulas and the Kdenlive cask, with consent.</p></div>
-  <div class="node"><div class="ic">🧪</div><span class="n">4</span><h4>Build the env</h4><p>Private venv, MCP libs, yt-dlp, studio soundfont.</p></div>
+  <div class="node"><div class="ic">🧪</div><span class="n">4</span><h4>Build the env</h4><p>Private venv, MCP libs, yt-dlp, studio soundfont, EffectCraft engine.</p></div>
   <div class="node"><div class="ic">🧠</div><span class="n">5</span><h4>Teach Claude</h4><p>Skills copied, 2 MCP servers registered.</p></div>
   <div class="node"><div class="ic">🩺</div><span class="n">6</span><h4>Doctor</h4><p>Green checks, or the exact fix for each red one.</p></div>
  </div>
@@ -369,9 +369,9 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
   <div class="col"><h5>Claude Code</h5>
    <div class="box k"><b>Skill: kdenlive-pro</b><span>workflow, recipes, limits</span></div><div class="box m"><b>Skill: garageband-pro</b><span>music workflow</span></div><div class="box"><b>Animation pack</b><span>15 styles, optional</span></div></div>
   <div class="col"><h5>MCP servers</h5>
-   <div class="box k"><b>kdenlive-pro</b><span>58 tools · cut, grade, light, caption, render</span></div><div class="box m"><b>garageband-pro</b><span>50 tools · compose, mix, master</span></div></div>
+   <div class="box k"><b>kdenlive-pro</b><span>66 tools · cut, grade, light, caption, render</span></div><div class="box m"><b>garageband-pro</b><span>50 tools · compose, mix, master</span></div></div>
   <div class="col"><h5>Engines</h5>
-   <div class="box c"><b>Kdenlive / MLT melt</b><span>renders the project</span></div><div class="box c"><b>FFmpeg · yt-dlp</b><span>fit, probe, fetch</span></div><div class="box c"><b>FluidSynth</b><span>MIDI to audio</span></div><div class="box c"><b>Kokoro · Parakeet</b><span>voice + word timing</span></div></div>
+   <div class="box c"><b>Kdenlive / MLT melt</b><span>renders the project</span></div><div class="box c"><b>FFmpeg · yt-dlp</b><span>fit, probe, fetch</span></div><div class="box c"><b>FluidSynth</b><span>MIDI to audio</span></div><div class="box c"><b>Kokoro · Parakeet</b><span>voice + word timing</span></div><div class="box c"><b>EffectCraft</b><span>After-Effects-style motion graphics</span></div></div>
   <div class="col"><h5>Output</h5>
    <div class="box"><b>.mp4</b><span>1080x1920 ready</span></div><div class="box"><b>.kdenlive</b><span>open and tweak in the app</span></div><div class="box"><b>.mid · .wav</b><span>open in GarageBand</span></div></div>
  </div>
@@ -400,7 +400,7 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
    <div class="st a"><b>Beat grid</b>snap cuts to onsets<code>detect_beats</code></div>
    <div class="st v"><b>Fit to 9:16</b>whole group or full crop + pan<code>portrait_fit</code></div>
    <div class="st v"><b>Cut + hit-cuts</b>whip, punch, spin, glitch<code>add_clip · cut_fx</code></div>
-   <div class="st l"><b>Lights</b>flares, light trace, leaks<code>lens_flare · light_trace<br>light_sweep · light_leak</code></div>
+   <div class="st l"><b>Lights</b>flares, light trace, leaks<code>ec_script · ec_preview<br>ec_light_signature · ec_flare</code></div>
    <div class="st d"><b>Render</b>draft then final<code>render</code></div>
   </div></div>
 
@@ -452,7 +452,7 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
   <div class="reveal">
    <div class="eyebrow">Lights & motion graphics</div>
    <h2>After-Effects-style light work, from a sentence</h2>
-   <p class="sec-lede">Draw a neon trace along a car's light bar with a star on the tip and pulse rings at the headlights. Drop a lens flare on a logo. Sweep light across the paint. The picture dims while the light plays, so it pops even on white.</p>
+   <p class="sec-lede">Powered by <b>EffectCraft</b>, an After-Effects-style engine. Claude studies the real frame, reads the car's light bar off a grid, then writes a custom effect for that shot: a neon bar that ignites from the badge, hairline rails, chromatic fringing, bloom and a small flare where it lands. It previews on your actual footage before anything goes on the timeline, and the footage dims underneath so the light reads even on white paint.</p>
    <ul class="chk" style="margin-top:20px">
     <li><span><code>light_trace</code> draws on, follows a drifting car, rings burst at both ends</span></li>
     <li><span><code>lens_flare</code> glow, anamorphic streak, 4-point star, ring</span></li>
@@ -507,7 +507,7 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
   <div class="bt w2" style="--c:var(--am)"><h3>Sound & voice</h3><p>Local, no API bill.</p><div class="tags"><span>Kokoro TTS</span><span>Parakeet timings</span><span>duck_music</span><span>audio_fx ×6</span><span>sfx_on_cuts</span></div></div>
   <div class="bt w2" style="--c:var(--lime)"><h3>Music studio</h3><p>Compose, mix, master, open in GarageBand.</p><div class="tags"><span>16 genres</span><span>22 drum patterns</span><span>chords</span><span>melody</span><span>render_stems</span><span>master</span></div></div>
   <div class="bt w3" style="--c:var(--cy)"><h3>Understand any video</h3><p>Sample cloning that reads the original.</p><div class="tags"><span>analyze_video</span><span>reverse_engineer</span><span>detect_beats</span><span>storyboard</span><span>transcribe</span></div></div>
-  <div class="bt w3" style="--c:var(--mag)"><h3>Lights & graphics</h3><p>New: flares, traces, sweeps, leaks, kinetic type.</p><div class="tags"><span>lens_flare</span><span>light_trace</span><span>light_sweep</span><span>light_leak</span><span>flash</span><span>kinetic_title</span><span>add_title</span></div></div>
+  <div class="bt w3" style="--c:var(--mag)"><h3>Lights & graphics</h3><p>EffectCraft engine: custom per shot, previewed on your footage.</p><div class="tags"><span>ec_script</span><span>ec_preview</span><span>ec_light_signature</span><span>ec_flare</span><span>ec_shockwave</span><span>ec_sweep</span><span>ec_leak</span><span>add_title</span></div></div>
  </div>
  <p class="sec-lede reveal" style="margin-top:14px;font-size:13px">* optional free key; YouTube search also works without one.</p>
 </div></section>

@@ -21,13 +21,15 @@ doctor() {
   printf "\n${B}Claude Code${N}\n"
   if command -v claude >/dev/null; then
     ok "claude CLI" "$(claude --version 2>/dev/null | head -1)"
-    for m in kdenlive-pro garageband-pro; do
-      claude mcp get "$m" 2>/dev/null | grep -q "$KIT/mcp" && ok "mcp $m" "registered" || miss "mcp $m" "run: 10x repair"
+    for m in kdenlive-pro garageband-pro effectcraft; do
+      pat="$KIT/mcp"; [ "$m" = effectcraft ] && pat="$TENX_HOME/effectcraft"
+      claude mcp get "$m" 2>/dev/null | grep -q "$pat" && ok "mcp $m" "registered" || miss "mcp $m" "run: 10x repair"
     done
   else miss "claude CLI" "install Claude Code, then: 10x repair"; fi
   for s in kdenlive-pro garageband-pro; do [ -f "$HOME/.claude/skills/$s/SKILL.md" ] && ok "skill $s" || miss "skill $s" "run: 10x repair"; done
   printf "\n${B}Optional${N}\n"
   [ -d /Applications/GarageBand.app ] && ok "GarageBand" "opens the MIDI we write" || opt "GarageBand" "not installed: music still renders to wav/mp3"
+  EC="$TENX_HOME/effectcraft/effectcraft-cli"; [ -x "$EC" ] && ok "EffectCraft (motion graphics)" "$("$EC" --version 2>/dev/null | head -1)" || miss "EffectCraft (lights, flares)" "run: 10x repair"
   [ -d "$HOME/claude-animation-skills" ] && ok "animation skill pack" "15 styles" || opt "animation skill pack" "10x repair --animation"
   [ -f "$HOME/claude-animation-skills/kit/models/kokoro-v1.0.onnx" ] && ok "AI voices (Kokoro)" || opt "AI voices (Kokoro)" "10x repair --voice  (~1 GB)"
   [ -d "$HOME/rea-video" ] && ok "rea-video" "shot-by-shot breakdown" || opt "rea-video" "10x repair --animation"
@@ -47,7 +49,7 @@ case "${1:-doctor}" in
   uninstall)
     printf "Remove 10xeditor (MCP servers, skills, %s)? Your projects stay. [y/N] " "$TENX_HOME"; read -r a
     [ "$a" = y ] || exit 0
-    command -v claude >/dev/null && for m in kdenlive-pro garageband-pro; do claude mcp remove "$m" -s user >/dev/null 2>&1; done
+    command -v claude >/dev/null && for m in kdenlive-pro garageband-pro effectcraft; do claude mcp remove "$m" -s user >/dev/null 2>&1; done
     rm -rf "$HOME/.claude/skills/kdenlive-pro" "$HOME/.claude/skills/garageband-pro" "$TENX_HOME" "$HOME/.local/bin/10x"
     echo "Removed. Projects in ~/KdenliveProjects and ~/GarageBandProjects were kept.";;
   version) cat "$KIT/VERSION" 2>/dev/null || echo dev;;

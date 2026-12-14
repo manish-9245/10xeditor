@@ -2031,6 +2031,287 @@ def reverse_engineer(path: str, lang: str = "en", vlm: bool = False) -> dict:
     return {"folder": str(out), "video_md": str(out / "VIDEO.md"), "timeline": str(out / "video" / "timeline.md"), "summary": card[:3500]}
 
 
+# ---------------------------------------------------------------- EffectCraft (After-Effects-style motion graphics)
+def _ec_bin() -> str:
+    for c in (os.environ.get("EFFECTCRAFT_BIN"), str(Path(os.environ.get("TENX_HOME", Path.home() / ".10xeditor")) / "effectcraft" / "effectcraft-cli"),
+              shutil.which("effectcraft-cli")):
+        if c and Path(c).is_file():
+            return c
+    raise RuntimeError("EffectCraft not found. Run `10x repair` (installs it) or set EFFECTCRAFT_BIN to effectcraft-cli.")
+
+
+_EC_LIB = r"""
+var W=P.W,H=P.H,FPS=P.fps,DUR=P.dur;
+function ecC(h){h=h.replace("#","");return [parseInt(h.substr(0,2),16)/255,parseInt(h.substr(2,2),16)/255,parseInt(h.substr(4,2),16)/255];}
+function ecPx(pt){return [pt[0]/100*W, pt[1]/100*H];}
+function ecFx(l,n){return l.property("ADBE Effect Parade").addProperty(n);}
+function ecBlur(l,v){if(v>0){ecFx(l,"ADBE Gaussian Blur 2").property("ADBE Gaussian Blur 2-0001").setValue(v);}}
+function ecGlow(l,thr,rad,inten){var g=ecFx(l,"ADBE Glo2");g.property("ADBE Glo2-0002").setValue(thr);g.property("ADBE Glo2-0003").setValue(rad);g.property("ADBE Glo2-0004").setValue(inten);}
+function ecOp(l,keys){var o=l.property("Transform").property("Opacity");for(var i=0;i<keys.length;i++)o.setValueAtTime(keys[i][0],keys[i][1]);}
+function ecShape(comp,name){var sh=comp.layers.addShape();sh.name=name;sh.property("Transform").property("Position").setValue([0,0]);return sh;}
+function ecLine(comp,name,pts,col,wid,blur,glow,t0,t1,tailA,tailB){
+  var sh=ecShape(comp,name);
+  var g=sh.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");
+  var p=g.property("ADBE Vectors Group").addProperty("ADBE Vector Shape - Group");
+  var s=new Shape();s.vertices=pts;var z=[];for(var i=0;i<pts.length;i++)z.push([0,0]);s.inTangents=z;s.outTangents=z;s.closed=false;
+  p.property("ADBE Vector Shape").setValue(s);
+  var st=g.property("ADBE Vectors Group").addProperty("ADBE Vector Graphic - Stroke");
+  st.property("ADBE Vector Stroke Color").setValue(col);st.property("ADBE Vector Stroke Width").setValue(wid);st.property("ADBE Vector Stroke Line Cap").setValue(2);st.property("ADBE Vector Stroke Line Join").setValue(2);
+  var tr=g.property("ADBE Vectors Group").addProperty("ADBE Vector Filter - Trim");
+  var e=tr.property("ADBE Vector Trim End");e.setValueAtTime(t0,0);e.setValueAtTime(t1,100);
+  if(tailA!==undefined){var b=tr.property("ADBE Vector Trim Start");b.setValueAtTime(tailA,0);b.setValueAtTime(tailB,100);}
+  sh.blendingMode=BlendingMode.ADD;ecBlur(sh,blur);if(glow)ecGlow(sh,glow[0],glow[1],glow[2]);return sh;
+}
+function ecDisc(comp,name,x,y,w,h,col,stroke){
+  var sh=comp.layers.addShape();sh.name=name;sh.property("Transform").property("Position").setValue([x,y]);
+  var g=sh.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");
+  var el=g.property("ADBE Vectors Group").addProperty("ADBE Vector Shape - Ellipse");el.property("ADBE Vector Ellipse Size").setValue([w,h]);
+  if(stroke){var st=g.property("ADBE Vectors Group").addProperty("ADBE Vector Graphic - Stroke");st.property("ADBE Vector Stroke Color").setValue(col);st.property("ADBE Vector Stroke Width").setValue(stroke);}
+  else{var f=g.property("ADBE Vectors Group").addProperty("ADBE Vector Graphic - Fill");f.property("ADBE Vector Fill Color").setValue(col);}
+  sh.blendingMode=BlendingMode.ADD;return sh;
+}
+function ecBloom(comp,name,x,y,t0,col,rad,life,peak){
+  var sh=ecDisc(comp,name,x,y,rad,rad*0.6,col,0);
+  ecOp(sh,[[t0,0],[t0+0.1,peak],[t0+life*0.45,peak*0.4],[t0+life,0]]);
+  var sc=sh.property("Transform").property("Scale");sc.setValueAtTime(t0,[35,35]);sc.setValueAtTime(t0+0.22,[125,125]);sc.setValueAtTime(t0+life,[100,100]);
+  ecBlur(sh,rad*0.33);return sh;
+}
+function ecFlare(comp,name,x,y,t0,life,bright,peak){
+  var s=comp.layers.addSolid([0,0,0],name,W,H,1);s.blendingMode=BlendingMode.ADD;
+  var f=ecFx(s,"ADBE Lens Flare");f.property("ADBE Lens Flare-0001").setValue([x,y]);f.property("ADBE Lens Flare-0002").setValue(bright);
+  ecOp(s,[[t0,0],[t0+0.1,peak],[t0+life*0.5,peak*0.55],[t0+life,0]]);return s;
+}
+function ecStreak(comp,name,x,y,t0,life,len,col,peak){peak=(peak===undefined?100:peak);
+  var sh=ecShape(comp,name);sh.property("Transform").property("Position").setValue([x,y]);
+  var g=sh.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");
+  var p=g.property("ADBE Vectors Group").addProperty("ADBE Vector Shape - Group");
+  var s=new Shape();s.vertices=[[-len,0],[len,0]];s.inTangents=[[0,0],[0,0]];s.outTangents=[[0,0],[0,0]];s.closed=false;p.property("ADBE Vector Shape").setValue(s);
+  var st=g.property("ADBE Vectors Group").addProperty("ADBE Vector Graphic - Stroke");st.property("ADBE Vector Stroke Color").setValue(col);st.property("ADBE Vector Stroke Width").setValue(5);st.property("ADBE Vector Stroke Line Cap").setValue(2);
+  sh.blendingMode=BlendingMode.ADD;ecBlur(sh,6);
+  ecOp(sh,[[t0,0],[t0+0.08,peak],[t0+life,0]]);
+  var sc=sh.property("Transform").property("Scale");sc.setValueAtTime(t0,[20,100]);sc.setValueAtTime(t0+0.25,[100,100]);sc.setValueAtTime(t0+life,[135,100]);return sh;
+}
+function ecPlate(comp){ if(!P.plate)return; var pl=comp.layers.add(app.project.importFile(new ImportOptions(new File(P.plate))));pl.name="PLATE";
+  var d=comp.layers.addSolid([0,0,0],"plate_dim",W,H,1);ecOp(d,[[0,0],[0.4,P.plate_dim*100],[DUR-0.5,P.plate_dim*100],[DUR,0]]);}
+function ecSave(){app.project.save(new File(P.ecproj));}
+"""
+
+_EC_PRESETS = {
+"light_signature": r"""
+var comp=app.project.items.addComp("G",W,H,1,DUR,FPS);
+var cen=ecPx(P.center),lp=ecPx(P.left),rp=ecPx(P.right),Y=cen[1],CX=cen[0],LX=lp[0],RX=rp[0],LY=lp[1],RY=rp[1];
+var ICE=ecC(P.color),HOT=[Math.min(1,ICE[0]+0.5),Math.min(1,ICE[1]+0.3),1],K=P.thickness;
+// eased progress curve (easeOutCubic) as dense keys so it works in any interpreter
+function easeKeys(prop,t0,t1,v0,v1,n){ for(var i=0;i<=n;i++){ var u=i/n, e=1-Math.pow(1-u,3); prop.setValueAtTime(t0+(t1-t0)*u, v0+(v1-v0)*e);} }
+function half(name,x0,x1,y0,y1,col,wid,blur,glow,t0,t1,tailA,tailB){
+  var sh=ecShape(comp,name);
+  var g=sh.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");
+  var p=g.property("ADBE Vectors Group").addProperty("ADBE Vector Shape - Group");
+  var s=new Shape(); s.vertices=[[x0,y0],[(x0+x1)/2,(y0+y1)/2-3],[x1,y1]]; s.inTangents=[[0,0],[0,0],[0,0]]; s.outTangents=[[0,0],[0,0],[0,0]]; s.closed=false;
+  p.property("ADBE Vector Shape").setValue(s);
+  var st=g.property("ADBE Vectors Group").addProperty("ADBE Vector Graphic - Stroke");
+  st.property("ADBE Vector Stroke Color").setValue(col); st.property("ADBE Vector Stroke Width").setValue(wid); st.property("ADBE Vector Stroke Line Cap").setValue(2);
+  var tr=g.property("ADBE Vectors Group").addProperty("ADBE Vector Filter - Trim");
+  easeKeys(tr.property("ADBE Vector Trim End"),t0,t1,0,100,10);
+  if(tailA!==undefined){ easeKeys(tr.property("ADBE Vector Trim Start"),tailA,tailB,0,100,10); }
+  sh.blendingMode=BlendingMode.ADD; ecBlur(sh,blur); if(glow) ecGlow(sh,glow[0],glow[1],glow[2]); return sh;
+}
+// LED stutter ignition on a layer
+function ledOn(l,t0,hold,fadeA,fadeB){ ecOp(l,[[t0-0.001,0],[t0,100],[t0+0.03,10],[t0+0.06,100],[t0+0.09,30],[t0+0.12,100],[t0+0.15,60],[t0+0.18,100],[fadeA,hold],[fadeB,0]]); }
+var T0=DUR*0.10, T1=DUR*0.30, FA=DUR*0.68, FB=DUR*0.86;   // draw-on, afterglow start, end
+var sides=[[LX,LY,-1],[RX,RY,1]];
+for(var i=0;i<2;i++){
+  var ex=sides[i][0], ey=sides[i][1], d=sides[i][2], nm=(i?"R":"L");
+  var h1=half("halo"+nm,CX,ex,Y,ey,ICE,30*K,14*K,null,T0,T1,FA-0.2,FB); ledOn(h1,T0,45,FA,FB);
+  var h2=half("mid"+nm,CX,ex,Y,ey,HOT,11*K,4*K,[55,16*K,1.0],T0,T1,FA-0.2,FB); ledOn(h2,T0,55,FA,FB);
+  var h3=half("core"+nm,CX,ex,Y,ey,[1,1,1],4*K,0,[40,7*K,1.0],T0,T1,FA-0.2,FB); ledOn(h3,T0,65,FA,FB);
+  // chromatic fringe, ±2px, low opacity
+  var cr=half("fringeR"+nm,CX,ex,Y-2,ey-2,[1,0.15,0.35],3,1.5,null,T0,T1,FA-0.2,FB); ecOp(cr,[[T0,0],[T0+0.05,55],[FA,30],[FB,0]]);
+  var cc=half("fringeC"+nm,CX,ex,Y+2,ey+2,[0.1,0.9,1],3,1.5,null,T0,T1,FA-0.2,FB); ecOp(cc,[[T0,0],[T0+0.05,55],[FA,30],[FB,0]]);
+  // hairline rails offset above/below, arrive slightly later
+  for(var r=-1;r<=1;r+=2){ var rl=half("rail"+nm+r,CX+d*18,ex-d*6,Y+r*26,ey+r*22,HOT,2,1.5,[50,8,1.0],T0+0.10,T1+0.12,FA-0.1,FB); ecOp(rl,[[T0+0.1,0],[T0+0.2,70],[FA,35],[FB,0]]); }
+  // ignition at the headlight when the trace lands
+  var bl=ecBloom(comp,"bloom"+nm,ex,ey,T1-0.06,ICE,135*K,1.4,62);
+  var wh=ecBloom(comp,"white"+nm,ex,ey,T1-0.06,[1,1,1],44*K,1.0,80);
+  ecStreak(comp,"streak"+nm,ex,ey,T1-0.06,1.1,W*0.2,HOT,70);
+  if(P.flare){ecFlare(comp,"flare"+nm,ex,ey,T1-0.06,1.1,P.flare_bright*0.45,P.flare_peak*0.45);}
+  // pulse ring
+  var rg=ecDisc(comp,"ring"+nm,ex,ey,110,110,HOT,3); var sc=rg.property("Transform").property("Scale"); sc.setValueAtTime(T1-0.04,[8,8]); sc.setValueAtTime(T1+0.8,[135,135]);
+  ecOp(rg,[[T1-0.04,0],[T1,70],[T1+0.8,0]]); ecBlur(rg,2); ecGlow(rg,45,14,1.0);
+}
+// badge spark at the centre where it starts
+ecBloom(comp,"seed",CX,Y,T0-0.02,[1,1,1],50,0.7,85); ecBloom(comp,"seedhalo",CX,Y,T0-0.02,ICE,150,0.9,55);
+ecSave();""",
+"flare": r"""
+var comp=app.project.items.addComp("G",W,H,1,DUR,FPS);
+var col=ecC(P.color),c=ecPx([P.x,P.y]),k=P.size;
+ecBloom(comp,"bloom",c[0],c[1],0,col,260*k,DUR,100);ecBloom(comp,"white",c[0],c[1],0,[1,1,1],90*k,DUR*0.8,100);
+ecFlare(comp,"flare",c[0],c[1],0,DUR,P.bright,P.peak);ecStreak(comp,"streak",c[0],c[1],0,DUR,W*0.5*k,col);
+ecSave();""",
+"shockwave": r"""
+var comp=app.project.items.addComp("G",W,H,1,DUR,FPS);
+var col=ecC(P.color),c=ecPx([P.x,P.y]),k=P.size;
+for(var i=0;i<3;i++){
+  var r=ecDisc(comp,"ring"+i,c[0],c[1],300*k,300*k,col,10-i*2);var t0=i*0.07;
+  var sc=r.property("Transform").property("Scale");sc.setValueAtTime(t0,[6,6]);sc.setValueAtTime(DUR,[300+i*60,300+i*60]);
+  ecOp(r,[[t0,0],[t0+0.04,100],[DUR*0.7,35],[DUR,0]]);ecBlur(r,3+i*3);ecGlow(r,40,18,1.2);
+}
+ecBloom(comp,"flash",c[0],c[1],0,[1,1,1],200*k,DUR*0.5,100);ecBloom(comp,"flashc",c[0],c[1],0,col,380*k,DUR*0.7,70);
+ecSave();""",
+"sweep": r"""
+var comp=app.project.items.addComp("G",W,H,1,DUR,FPS);
+var col=ecC(P.color);
+var sh=comp.layers.addShape();sh.name="band";
+var g=sh.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");
+var rc=g.property("ADBE Vectors Group").addProperty("ADBE Vector Shape - Rect");rc.property("ADBE Vector Rect Size").setValue([P.width*W/100,H*1.8]);
+var f=g.property("ADBE Vectors Group").addProperty("ADBE Vector Graphic - Fill");f.property("ADBE Vector Fill Color").setValue(col);
+var tf=sh.property("Transform");tf.property("Rotation").setValue(P.angle);
+var pos=tf.property("Position");pos.setValueAtTime(0,[-W*0.4,H*0.5]);pos.setValueAtTime(DUR,[W*1.4,H*0.5]);
+ecOp(sh,[[0,0],[DUR*0.2,P.peak],[DUR*0.8,P.peak],[DUR,0]]);sh.blendingMode=BlendingMode.ADD;ecBlur(sh,P.width*W/100*0.45);
+ecSave();""",
+"leak": r"""
+var comp=app.project.items.addComp("G",W,H,1,DUR,FPS);
+var cols=[ecC(P.color),ecC(P.color2),ecC(P.color)];
+for(var i=0;i<3;i++){
+  var x0=[-0.1,0.45,1.0][i]*W, y0=[0.2,0.75,0.5][i]*H;
+  var d=ecDisc(comp,"leak"+i,x0,y0,W*0.9,H*0.5,cols[i],0);ecBlur(d,W*0.28);
+  var pos=d.property("Transform").property("Position");pos.setValueAtTime(0,[x0,y0]);pos.setValueAtTime(DUR,[x0+(i%2?-1:1)*W*0.35,y0+(i==1?-1:1)*H*0.12]);
+  ecOp(d,[[0,0],[DUR*0.3,P.peak*(0.6+0.2*i)],[DUR*0.7,P.peak*0.8],[DUR,0]]);
+}
+ecSave();""",
+}
+
+
+def _ec_render(project: str, body: str, params: dict, dur_s: float, comp: str = "G", name: str = "gfx", fmt: str = "prores") -> tuple[str, Path]:
+    """Run a JSX body in EffectCraft, render comp `comp` with alpha (ProRes 4444), ingest into the Kdenlive project. Returns (asset id, file)."""
+    p = load(project)
+    W, H, fps = p["width"], p["height"], max(1, frames(p, 1.0))
+    d = pdir(project) / "ec"
+    d.mkdir(exist_ok=True)
+    tag = f"{re.sub(r'[^A-Za-z0-9_-]', '', name)[:24]}_{uuid.uuid4().hex[:6]}"
+    prm = {"W": W, "H": H, "fps": fps, "dur": dur_s, "ecproj": str(d / f"{tag}.ecproj"), **params}
+    (d / f"{tag}.jsx").write_text("var P=" + json.dumps(prm) + ";\n" + _EC_LIB + body)
+    ec = _ec_bin()
+    r = run([ec, "script", str(d / f"{tag}.jsx")], 300)
+    if r.returncode != 0 or "rror" in (r.stdout + r.stderr)[:400]:
+        raise RuntimeError("EffectCraft script failed: " + (r.stderr or r.stdout)[-600:])
+    out = d / f"{tag}.mov"
+    r = run([ec, "render", str(d / f"{tag}.ecproj"), "--comp", comp, "--out", str(out), "--format", "prores", "--prores", "4444", "--channels", "rgba"], 900)
+    if r.returncode != 0 or not out.exists():
+        raise RuntimeError("EffectCraft render failed: " + (r.stderr or r.stdout)[-600:])
+    aid = _ingest(p, str(out), tag)
+    save(p)
+    return aid, out
+
+
+def _ec_place(project: str, aid: str, at_s: float, dur_s: float, base: int = 26) -> str:
+    p = load(project)
+    d, st = max(2, frames(p, dur_s)), max(0, frames(p, at_s))
+    t = _free_track(p, st, d, base=base)
+    c = place(p, t, {"asset": aid, "in": 0, "dur": d, "start": st, "filters": []})
+    save(p)
+    return c["id"]
+
+
+def _ec_preset(project, kind, at_s, dur_s, params, dim=0.0, name=None):
+    aid, f = _ec_render(project, _EC_PRESETS[kind], params, dur_s, name=name or kind)
+    cid = _ec_place(project, aid, at_s, dur_s)
+    if dim > 0:
+        _dim(project, at_s, dur_s, dim)
+    return {"clip": cid, "asset": aid, "file": str(f), "at_s": at_s, "dur_s": dur_s}
+
+
+@mcp.tool()
+def ec_doctor() -> dict:
+    """Check the EffectCraft engine (the After-Effects-style compositor used for lights/flares/motion graphics): path, version, and a tiny test render."""
+    ec = _ec_bin()
+    v = run([ec, "--version"], 30)
+    return {"path": ec, "version": (v.stdout or v.stderr).strip(), "ok": v.returncode == 0,
+            "presets": list(_EC_PRESETS), "note": "ec_light_signature, ec_flare, ec_shockwave, ec_sweep, ec_leak, ec_script"}
+
+
+@mcp.tool()
+def ec_light_signature(project: str, at_s: float, center: list[float], left: list[float], right: list[float], dur_s: float = 2.6, color: str = "#4da0ff",
+                       thickness: float = 1.0, flare: bool = True, flare_bright: float = 70, flare_peak: float = 70, dim: float = 0.28) -> dict:
+    """Signature light effect (EffectCraft, After-Effects quality). A neon bar ignites at `center` (e.g. the badge) and draws OUTWARD to `left` and `right`
+    (e.g. the two headlights) with LED-flicker ignition, hairline rails, chromatic fringing, a bloom + tiny flare + streak + pulse ring where it lands,
+    then settles into a soft afterglow. Points are [x%, y%] of the frame; read them off a gridded extract_frame of the real shot (the effect must sit
+    exactly on the car's light bar). dim darkens footage underneath so it reads on white paint. It is a BASE: for a bespoke look use ec_script."""
+    return _ec_preset(project, "light_signature", at_s, dur_s, {"center": center, "left": left, "right": right, "color": color, "thickness": thickness,
+                      "flare": flare, "flare_bright": flare_bright, "flare_peak": flare_peak}, dim, "lightsig")
+
+
+@mcp.tool()
+def ec_flare(project: str, at_s: float, x_pct: float = 50, y_pct: float = 50, dur_s: float = 0.9, color: str = "#ffcf8a", size: float = 1.0,
+             bright: float = 80, peak: float = 80, dim: float = 0.25) -> dict:
+    """A proper cinematic lens flare at a point (logo, headlight, sun, reveal moment): glow bloom + hot core + EffectCraft lens flare (star rays, ghosts) + anamorphic streak."""
+    return _ec_preset(project, "flare", at_s, dur_s, {"x": x_pct, "y": y_pct, "color": color, "size": size, "bright": bright, "peak": peak}, dim, "flare")
+
+
+@mcp.tool()
+def ec_shockwave(project: str, at_s: float, x_pct: float = 50, y_pct: float = 50, dur_s: float = 0.8, color: str = "#6fd0ff", size: float = 1.0, dim: float = 0.0) -> dict:
+    """Beat-drop impact: three glowing rings expand from a point with a white flash. Good on the drop or a hit-cut."""
+    return _ec_preset(project, "shockwave", at_s, dur_s, {"x": x_pct, "y": y_pct, "color": color, "size": size}, dim, "shock")
+
+
+@mcp.tool()
+def ec_sweep(project: str, at_s: float, dur_s: float = 0.9, color: str = "#ffffff", angle: float = 20, width_pct: float = 14, peak: float = 55) -> dict:
+    """A glossy light band sweeping diagonally across the frame (the 'shine across the paint' look)."""
+    return _ec_preset(project, "sweep", at_s, dur_s, {"color": color, "angle": angle, "width": width_pct, "peak": peak}, 0, "sweep")
+
+
+@mcp.tool()
+def ec_leak(project: str, at_s: float, dur_s: float = 1.2, color: str = "#ff8a3c", color2: str = "#ff3d8b", peak: float = 70) -> dict:
+    """Warm drifting light leaks (big soft blobs of colour that float and fade) for transitions and mood."""
+    return _ec_preset(project, "leak", at_s, dur_s, {"color": color, "color2": color2, "peak": peak}, 0, "leak")
+
+
+@mcp.tool()
+def ec_preview(project: str, jsx: str, dur_s: float, times: list[float], plate: str, comp: str = "G", plate_dim: float = 0.28, cols: int = 3) -> dict:
+    """DESIGN LOOP for bespoke motion graphics: run your JSX over a real frame of the shot and get a contact sheet of the result at several times,
+    WITHOUT touching the timeline. `plate` = a 1080x1920-ish still of the actual shot (use portrait_fit + extract_frame). In your JSX call ecPlate(comp)
+    right after creating the comp so the plate sits underneath. Iterate until it looks hand-crafted, then place it with ec_script (same JSX, no plate)."""
+    p = load(project)
+    d = pdir(project) / "ec"
+    d.mkdir(exist_ok=True)
+    tag = "prev_" + uuid.uuid4().hex[:6]
+    prm = {"W": p["width"], "H": p["height"], "fps": max(1, frames(p, 1.0)), "dur": dur_s, "ecproj": str(d / f"{tag}.ecproj"), "plate": plate, "plate_dim": plate_dim}
+    (d / f"{tag}.jsx").write_text("var P=" + json.dumps(prm) + ";\n" + _EC_LIB + jsx)
+    ec = _ec_bin()
+    r = run([ec, "script", str(d / f"{tag}.jsx")], 300)
+    if r.returncode != 0 or "rror" in (r.stdout + r.stderr)[:400]:
+        raise RuntimeError("EffectCraft script failed: " + (r.stderr or r.stdout)[-600:])
+    shots = []
+    for i, t in enumerate(times):
+        f = d / f"{tag}_{i}.png"
+        r = run([ec, "render-frame", str(d / f"{tag}.ecproj"), "--comp", comp, "--time", str(t), "--out", str(f)], 120)
+        if r.returncode != 0 or not f.exists():
+            raise RuntimeError("preview render failed: " + (r.stderr or r.stdout)[-400:])
+        shots.append(f)
+    n = len(shots)
+    rows = (n + cols - 1) // cols
+    inp = [x for f in shots for x in ("-i", str(f))]
+    fl = "".join(f"[{i}]scale=360:-2[s{i}];" for i in range(n))
+    fl += "".join(f"[s{i}]" for i in range(n)) + f"xstack=inputs={n}:layout=" + "|".join(f"{(i % cols) * 360}_{(i // cols) * 640}" for i in range(n))
+    sheet = d / f"{tag}_sheet.png"
+    run([exe("ffmpeg"), "-v", "error", "-y", *inp, "-filter_complex", fl, str(sheet)], 120)
+    return {"sheet": str(sheet), "frames": [str(f) for f in shots], "times": times, "note": "Look at the sheet (Read it). Check: effect sits exactly on the real feature, nothing blows out faces, motion eases, restraint."}
+
+
+@mcp.tool()
+def ec_script(project: str, jsx: str, dur_s: float, at_s: float = 0, comp: str = "G", name: str = "custom", place_clip: bool = True) -> dict:
+    """Run ANY After-Effects-style ExtendScript (JSX) in EffectCraft and drop the result on the timeline with transparency. Full AE object model
+    (comps, shape/text/solid layers, keyframes, expressions, 300+ effects: Glow, Lens Flare, Light Rays, Fractal Noise, Radial Blur, Echo...).
+    Pre-defined for you: P.W, P.H (project size), P.fps, P.dur, P.ecproj and helpers ecC(hex), ecPx([x%,y%]), ecLine, ecBloom, ecFlare, ecStreak, ecDisc, ecGlow, ecBlur.
+    Your script must create a comp named `comp` with size W x H, FPS and DUR, then call ecSave(). Shape layers are positioned from the comp centre unless you set Position [0,0]."""
+    aid, f = _ec_render(project, jsx, {}, dur_s, comp=comp, name=name)
+    out = {"asset": aid, "file": str(f)}
+    if place_clip:
+        out["clip"] = _ec_place(project, aid, at_s, dur_s)
+    return out
+
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--set-key":  # python server.py --set-key NAME=value
         k, v = sys.argv[2].split("=", 1)

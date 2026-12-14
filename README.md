@@ -39,3 +39,7 @@ site/              the website source
 - Not yet verified: opening exported `.kdenlive` files in the Kdenlive window, GarageBand menu automation, judging music by ear.
 
 **License: free for personal and noncommercial use, paid for commercial use.** Licensed under [PolyForm Noncommercial 1.0.0](LICENSE). Using it in a business, for client work, or in anything that earns money needs a paid commercial license from the author: open an issue to arrange one.
+
+## Third-party components
+
+EffectCraft (motion graphics engine, Apache-2.0 / MIT, https://github.com/storytold/effectcraft) is downloaded by the installer with a pinned SHA-256 and kept under its own license in `~/.10xeditor/effectcraft/licenses/`. It is not part of this repository.

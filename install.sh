@@ -114,6 +114,24 @@ SF2="$TENX_HOME/soundfonts/GeneralUser-GS.sf2"
 if [ -s "$SF2" ]; then ok "GeneralUser GS soundfont already there"
 else run mkdir -p "$TENX_HOME/soundfonts"; if [ -t 1 ]; then run curl -fL --progress-bar "$SF2_URL" -o "$SF2"; else run curl -fsSL "$SF2_URL" -o "$SF2"; fi; ok "downloaded GeneralUser GS (32 MB, free license)"; fi
 
+# ------------------------------------------------------------------ 6b. EffectCraft (motion graphics engine)
+step "EffectCraft: After-Effects-style motion graphics (third party, Apache-2.0 / MIT)"
+EC_VER="0.26.0"; EC_DIR="$TENX_HOME/effectcraft"; EC_BIN="$EC_DIR/effectcraft-cli"
+EC_SHA="07bab56824ada3801cefee396beb901b275196fcbe9da80dc967744dc1703a90"
+EC_URL="https://github.com/storytold/effectcraft/releases/download/v$EC_VER/effectcraft-cli-$EC_VER-macos-universal.zip"
+if [ -x "$EC_BIN" ] && "$EC_BIN" --version 2>/dev/null | grep -q "$EC_VER"; then ok "EffectCraft $EC_VER already installed"
+elif [ "$(uname -s)" != Darwin ]; then warn "EffectCraft binary here is macOS-only; skipped"
+elif [ "$DRY" = 1 ] || ask "Download EffectCraft $EC_VER (92 MB, from github.com/storytold/effectcraft)? It powers lights, flares and motion graphics."; then
+  ECT="$(mktemp -d)"; if [ -t 1 ]; then run curl -fL --progress-bar "$EC_URL" -o "$ECT/ec.zip"; else run curl -fsSL "$EC_URL" -o "$ECT/ec.zip"; fi
+  if [ "$DRY" != 1 ]; then
+    [ "$(shasum -a 256 "$ECT/ec.zip" | awk '{print $1}')" = "$EC_SHA" ] || { bad "EffectCraft checksum mismatch, not installing"; rm -rf "$ECT"; exit 1; }
+    mkdir -p "$EC_DIR/licenses"; unzip -qo "$ECT/ec.zip" -d "$ECT/x"; cp "$ECT"/x/*/effectcraft-cli "$EC_BIN"; chmod +x "$EC_BIN"
+    cp "$ECT"/x/*/LICENSE-* "$ECT"/x/*/NOTICE "$EC_DIR/licenses/" 2>/dev/null; echo "$EC_VER" > "$EC_DIR/VERSION"; rm -rf "$ECT"
+    ok "EffectCraft $EC_VER installed (checksum verified)"
+  fi
+else warn "skipped EffectCraft: lights and motion graphics tools will be unavailable (10x repair adds it later)"
+fi
+
 # ------------------------------------------------------------------ 7. skills + MCP
 step "Teaching Claude (skills + MCP servers)"
 if [ -n "$CLAUDE" ]; then
@@ -131,9 +149,18 @@ if [ -n "$CLAUDE" ]; then
     run "$CLAUDE" mcp add "$name" -s user "$@" -- "$VENV/bin/python" "$script" >/dev/null
     ok "mcp    $name"
   }
-  KENV=(); [ -n "$KD_APP" ] && KENV=(-e "KDENLIVE_BIN=$KD_APP")
+  KENV=(); [ -n "$KD_APP" ] && KENV=(-e "KDENLIVE_BIN=$KD_APP"); [ -x "${EC_BIN:-}" ] && KENV+=(-e "EFFECTCRAFT_BIN=$EC_BIN")
   reg kdenlive-pro "$KIT/mcp/kdenlive-pro/server.py" ${KENV[@]+"${KENV[@]}"}
   reg garageband-pro "$KIT/mcp/garageband-pro/server.py" -e "GBPRO_SOUNDFONT=$SF2"
+  if [ -x "$EC_BIN" ]; then
+    if true; then   # always refresh: the allowed folders may have changed
+      "$CLAUDE" mcp get effectcraft >/dev/null 2>&1 && run "$CLAUDE" mcp remove effectcraft -s user >/dev/null 2>&1 || true
+      run mkdir -p "$HOME/EffectCraftProjects" "$HOME/KdenliveProjects"
+      ECROOTS=(); for d in Downloads Movies Pictures KdenliveProjects; do [ -d "$HOME/$d" ] && ECROOTS+=(--automation-read-root "$HOME/$d"); done
+      run "$CLAUDE" mcp add effectcraft -s user -- "$EC_BIN" mcp --autosave ${ECROOTS[@]+"${ECROOTS[@]}"} --automation-write-root "$HOME/EffectCraftProjects" >/dev/null
+      ok "mcp    effectcraft (reads Downloads/Movies/Pictures/KdenliveProjects, writes ~/EffectCraftProjects)"
+    fi
+  fi
 else
   warn "Claude Code not available, so skills and MCP were not registered. After installing it, run:  10x repair"
 fi
