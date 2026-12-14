@@ -26,7 +26,7 @@ s.vc_commit(P, "shorter first clip on alt")
 s.vc_checkout(P, "main")
 ok(s.find_clip(s.load(P), "c1")[1]["dur"] == 30, "main still has the 1 s clip")
 m = s.vc_merge(P, "alt")
-ok(m.get("merged") is not False, "merge of alt into main runs")
+ok(m.get("merged") is True, "merge of alt into main runs")
 ok(s.find_clip(s.load(P), "c1")[1]["dur"] == 15, "merge brings the trim from alt")
 ok(s.vc_diff(P, "HEAD", "working")["identical"], "the merge is committed: nothing left uncommitted")
 

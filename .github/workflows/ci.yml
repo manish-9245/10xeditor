@@ -16,7 +16,7 @@ jobs:
 
       - name: Secret and personal-path scan
         run: |
-          hits=$(grep -rIlE "AIza[0-9A-Za-z_-]{30}|/Users/[a-z]+" . --exclude-dir=.git || true)
+          hits=$(grep -rIlE "AIza[0-9A-Za-z_-]{30}|/Users/[A-Za-z0-9._-]+" . --exclude-dir=.git || true)
           if [ -n "$hits" ]; then
             echo "::error::key-shaped string or personal path found in:"
             echo "$hits"

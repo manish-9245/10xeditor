@@ -9,8 +9,12 @@ if sys.platform != "darwin":
     skip("EffectCraft (ec_* tools) is a macOS binary")
     skip("the open Kdenlive window is macOS-only here")
 else:
-    d = s.ec_doctor()
-    ok(isinstance(d, dict), "ec_doctor answers on macOS")
+    try:
+        d = s.ec_doctor()
+    except RuntimeError as e:   # EffectCraft is optional: `10x` lets you skip it
+        skip(f"EffectCraft not installed: {e}")
+    else:
+        ok(isinstance(d, dict), "ec_doctor answers on macOS")
     if not s.APPLE.exists():
         skip("Apple Vision helper not built: run `10x repair`")
     else:

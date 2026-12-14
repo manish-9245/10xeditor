@@ -4,6 +4,7 @@ Every test file imports this first. It points KDENLIVE_PRO_ROOT and TENX_HOME at
 touch real projects, then imports the kdenlive-pro server module as `s`.
 """
 import os
+import atexit
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SCRATCH = Path(tempfile.mkdtemp(prefix="10x-tests-"))
+atexit.register(shutil.rmtree, SCRATCH, ignore_errors=True)   # cleaned up even when a test fails early
 os.environ["KDENLIVE_PRO_ROOT"] = str(SCRATCH / "projects")
 os.environ["TENX_HOME"] = str(SCRATCH / "tenx")
 os.environ.setdefault("ANIM_KIT", str(SCRATCH / "no-kit"))   # voice/animation kit absent: tools must fail cleanly
@@ -48,7 +50,12 @@ def skip(reason: str) -> None:
 
 
 def have(tool: str) -> bool:
-    return shutil.which(tool) is not None
+    """True when the server can find the tool: on PATH or in the Kdenlive app bundle (where macOS installs keep melt)."""
+    try:
+        s.exe(tool)
+        return True
+    except RuntimeError:
+        return False
 
 
 def ffmpeg(*args: str) -> None:

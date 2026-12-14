@@ -25,8 +25,8 @@ ok(r2["start_s"] == 2, "add_clip without start_s appends at the end of the track
 raises(s.add_clip, P, "a1", start_s=1, dur_s=1, contains="overlaps")
 raises(s.add_clip, P, aud, track="V2", contains="can't go on")
 raises(s.add_clip, P, "a1", track="X9", contains="track must look like")
-s.add_clip(P, img, track="V2", start_s=0)
-ok(s.secs(s.load(P), s.find_clip(s.load(P), "c5")[1]["dur"]) == 5, "an image defaults to 5 s")
+still = s.add_clip(P, img, track="V2", start_s=0)["clips"][0]
+ok(s.secs(s.load(P), s.find_clip(s.load(P), still)[1]["dur"]) == 5, "an image defaults to 5 s")
 
 c1 = r["clips"][0]
 s.trim_clip(P, c1, dur_s=1, ripple=True)

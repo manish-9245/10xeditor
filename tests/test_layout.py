@@ -17,9 +17,12 @@ else:
     _, c2 = s.find_clip(p, r["slots"][1]["clip"])
     rect = c2["filters"][-1]["params"]
     ok(any("320 0 320 360" in str(v) for v in rect.values()), "slot 2 sits in the right half (320 0 320 360)")
-    ok(not any(t["kind"] == "audio" and t["clips"] and any(c["start"] == 0 for c in t["clips"]) for t in p["tracks"] if t["name"] != "A1"),
-       "only slot 1 keeps audio")
-    r = s.layout(P, [a], preset="pip_bottom_right", start_s=2, dur_s=1, fit="contain")
-    ok(r["fit"] == "contain" and len(r["slots"]) == 1, "contain fit with one asset")
+    _, c1 = s.find_clip(p, r["slots"][0]["clip"])
+    aud = [c for t in p["tracks"] if t["kind"] == "audio" for c in t["clips"] if c["start"] < 30]
+    ok(len(aud) == 1 and aud[0]["asset"] == c1["asset"], "only slot 1 keeps audio, on any audio track")
+    r = s.layout(P, [a, b], preset="pip_bottom_right", start_s=2, dur_s=1, fit="contain")
+    ok(r["fit"] == "contain" and len(r["slots"]) == 2, "contain fit fills the big slot and the picture-in-picture slot")
+    _, pip = s.find_clip(s.load(P), r["slots"][1]["clip"])
+    ok(pip["filters"] and pip["asset"] == b, "the picture-in-picture clip gets its own cell transform")
 
 done(__file__)

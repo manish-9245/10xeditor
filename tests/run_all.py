@@ -2,7 +2,7 @@
 """Run every tests/test_*.py in its own process (each gets a fresh scratch workspace) and print a summary.
 
     python3 tests/run_all.py            # all tests
-    python3 tests/run_all.py layout vc  # only files whose name contains one of the words
+    python3 tests/run_all.py layout version  # only files whose name contains one of the words
 
 Exits non-zero if any test fails. Needs ffmpeg on PATH; render tests also need melt (they are skipped with a reason otherwise).
 """
