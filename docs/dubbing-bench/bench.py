@@ -2,13 +2,17 @@
 
 Makes a 20 s English clip (Kokoro voice, so it is free to share), then times each candidate step on this machine:
 speech to text (Whisper), translation to Hindi and Punjabi (NLLB-200 distilled 600M, M2M100 418M), and text to speech
-(Kokoro Hindi voices, MMS-TTS Hindi and Punjabi). Each Hindi or Punjabi voice is transcribed back with Whisper and compared
-with the text it was given (character error rate), as a rough check that the speech is understandable.
+(Kokoro Hindi voices, MMS-TTS Hindi and Punjabi). NLLB is run two ways: the whole transcript at once, and sentence by sentence
+with no_repeat_ngram_size=3 (the setting the design note recommends); the voices read the sentence-by-sentence version. Each
+Hindi or Punjabi voice is transcribed back with Whisper and compared with the text it was given (character error rate, with
+vowel signs and viramas kept), as a rough check that the speech is understandable. Every model load, download included, is timed.
 
   python -m venv v && v/bin/pip install -r requirements.txt && v/bin/python bench.py OUTDIR
 """
 import json
 import platform
+import re
+import urllib.request
 import sys
 import time
 import unicodedata
@@ -38,7 +42,8 @@ def step(name, fn, **meta):
 
 
 def cer(ref, hyp):
-    norm = lambda s: "".join(c for c in unicodedata.normalize("NFC", s) if c.isalnum())  # noqa: E731
+    # letters, marks and digits: str.isalnum() would drop Devanagari and Gurmukhi vowel signs and viramas (category M)
+    norm = lambda s: "".join(c for c in unicodedata.normalize("NFC", s) if unicodedata.category(c)[0] in "LMN")  # noqa: E731
     a, b = norm(ref), norm(hyp)
     d = list(range(len(b) + 1))
     for i, x in enumerate(a, 1):
@@ -50,7 +55,17 @@ def cer(ref, hyp):
 
 # ---- source clip: English speech from Kokoro
 from kokoro_onnx import Kokoro  # noqa: E402
-kok = Kokoro("kokoro-v1.0.onnx", "voices-v1.0.bin")
+KOK = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+
+
+def kokoro():
+    for f in ("kokoro-v1.0.onnx", "voices-v1.0.bin"):
+        if not (OUT / f).is_file():
+            urllib.request.urlretrieve(KOK + f, OUT / f)
+    return Kokoro(str(OUT / "kokoro-v1.0.onnx"), str(OUT / "voices-v1.0.bin"))
+
+
+kok = step("load kokoro (download model files)", kokoro)
 wav, sr = step("tts en kokoro af_heart (make the source clip)", lambda: kok.create(SCRIPT, voice="af_heart", speed=1.0, lang="en-us"))
 sf.write(OUT / "source_en.wav", wav, sr)
 R["source_seconds"] = round(len(wav) / sr, 2)
@@ -60,12 +75,12 @@ import whisper  # noqa: E402
 wm = step("load whisper large-v3-turbo", lambda: whisper.load_model("turbo", device="cpu"))
 src_text = step("asr en whisper turbo", lambda: wm.transcribe(str(OUT / "source_en.wav"), language="en", fp16=False)["text"].strip())
 R["asr_en_text"] = src_text
-R["asr_en_wer_chars"] = cer(SCRIPT.lower(), src_text.lower())
+R["asr_en_cer"] = cer(SCRIPT.lower(), src_text.lower())
 
 # ---- translation
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer, M2M100ForConditionalGeneration, M2M100Tokenizer  # noqa: E402
 trans = {}
-nt = AutoTokenizer.from_pretrained("facebook/nllb-200-distilled-600M", src_lang="eng_Latn")
+nt = step("load nllb-200 tokenizer", lambda: AutoTokenizer.from_pretrained("facebook/nllb-200-distilled-600M", src_lang="eng_Latn"))
 nm = step("load nllb-200-distilled-600M", lambda: AutoModelForSeq2SeqLM.from_pretrained("facebook/nllb-200-distilled-600M").to(DEV))
 for code, lang in (("hin_Deva", "hi"), ("pan_Guru", "pa")):
     def go(code=code):
@@ -73,7 +88,17 @@ for code, lang in (("hin_Deva", "hi"), ("pan_Guru", "pa")):
         y = nm.generate(**x, forced_bos_token_id=nt.convert_tokens_to_ids(code), max_new_tokens=400)
         return nt.batch_decode(y, skip_special_tokens=True)[0]
     trans[f"nllb_{lang}"] = step(f"mt en->{lang} nllb-600M", go)
-mt = M2M100Tokenizer.from_pretrained("facebook/m2m100_418M")
+sentences = [x for x in re.split(r"(?<=[.!?])\s+", src_text) if x.strip()]
+for code, lang in (("hin_Deva", "hi"), ("pan_Guru", "pa")):
+    def go_lines(code=code):
+        out = []
+        for line in sentences:
+            x = nt(line, return_tensors="pt").to(DEV)
+            y = nm.generate(**x, forced_bos_token_id=nt.convert_tokens_to_ids(code), max_new_tokens=200, no_repeat_ngram_size=3)
+            out.append(nt.batch_decode(y, skip_special_tokens=True)[0])
+        return " ".join(out)
+    trans[f"nllb_{lang}_lines"] = step(f"mt en->{lang} nllb-600M sentence by sentence, no_repeat_ngram_size=3", go_lines, sentences=len(sentences))
+mt = step("load m2m100 tokenizer", lambda: M2M100Tokenizer.from_pretrained("facebook/m2m100_418M"))
 mm = step("load m2m100_418M", lambda: M2M100ForConditionalGeneration.from_pretrained("facebook/m2m100_418M").to(DEV))
 mt.src_lang = "en"
 for lang in ("hi", "pa"):
@@ -88,18 +113,19 @@ from transformers import VitsModel  # noqa: E402
 
 
 def back(path, lang, ref):
-    return cer(ref, wm.transcribe(str(path), language=lang, fp16=False)["text"])
+    heard = wm.transcribe(str(path), language=lang, fp16=False)["text"]
+    R.setdefault("heard_back", {})[Path(path).name] = heard
+    return cer(ref, heard)
 
 
 for voice in ("hf_alpha", "hm_omega"):
-    w, s_ = step(f"tts hi kokoro {voice}", lambda voice=voice: kok.create(trans["nllb_hi"], voice=voice, speed=1.0, lang="hi"))
+    w, s_ = step(f"tts hi kokoro {voice}", lambda voice=voice: kok.create(trans["nllb_hi_lines"], voice=voice, speed=1.0, lang="hi"))
     p = OUT / f"hi_kokoro_{voice}.wav"
     sf.write(p, w, s_)
-    R["steps"][-1].update(audio_seconds=round(len(w) / s_, 2), whisper_back_cer=back(p, "hi", trans["nllb_hi"]))
+    R["steps"][-1].update(audio_seconds=round(len(w) / s_, 2), whisper_back_cer=back(p, "hi", trans["nllb_hi_lines"]))
 for lang, mid in (("hi", "facebook/mms-tts-hin"), ("pa", "facebook/mms-tts-pan")):
-    tok = AutoTokenizer.from_pretrained(mid)
-    vm = VitsModel.from_pretrained(mid)
-    text = trans[f"nllb_{lang}"]
+    tok, vm = step(f"load {mid}", lambda mid=mid: (AutoTokenizer.from_pretrained(mid), VitsModel.from_pretrained(mid)))
+    text = trans[f"nllb_{lang}_lines"]
     if getattr(tok, "is_uroman", False):
         import uroman as ur
         text_in = ur.Uroman().romanize_string(text)
