@@ -4378,6 +4378,16 @@ def add_lyrics(project: str, video: str, song_start_s: float = 0, song_in_s: flo
 
 
 # ============================================================ recipe building blocks: moving cut-outs, stylised looks, web capture
+def _recipe_asset(p: dict, asset: str) -> dict:
+    """The asset record, with a clear error when the id is unknown or its file is gone."""
+    a = p["assets"].get(asset)
+    if a is None:
+        raise ValueError(f"unknown asset {asset!r}: ingest the file first (list_assets shows the ids)")
+    if not Path(a["path"]).is_file():
+        raise FileNotFoundError(f"asset {asset!r} points to a file that no longer exists: {a['path']}")
+    return a
+
+
 @mcp.tool()
 def subject_matte(project: str, asset: str, start_s: float = 0, dur_s: float = 4, fps: int = 12) -> dict:
     """Cut the main subject (a person, car, product) out of a VIDEO as a transparent clip, free and on-device (Apple Vision, frame by frame). Returns a new
@@ -4386,9 +4396,9 @@ def subject_matte(project: str, asset: str, start_s: float = 0, dur_s: float = 4
     (it is played back at the project rate, so motion looks slightly stepped; fine for a silhouette, fps 20+ for a hero shot). Edges are Apple's, so
     fast motion and hair can look rough: check one frame first."""
     p = load(project)
-    a = p["assets"][asset]
+    a = _recipe_asset(p, asset)
     if a["kind"] != "video":
-        raise ValueError("pick a video asset (for a photo use apple_cutout)")
+        raise ValueError(f"subject_matte needs a video asset; {asset!r} is {a['kind']} (for a photo use apple_cutout)")
     dur_s = min(float(dur_s), 12.0)
     fps = max(6, min(int(fps), 30))
     if not APPLE.is_file():
@@ -4399,15 +4409,29 @@ def subject_matte(project: str, asset: str, start_s: float = 0, dur_s: float = 4
     frames = sorted(d.glob("f*.png"))
     if not frames:
         raise RuntimeError("no frames read from the source")
+    missed = []
     for f in frames:
-        _apple("mask", str(f), str(d / ("m" + f.name[1:])))
-    n = len(list(d.glob("m*.png")))
+        m = d / ("m" + f.name[1:])
+        try:
+            _apple("mask", str(f), str(m))
+        except RuntimeError:
+            pass
+        if not m.is_file():
+            missed.append(m)
+    if len(missed) == len(frames):
+        raise RuntimeError("no subject found in any frame: pick a shot with a clear person or object")
+    if missed:   # keep the timing: an empty frame where the subject was not found, so later frames stay in sync with the shot
+        pr = probe(str(frames[0]))
+        w, h = pr["w"], pr["h"]
+        for m in missed:
+            run([exe("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=black@0.0:s={w}x{h},format=rgba", "-frames:v", "1", str(m)], 60)
+    n = len(frames) - len(missed)
     out = d / "cutout.mov"
     run([exe("ffmpeg"), "-y", "-v", "error", "-framerate", str(fps), "-i", str(d / "m%04d.png"), "-c:v", "qtrle", "-pix_fmt", "argb", str(out)], 300)
     for f in d.glob("*.png"):
         f.unlink()
     r = ingest(project, str(out))
-    return {"asset": r["asset"], "file": str(out), "frames": n, "fps": fps, "dur_s": round(n / fps, 2),
+    return {"asset": r["asset"], "file": str(out), "frames": len(frames), "subject_frames": n, "fps": fps, "dur_s": round(len(frames) / fps, 2),
             "use": "place it on a track ABOVE your text/graphics (add_clip) with the same start and in-point as the shot it was cut from"}
 
 
@@ -4448,16 +4472,24 @@ _LOOKS = {
 }
 
 
+_MOTION_LOOKS = {"echo", "light_trails", "ghost"}   # these blend frames over time: on a still there is nothing to blend
+
+
 @mcp.tool()
 def stylize(project: str, asset: str, look: str, start_s: float = 0, dur_s: float = 5) -> dict:
     """Render a stylised copy of a video/photo as a new asset (pre-rendered, so it is exact): look = thermal | sketch | neon_edges | echo (ghost trails of motion)
-    | light_trails (bright lights smear) | posterize | vhs | dreamy | ghost | invert | duotone. Use it for the per-pixel looks recipes ask for (Thermal Vision,
+    | light_trails (bright lights smear) | posterize | vhs | dreamy | ghost | invert | duotone. echo, light_trails and ghost need a video (they
+    trail motion). Use it for the per-pixel looks recipes ask for (Thermal Vision,
     Sketch, Echo Print, Light Trails...). Combine with subject_matte to keep the subject sharp over a stylised background. Returns the new asset id."""
     f = _LOOKS.get(look)
     if not f:
         raise ValueError(f"look must be one of {sorted(_LOOKS)}")
     p = load(project)
-    a = p["assets"][asset]
+    a = _recipe_asset(p, asset)
+    if a["kind"] not in ("video", "image"):
+        raise ValueError(f"stylize needs a video or image asset; {asset!r} is {a['kind']}")
+    if a["kind"] == "image" and look in _MOTION_LOOKS:
+        raise ValueError(f"{look} draws trails of motion, so it does nothing on a still image; use it on a video, or pick another look")
     d = pdir(project) / "looks"
     d.mkdir(exist_ok=True)
     o = d / f"{asset}_{look}_{uuid.uuid4().hex[:5]}.mp4"
@@ -4471,23 +4503,52 @@ def stylize(project: str, asset: str, look: str, start_s: float = 0, dur_s: floa
     return {"asset": r["asset"], "look": look, "file": str(o)}
 
 
+_BLOCK_TITLES = ("just a moment", "attention required", "access denied", "request blocked", "are you a robot", "are you human",
+                 "security check", "verify you are human", "captcha", "blocked", "wikimedia error", "pardon our interruption", "403 forbidden")
+_BLOCK_MARKERS = ("cf-chl", "challenge-platform", "/cdn-cgi/challenge", "captcha-delivery.com", "px-captcha", "perimeterx", "_incapsula_resource",
+                  "verify you are human", "checking your browser", "enable javascript and cookies to continue")
+
+
+def _blocked_page(html: str) -> str | None:
+    """Why a page looks like a bot check or block page instead of the real page, or None."""
+    low = html.lower()
+    m = re.search(r"<title[^>]*>(.*?)</title>", low, re.S)
+    title = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+    for w in _BLOCK_TITLES:
+        if w in title:
+            return f"the page title is {title[:80]!r}"
+    for w in _BLOCK_MARKERS:
+        if w in low:
+            return f"the page contains a bot check ({w})"
+    return None
+
+
 @mcp.tool()
 def capture_webpage(project: str, url: str, full_page: bool = False, width: int = 1440, height: int = 900, mobile: bool = False) -> dict:
     """Screenshot a public web page (headless Chrome) and add it to the project as an image: for product walkthroughs, app/website launch videos and
-    explainers that show a page. First screen by default; full_page=True captures a tall page (about 3.5 screens). mobile=True uses a phone-sized window.
-    Public https pages only. Pair it with overlay/transform for a phone-frame look, or animate for a scroll."""
+    explainers that show a page. First screen by default; full_page=True captures a tall page (about 3.5 screens). mobile=True uses a phone browser at 500x1080.
+    Public https pages only. A page that serves a bot check (Cloudflare, captcha, "Access Denied") raises an error instead. Pair it with overlay/transform for a phone-frame look, or animate for a scroll."""
     _public_https(url)
     chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     if not Path(chrome).exists():
         raise RuntimeError("Google Chrome is not installed (needed for page capture)")
-    w, h = (430, 932) if mobile else (width, height)
+    w, h = (500, 1080) if mobile else (width, height)   # headless Chrome lays a page out no narrower than 500 px: a narrower window cuts the right side off
+    ua = ["--user-agent=Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"] if mobile else []
+    try:   # read the page first: a site that blocks headless Chrome serves a challenge page that would otherwise be captured as if it were the site
+        html = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--no-first-run", f"--window-size={w},{h}", "--virtual-time-budget=6000",
+                               "--dump-dom"] + ua + [url], capture_output=True, text=True, timeout=60).stdout
+    except subprocess.TimeoutExpired:
+        html = ""
+    why = _blocked_page(html)
+    if why:
+        raise RuntimeError(f"{url} blocks headless browsers ({why}), so nothing was captured. Use a screenshot you take yourself and ingest it.")
     if full_page:
         h = h * 3 + 400 if not mobile else h * 3
     d = pdir(project) / "captures"
     d.mkdir(exist_ok=True)
     o = d / f"page_{uuid.uuid4().hex[:6]}.png"
     run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", f"--window-size={w},{h}", "--virtual-time-budget=6000",
-         f"--screenshot={o}"] + (["--user-agent=Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"] if mobile else []) + [url], 90)
+         f"--screenshot={o}"] + ua + [url], 90)
     if not o.exists():
         raise RuntimeError("Chrome did not produce a screenshot (the page may block headless browsers)")
     r = ingest(project, str(o))
