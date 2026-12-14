@@ -88,3 +88,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: recipes, path: "out/*.jpg"}
+  kdenlive:
+    if: contains(github.event.head_commit.message, '[kdenlive]')
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: ci}
+      - uses: actions/checkout@v4
+        with: {ref: fix/6-live-reload, path: app}
+      - run: bash ci/bench/kdenlive_probe.sh "$PWD/app"
+      - name: images as text
+        if: always()
+        run: for f in out/*.jpg; do [ -f "$f" ] && echo "IMG $(basename "$f") $(base64 -i "$f" | tr -d '\n')"; done; true
