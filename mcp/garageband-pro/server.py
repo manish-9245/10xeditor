@@ -1032,10 +1032,21 @@ JUDGE_MODEL = TENX_HOME / "models" / "audiobox-aesthetics.pt"
 JUDGE_AXES = {"PQ": "production_quality", "PC": "production_complexity", "CE": "content_enjoyment", "CU": "content_usefulness"}
 
 
+_JUDGE_IMPORTS: dict = {}   # judge venv python -> whether audiobox_aesthetics imports (checked once per server run)
+
+
 def _judge_ready() -> str | None:
     """None when the scorer is installed, otherwise why not."""
-    if not (JUDGE_VENV / "bin" / "python").exists():
+    py = JUDGE_VENV / "bin" / "python"
+    if not os.access(py, os.X_OK):
         return "the music judge is not installed: run 10x repair --judge (Apple Silicon, about 1 GB)"
+    if str(py) not in _JUDGE_IMPORTS:
+        try:
+            _JUDGE_IMPORTS[str(py)] = run([str(py), "-c", "import audiobox_aesthetics"], 120).returncode == 0
+        except Exception:  # noqa: BLE001 - a broken venv is the same as no judge
+            _JUDGE_IMPORTS[str(py)] = False
+    if not _JUDGE_IMPORTS[str(py)]:
+        return "the music judge is only partly installed (its packages do not import): run 10x repair --judge"
     if not JUDGE_MODEL.exists() or JUDGE_MODEL.stat().st_size == 0:
         return f"the music judge model is missing ({JUDGE_MODEL}): run 10x repair --judge"
     return None
@@ -1065,6 +1076,11 @@ def judge_music(path: str) -> dict:
     return {"file": str(src), **s, "note": "a learned proxy for taste, not taste; compare versions of the same piece and listen before you choose"}
 
 
+def _suffixed(base: str, suffix: str) -> str:
+    """base + suffix as a valid name, shortening base so the whole stays within the 64-character limit."""
+    return safe(base[:64 - len(suffix)] + suffix)
+
+
 @mcp.tool()
 def score_for_video(name: str, duration_s: float, mood: str = "upbeat", genre: str | None = None, key: str = "C", render: bool = True, lufs: float = -16, variants: int = 3) -> dict:
     """Compose background music of EXACTLY the video's length (ends on a resolved final chord with a fade), in the mood you name, and render it. Returns the file for the editor.
@@ -1079,17 +1095,17 @@ def score_for_video(name: str, duration_s: float, mood: str = "upbeat", genre: s
     k = 1
     while (sdir(s_name) / "song.json").exists():   # re-scoring the same video: never fail on a used name
         k += 1
-        s_name = safe(f"{name}_{k}")
+        s_name = _suffixed(name, f"_{k}")
     if not 1 <= int(variants) <= 6:
         raise ValueError("variants must be 1-6")
     why = _judge_ready() if render else "render is off"
     n = int(variants) if why is None else 1
     names = [s_name]
     for i in range(1, n):
-        v, j = safe(f"{s_name}_v{i + 1}"), 1
+        v, j = _suffixed(s_name, f"_v{i + 1}"), 1
         while (sdir(v) / "song.json").exists():
             j += 1
-            v = safe(f"{s_name}_v{i + 1}_{j}")
+            v = _suffixed(s_name, f"_v{i + 1}_{j}")
         names.append(v)
     for i, nm in enumerate(names):
         generate_song(nm, gen, key, bpm, "short", seed=7 + 101 * i, duration_s=duration_s - 1.5)
@@ -1102,7 +1118,12 @@ def score_for_video(name: str, duration_s: float, mood: str = "upbeat", genre: s
         if why and int(variants) > 1:
             res["judge"] = why + "; made one version"
         return res
-    scores = _judge([f["file"] for f in files])
+    try:
+        scores = _judge([f["file"] for f in files])
+    except RuntimeError as e:   # the judge broke after the versions were rendered: keep the first one rather than fail the whole call
+        res.update(files[0])
+        res["judge"] = f"{e}; kept the first of {n} versions unscored"
+        return res
     rank = [s["production_quality"] + s["content_enjoyment"] for s in scores]
     best = max(range(n), key=lambda i: rank[i])
     res.update(files[best])

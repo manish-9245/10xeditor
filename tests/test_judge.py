@@ -55,6 +55,28 @@ try:
             ok(Path(r["file"]).exists() and not (g.ROOT / "nojudge_v2").exists(), "only one song rendered")
         else:
             print("  SKIP: fluidsynth or soundfont missing, score_for_video not rendered")
+        # names stay within the 64-character limit when a suffix is added
+        long = "x" * 64
+        ok(g._suffixed(long, "_v2") == "x" * 61 + "_v2", "suffix replaces the end of a 64-character name")
+        ok(g._suffixed("short", "_v2") == "short_v2", "short names keep their full text")
+        # a judge venv whose packages do not import counts as not installed
+        jv = Path(os.environ["TENX_HOME"]) / "judge-venv" / "bin"
+        jv.mkdir(parents=True)
+        (jv / "python").write_text("#!/bin/sh\nexit 1\n")
+        (jv / "python").chmod(0o755)
+        g._JUDGE_IMPORTS.clear()
+        ok("partly installed" in (g._judge_ready() or ""), f"broken judge venv: {g._judge_ready()}")
+        # a judge that imports but fails while scoring: score_for_video keeps the first version instead of failing
+        (jv / "python").write_text('#!/bin/sh\n[ "$1" = -c ] && exit 0\necho "scorer crashed" >&2\nexit 1\n')
+        g.JUDGE_MODEL.parent.mkdir(parents=True, exist_ok=True)
+        g.JUDGE_MODEL.write_bytes(b"x")
+        g._JUDGE_IMPORTS.clear()
+        ok(g._judge_ready() is None, f"stand-in judge counts as installed: {g._judge_ready()}")
+        if can_render:
+            r = g.score_for_video(long, 12, variants=2)
+            ok("kept the first of 2 versions" in r.get("judge", "") and "scorer crashed" in r["judge"], f"judge failure falls back: {r}")
+            ok(Path(r["file"]).exists() and r["song"] == long, "the first version is kept")
+            ok((g.ROOT / ("x" * 61 + "_v2") / "song.json").exists(), "the second version used a shortened name")
     else:
         ok(g._judge_ready() is None, f"judge installed under {REAL}: {g._judge_ready()}")
         ok(can_render, "fluidsynth and a soundfont are needed for the judged run")

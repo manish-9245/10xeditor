@@ -156,7 +156,11 @@ if [ -n "$CLAUDE" ]; then
   done
   reg() { # reg name script [env...]
     local name="$1" script="$2"; shift 2
-    if "$CLAUDE" mcp get "$name" 2>/dev/null | grep -q "$KIT/mcp"; then ok "mcp    $name (already registered)"; return; fi
+    # keep an existing entry only when it runs this script with the same environment (a changed TENX_HOME or soundfont re-registers it)
+    local cur same=0 a; cur="$("$CLAUDE" mcp get "$name" 2>/dev/null || true)"
+    printf '%s' "$cur" | grep -qF "$script" && same=1
+    for a in "$@"; do [ "$a" = -e ] || printf '%s' "$cur" | grep -qF "$a" || same=0; done
+    if [ "$same" = 1 ]; then ok "mcp    $name (already registered)"; return; fi
     "$CLAUDE" mcp get "$name" >/dev/null 2>&1 && run "$CLAUDE" mcp remove "$name" -s user >/dev/null 2>&1 || true
     run "$CLAUDE" mcp add "$name" -s user "$@" -- "$VENV/bin/python" "$script" >/dev/null
     ok "mcp    $name"
@@ -202,15 +206,16 @@ if [ "$JUDGE" = 1 ]; then
   JV="$TENX_HOME/judge-venv"; JM="$TENX_HOME/models/audiobox-aesthetics.pt"
   JM_URL="https://dl.fbaipublicfiles.com/audiobox-aesthetics/checkpoint.pt"
   JM_SHA="a4931a7a01c3e6733352e9d85371835f03bf9135f8b31e1583c23538811d4a32"
+  jm_ok() { [ -s "$JM" ] && [ "$(shasum -a 256 "$JM" | awk '{print $1}')" = "$JM_SHA" ]; }   # a truncated or stale checkpoint is downloaded again
   if [ "$OS" = Darwin ] && [ "$ARCH" != arm64 ]; then warn "the music judge needs an Apple Silicon Mac (PyTorch has no Intel Mac build for this version); skipped"
   elif [ ! -f "$KIT/requirements-judge.txt" ] || [ ! -f "$KIT/mcp/garageband-pro/judge.py" ]; then warn "this kit does not include the music judge yet; skipped (install from a checkout, or wait for the next kit release)"
-  elif [ -x "$JV/bin/python" ] && "$JV/bin/python" -c "import audiobox_aesthetics" >/dev/null 2>&1 && [ -s "$JM" ]; then ok "music judge already installed"
+  elif [ -x "$JV/bin/python" ] && "$JV/bin/python" -c "import audiobox_aesthetics" >/dev/null 2>&1 && jm_ok; then ok "music judge already installed"
   else
     { [ -x "$JV/bin/python" ] || run "$PY" -m venv "$JV"; } \
       && run "$JV/bin/python" -m pip install -q --upgrade pip \
       && run "$JV/bin/python" -m pip install -q -r "$KIT/requirements-judge.txt" \
       && run mkdir -p "$TENX_HOME/models" \
-      && { [ -s "$JM" ] || { run curl -fsSL "$JM_URL" -o "$JM.part" && { [ "$DRY" = 1 ] || [ "$(shasum -a 256 "$JM.part" | awk '{print $1}')" = "$JM_SHA" ]; } && run mv "$JM.part" "$JM"; }; } \
+      && { jm_ok || { run curl -fsSL "$JM_URL" -o "$JM.part" && { [ "$DRY" = 1 ] || [ "$(shasum -a 256 "$JM.part" | awk '{print $1}')" = "$JM_SHA" ]; } && run mv "$JM.part" "$JM"; }; } \
       && ok "music judge installed" \
       || { rm -f "$JM.part"; warn "music judge not installed (music still renders without it); retry with: 10x repair --judge"; }
   fi
