@@ -243,6 +243,7 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
     <div class="bar"><i></i><i></i><i></i><span>one command · discovers what you have, installs only what's missing</span></div>
     <div class="cmd"><span class="p">$</span><span class="c">curl -fsSL</span><span class="u" id="url">https://10xeditor.buildwithmanish.com/install.sh</span><span class="c">| bash</span><button class="cp" data-copy="curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | bash">COPY</button></div>
    </div>
+   <div class="sub" style="margin-top:12px"><span style="color:var(--mu)">skills only: <code style="font-family:var(--mono);color:var(--cy)">npx skills add manish-9245/10xeditor</code></span></div>
    <div class="sub"><span>Free & open source</span><span>Skills + MCP auto-registered</span><span>Keys optional</span><span>Runs locally</span></div>
   </div>
   <div class="mascot-wrap">
@@ -511,6 +512,7 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
  <div class="eyebrow reveal">FAQ</div>
  <h2 class="reveal">Quick answers</h2>
  <div class="reveal">
+  <details><summary>Can I install just the skills from skills.sh?</summary><p>Yes: <code style="font-family:var(--mono)">npx skills add manish-9245/10xeditor</code> installs <b>kdenlive-pro</b> and <b>garageband-pro</b> into your agent. The skills call MCP servers, so run the one-command installer too (it registers them and checks Kdenlive, fluidsynth and the soundfont).</p></details>
   <details><summary>What do I need?</summary><p>A Mac, Claude Code, and about 2 GB of space (Kdenlive is the big one; AI voices add ~1 GB if you opt in). Homebrew is used to install anything missing.</p></details>
   <details><summary>Is the install script safe to pipe to bash?</summary><p>It's one readable file. It downloads a kit from this site, checks its SHA-256 before extracting, and asks before running any Homebrew install. Prefer to read it first: <a href="/install.sh" style="color:var(--cy)">/install.sh</a>. Use <code style="font-family:var(--mono)">--dry-run</code> to see every step without changing anything.</p></details>
   <details><summary>Do I need API keys?</summary><p>No. Most media sources are keyless. YouTube search and Klipy memes use optional free keys you add with <code style="font-family:var(--mono)">10x key NAME=value</code>. Keys live in a private file, never in chat.</p></details>
