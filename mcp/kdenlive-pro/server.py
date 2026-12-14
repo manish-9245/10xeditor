@@ -4495,6 +4495,196 @@ def capture_webpage(project: str, url: str, full_page: bool = False, width: int 
 
 
 
+# ============================================================ rebuild a finished video into an editable project
+def _rgb(path: str, t: float, w: int = 0):
+    """One frame as an RGB numpy array (w=0 keeps the size)."""
+    import numpy as np
+    pr = probe(path)
+    W, H = (w, round(pr["h"] * w / pr["w"] / 2) * 2) if w else (pr["w"], pr["h"])
+    r = subprocess.run([exe("ffmpeg"), "-v", "error", "-ss", f"{t:.3f}", "-i", path, "-frames:v", "1", "-vf", f"scale={W}:{H}",
+                        "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=120)
+    if len(r.stdout) != W * H * 3:
+        raise RuntimeError(f"could not read a frame at {t:.2f}s")
+    return np.frombuffer(r.stdout, np.uint8).reshape(H, W, 3)
+
+
+def _ocr_lines(img_path: str) -> list[dict]:
+    try:
+        res = _apple("ocr", img_path)
+    except Exception:  # noqa: BLE001  (no helper, or Vision failed: treat as no text)
+        return []
+    return [r for r in res if r.get("text", "").strip() and r["box"][3] > 0.015]
+
+
+def _same_text(a: list[dict], b: list[dict]) -> bool:
+    """The same words in about the same place: a static overlay, not text that moves or changes."""
+    if not a or len(a) != len(b):
+        return False
+    for x, y in zip(sorted(a, key=lambda r: r["box"][1]), sorted(b, key=lambda r: r["box"][1])):
+        if x["text"].strip().lower() != y["text"].strip().lower() or max(abs(i - j) for i, j in zip(x["box"], y["box"])) > 0.03:
+            return False
+    return True
+
+
+def _text_style(img, box, text: str = "") -> dict:
+    """Text colour, background colour and font size in pixels inside an OCR box. The size comes from the height of the ink: capitals stand
+    about 0.72 of the font size in common sans fonts, and a line with lower case and descenders spans about 0.95."""
+    import numpy as np
+    H, W = img.shape[:2]
+    x, y, w, h = box
+    box2d = img[max(0, int(y * H)):int((y + h) * H) + 1, max(0, int(x * W)):int((x + w) * W) + 1]
+    crop = box2d.reshape(-1, 3).astype(float)
+    bg = np.median(crop, axis=0)
+    far = np.abs(crop - bg).sum(axis=1) > 90
+    fg = np.median(crop[far], axis=0) if far.sum() > 20 else (255 - bg)
+    hexc = lambda c: "#" + "".join(f"{int(v):02x}" for v in np.clip(c, 0, 255))  # noqa: E731
+    rows = np.flatnonzero(far.reshape(box2d.shape[:2]).any(axis=1)) if far.sum() > 20 else []
+    ink = (rows[-1] - rows[0] + 1) if len(rows) else h * H * 0.8
+    ratio = 0.72 if text and text.upper() == text else 0.95
+    return {"color": hexc(fg), "bg": hexc(bg), "size": max(12, int(round(ink / ratio)))}
+
+
+@mcp.tool()
+def rebuild_video(project: str, reference_path: str, scene_threshold: float = 0.3, render_check: bool = True) -> dict:
+    """Turn a finished video into an editable project: one clip per shot. Each shot is detected (cuts), classified as live footage, a still,
+    a text card or a graphic (Apple Vision OCR plus motion and flatness), and rebuilt: footage is cut from the reference, stills become images,
+    text becomes real text clips (same words, place, colour and about the same size), graphics become a labelled still placeholder. Text that
+    stays still over footage is lifted off it (the spot is smoothed with delogo and a text clip goes on top). The reference's sound goes on A1.
+    render_check renders the rebuild and returns a similarity per shot (SSIM 0..1, 1 = identical), so nothing is called a match unless measured.
+    Makes a new project (the name must not exist). Needs the apple-vision helper for text; without it, text stays inside the footage."""
+    import numpy as np
+    src = str(Path(reference_path).expanduser().resolve())
+    if not Path(src).is_file():
+        raise ValueError(f"no such file: {reference_path}")
+    pr = probe(src)
+    if pr["kind"] != "video":
+        raise ValueError("reference must be a video")
+    if not 0.05 <= scene_threshold <= 0.9:
+        raise ValueError("scene_threshold must be 0.05-0.9")
+    W, H = pr["w"] - pr["w"] % 2, pr["h"] - pr["h"] % 2
+    new_project(project, W, H, f"{pr['fps'][0]}/{pr['fps'][1]}")
+    d = pdir(project) / "rebuild"
+    d.mkdir(exist_ok=True)
+    shots = _analyze(src, scene_threshold)["shots"]
+    ocr_ok = APPLE.is_file()
+    report = []
+    for i, sh in enumerate(shots, 1):
+        a, b = sh["start"], sh["end"]
+        dur = b - a
+        t_mid = a + dur / 2
+        edge = min(0.25 * dur, 0.4)
+        ta, tb = a + edge, b - edge
+        small_a, small_b = _rgb(src, ta, 160).astype(float), _rgb(src, tb, 160).astype(float)
+        motion = float(np.abs(small_a - small_b).mean())
+        mid = _rgb(src, t_mid)
+        mid_png = d / f"shot{i:02d}_mid.png"
+        run([exe("ffmpeg"), "-y", "-v", "error", "-ss", f"{t_mid:.3f}", "-i", src, "-frames:v", "1", str(mid_png)], 120)
+        lines = _ocr_lines(str(mid_png)) if ocr_ok else []
+        if lines and dur > 0.5:   # keep only text that is there for the whole shot
+            fa, fb = d / f"shot{i:02d}_a.png", d / f"shot{i:02d}_b.png"
+            run([exe("ffmpeg"), "-y", "-v", "error", "-ss", f"{ta:.3f}", "-i", src, "-frames:v", "1", str(fa)], 120)
+            run([exe("ffmpeg"), "-y", "-v", "error", "-ss", f"{tb:.3f}", "-i", src, "-frames:v", "1", str(fb)], 120)
+            static = _same_text(lines, _ocr_lines(str(fa))) and _same_text(lines, _ocr_lines(str(fb)))
+        else:
+            static = bool(lines)
+        small = _rgb(src, t_mid, 160).astype(float)
+        mask = np.ones(small.shape[:2], bool)
+        for ln in lines:
+            x, y, w, h = ln["box"]
+            mask[int(y * small.shape[0]):int((y + h) * small.shape[0]) + 1, int(x * small.shape[1]):int((x + w) * small.shape[1]) + 1] = False
+        rest = small[mask] if mask.any() else small.reshape(-1, 3)
+        bgc = np.median(rest, axis=0)
+        flat = float((np.abs(rest - bgc).sum(axis=1) < 10).mean())   # share of the frame in the one background colour
+        q = (rest // 32).astype(int) @ np.array([64, 8, 1])           # 512 colour bins: a graphic sits in a few, a photo or gradient spreads out
+        few = float(np.sort(np.bincount(q, minlength=512))[-4:].sum() / len(q))
+        moving = motion > 1.5
+        kind = ("text" if lines and static and few > 0.85 and not moving else "graphic" if few > 0.85 and not moving
+                else "live" if moving else "still")
+        entry = {"shot": i, "start_s": round(a, 3), "end_s": round(b, 3), "kind": kind, "motion": round(motion, 2), "flat": round(flat, 2), "few_colours": round(few, 2),
+                 "text": [ln["text"] for ln in lines], "clips": [], "approximated": []}
+        st = frames(load(project), a)
+        lift = [ln for ln in lines if static] if kind in ("live", "still") else []
+        if kind in ("text", "graphic", "still"):
+            if kind == "text" and flat > 0.85:
+                img = d / f"shot{i:02d}_bg.png"
+                run([exe("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x" + "".join(f"{int(v):02x}" for v in bgc) + f":s={W}x{H}",
+                     "-frames:v", "1", str(img)], 60)
+                entry["rebuilt_as"] = "solid background + text clips"
+            else:
+                img = d / f"shot{i:02d}_still.png"
+                boxes = lines if kind == "text" else lift
+                vf = ",".join(_delogo(ln["box"], W, H) for ln in boxes) or "null"
+                run([exe("ffmpeg"), "-y", "-v", "error", "-ss", f"{t_mid:.3f}", "-i", src, "-frames:v", "1", "-vf", vf, str(img)], 120)
+                entry["rebuilt_as"] = {"text": "still background + text clips", "graphic": "still placeholder (graphic)",
+                                       "still": "still image" + (" + text clips" if lift else "")}[kind]
+                if kind == "graphic":
+                    entry["approximated"].append("graphic kept as a still frame of the reference; any motion inside it is not rebuilt")
+            p = load(project)
+            aid = _ingest(p, str(img), f"shot {i} {kind}" + (" placeholder" if kind == "graphic" else ""))
+            save(p)
+            c = add_clip(project, aid, "V1", start_s=a, dur_s=dur, with_audio=False)["clips"][0]
+            entry["clips"].append(c)
+        else:
+            seg = d / f"shot{i:02d}.mp4"
+            vf = ",".join(_delogo(ln["box"], W, H) for ln in lift) or "null"
+            run([exe("ffmpeg"), "-y", "-v", "error", "-ss", f"{a:.3f}", "-i", src, "-t", f"{dur:.3f}", "-vf", vf, "-an",
+                 "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", str(seg)], 600)
+            p = load(project)
+            aid = _ingest(p, str(seg), f"shot {i}")
+            save(p)
+            c = add_clip(project, aid, "V1", start_s=a, dur_s=dur, with_audio=False)["clips"][0]
+            entry["clips"].append(c)
+            entry["rebuilt_as"] = "footage cut from the reference" + (" + text clips (text lifted off)" if lift else "")
+            if lines and not static:
+                entry["approximated"].append("text moves or changes during the shot, so it stays inside the footage")
+        if kind == "text" or lift:
+            for ln in (lines if kind == "text" else lift):
+                sty = _text_style(mid, ln["box"], ln["text"])
+                x, y, w, h = ln["box"]
+                pad = 0.25 * h
+                geom = f"{max(0, x - pad) * 100:.1f}%/{max(0, y - pad) * 100:.1f}%:{min(1, w + 2 * pad) * 100:.1f}%x{min(1, h + 2 * pad) * 100:.1f}%"
+                c = add_text(project, ln["text"], a, dur, track="V2", size=sty["size"], color=sty["color"], geometry=geom)["clip"]
+                entry["clips"].append(c)
+            entry["approximated"].append("font family and weight are guessed (Helvetica Neue, bold)")
+        if not ocr_ok:
+            entry["approximated"].append("no apple-vision helper: text was not read")
+        report.append(entry)
+    if pr["has_audio"]:
+        p = load(project)
+        aud = _ingest(p, src, "reference sound")
+        save(p)
+        p = load(project)
+        t = ensure_track(p, "A1")
+        place(p, t, {"asset": aud, "in": 0, "dur": frames(p, pr["dur"]), "start": 0, "filters": []})
+        save(p)
+    res = {"project": project, "shots": report, "shot_count": len(report), "reference_s": round(pr["dur"], 3),
+           "kinds": {k: sum(1 for r in report if r["kind"] == k) for k in ("live", "still", "text", "graphic")}}
+    if render_check:
+        out = render(project)["file"]
+        res["rebuild_s"] = round(probe(out)["dur"], 3)
+        res["length_diff_s"] = round(res["rebuild_s"] - res["reference_s"], 3)
+        for r in report:
+            r["similarity"] = _ssim(src, out, r["start_s"], r["end_s"] - r["start_s"])
+        res["similarity_avg"] = round(sum(r["similarity"] for r in report if r["similarity"] is not None) / max(1, len(report)), 3)
+        res["render"] = out
+    return res
+
+
+def _delogo(box, W: int, H: int) -> str:
+    x, y, w, h = box
+    px, py = max(1, int(x * W) - 4), max(1, int(y * H) - 4)
+    pw, ph = min(W - px - 2, int(w * W) + 8), min(H - py - 2, int(h * H) + 8)
+    return f"delogo=x={px}:y={py}:w={max(4, pw)}:h={max(4, ph)}"
+
+
+def _ssim(a: str, b: str, start: float, dur: float):
+    """Mean SSIM of two videos over one time range, both scaled to 320x180 grey (None when it cannot be measured)."""
+    r = run([exe("ffmpeg"), "-v", "info", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", a, "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", b,
+             "-lavfi", "[0:v]scale=320:180,format=gray[x];[1:v]scale=320:180,format=gray[y];[x][y]ssim", "-f", "null", "-"], 600)
+    m = re.findall(r"All:([\d.]+)", r.stderr)
+    return round(float(m[-1]), 3) if m else None
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--set-key":  # python server.py --set-key NAME=value
         k, v = sys.argv[2].split("=", 1)

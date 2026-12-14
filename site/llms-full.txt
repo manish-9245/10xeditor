@@ -4,7 +4,7 @@ Last updated: 2026-12-14. Source: https://github.com/manish-9245/10xeditor. Webs
 
 ## What it is
 10xeditor is a toolkit that lets Claude Code edit video and make music on a Mac. It installs two MCP servers and two skills:
-- `kdenlive-pro` MCP server (121 tools) and skill: edits video in a real Kdenlive project and renders with Kdenlive's own melt engine.
+- `kdenlive-pro` MCP server (122 tools) and skill: edits video in a real Kdenlive project and renders with Kdenlive's own melt engine.
 - `garageband-pro` MCP server (50 tools) and skill: composes, mixes and masters music, and opens it in GarageBand.
 - EffectCraft integration (`ec_*` tools): After-Effects-style custom motion graphics, light traces, flares, masked effects and cut transitions, previewed on the user's footage.
 
@@ -55,6 +55,7 @@ YouTube (official API key optional, yt-dlp download), NASA, Wikimedia Commons, I
 - `extract_frame`: Save one PNG frame from any video (use it to eyeball a render, then Read the PNG).
 - `analyze_video`: Study a (sample) video:
 - `recreate_edit`: Make a NEW project that edits `footage` the way `sample` is edited:
+- `rebuild_video`: Turn a finished video into an editable project: one clip per shot, text as real text clips, graphics as labelled placeholders, with a measured similarity per shot.
 - `sfx_on_cuts`: Drop a sound effect (asset id or file path) on every Nth cut of the V1 video track (whoosh/hit on cuts).
 - `search_media`: Search free media.
 - `download_media`: Download a search_media result into the project's assets folder, record license/credit in credits.json, and ingest it.
@@ -184,7 +185,7 @@ PolyForm Noncommercial 1.0.0 (https://polyformproject.org/licenses/noncommercial
 
 ## FAQ
 Q: What is 10xeditor?
-A: 10xeditor is an open-source-visible toolkit that lets Claude Code edit video and make music on a Mac. It registers two MCP servers (kdenlive-pro with 121 tools and garageband-pro with 50 tools) and two skills that teach Claude the workflows: cloning a sample reel, cutting to the beat, After-Effects-style lights and motion graphics through EffectCraft, voiceover and captions, free stock media search, and composing and mastering music. It renders with Kdenlive's own melt engine and exports real .kdenlive projects.
+A: 10xeditor is an open-source-visible toolkit that lets Claude Code edit video and make music on a Mac. It registers two MCP servers (kdenlive-pro with 122 tools and garageband-pro with 50 tools) and two skills that teach Claude the workflows: cloning a sample reel, cutting to the beat, After-Effects-style lights and motion graphics through EffectCraft, voiceover and captions, free stock media search, and composing and mastering music. It renders with Kdenlive's own melt engine and exports real .kdenlive projects.
 
 Q: Which apps and AI tools does it work with?
 A: It drives Kdenlive (video editing), GarageBand and fluidsynth (music) and EffectCraft (motion graphics), and is controlled by Claude Code through the Model Context Protocol. Skills install into any agent that reads skills.sh style skills with npx skills add manish-9245/10xeditor. It is macOS-only today.

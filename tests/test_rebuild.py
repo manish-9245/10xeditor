@@ -1,0 +1,151 @@
+"""rebuild_video (issue #3): a 20 s, 8-shot reel goes back into an editable project.
+
+The reel is made with the server itself (generated footage, a photo-like still, a flat graphic, text cards and text over footage),
+rendered with melt, then rebuilt. Without a Mac, a stand-in apple-vision answers OCR from the known layout, so cutting, classifying,
+lifting text and measuring are checked; with REAL_APPLE_VISION=/path/to/apple-vision the real Vision OCR is used.
+SHEET=path.jpg also writes a reference-vs-rebuild contact sheet (same timestamps).
+Run: python tests/test_rebuild.py
+"""
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SCRATCH = Path(tempfile.mkdtemp(prefix="10x-rebuild-"))
+os.environ["KDENLIVE_PRO_ROOT"] = str(SCRATCH / "projects")
+os.environ["TENX_HOME"] = str(SCRATCH / "tenx")
+(SCRATCH / "tenx").mkdir()
+sys.path.insert(0, str(REPO / "mcp" / "kdenlive-pro"))
+import server as s  # noqa: E402
+
+n = 0
+
+
+def ok(cond, msg):
+    global n
+    assert cond, msg
+    n += 1
+
+
+def raises(fn, *a, contains="", **kw):
+    try:
+        fn(*a, **kw)
+    except Exception as e:  # noqa: BLE001
+        ok(contains.lower() in str(e).lower(), f"expected {contains!r} in {e!r}")
+        return
+    ok(False, f"{fn.__name__} did not raise")
+
+
+# shot: (seconds, kind, text lines [(text, geometry %)], source)
+G_MID = "10%/40%:80%x20%"
+# durations are whole frames at 25 fps, so the reel has no one-frame gaps between shots
+REEL = [(3.0, "live", [], "testsrc2=s=1280x720:r=25"),
+        (2.48, "text", [("TEN TIPS", G_MID)], "#1d2b64"),
+        (2.48, "live", [], "mandelbrot=s=1280x720:r=25"),
+        (2.48, "still", [], "photo"),
+        (2.0, "graphic", [], "graphic"),
+        (2.48, "live", [("SUBSCRIBE", "10%/75%:80%x15%")], "testsrc=s=1280x720:r=25"),
+        (2.48, "text", [("THE END", G_MID)], "#f4f1ea"),
+        (2.48, "live", [], "cellauto=s=1280x720:r=25:rule=110")]
+
+FAKE = '''#!/usr/bin/env python3
+import json, re, sys
+a = sys.argv[1:]
+if a[0] == "ocr":
+    m = re.search(r"shot(\\d+)", a[1])
+    print(json.dumps(json.load(open(MAP)).get(str(int(m.group(1))) if m else "", [])))
+else:
+    print(json.dumps({"error": "unknown command " + a[0]}))
+'''
+
+try:
+    ff = s.exe("ffmpeg")
+    mv = subprocess.run([s.exe("melt"), "-version"], capture_output=True, text=True).stdout.split()
+    if mv and mv[0] == "melt" and tuple(int(x) for x in mv[1].split(".")[:2]) < (7, 30):
+        # MLT 7.22 (Ubuntu 24.04) composites a transparent colour clip as opaque black through qtblend; Kdenlive's own MLT (7.42 on the Mac)
+        # does not. Swap in affine on old MLT so the text-over-footage shots render as they do on the Mac.
+        _bx = s.build_xml
+        s.build_xml = lambda p, render=False: _bx(p, render).replace('name="mlt_service">qtblend<', 'name="mlt_service">affine<')
+    raises(s.rebuild_video, "x", str(SCRATCH / "nope.mp4"), contains="no such file")
+    img = SCRATCH / "i.png"
+    subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=64x64", "-frames:v", "1", str(img)], check=True)
+    raises(s.rebuild_video, "x", str(img), contains="must be a video")
+
+    # ---- make the reference reel
+    s.new_project("reel", 1280, 720, "25/1")
+    t = 0.0
+    ocr_map = {}
+    for i, (dur, kind, lines, srcd) in enumerate(REEL, 1):
+        f = SCRATCH / f"src{i}.mp4" if kind == "live" else SCRATCH / f"src{i}.png"
+        if kind == "live":
+            subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", srcd, "-t", str(dur + 0.5), "-pix_fmt", "yuv420p", str(f)], check=True)
+        elif kind == "text":
+            subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", f"color=c=0x{srcd[1:]}:s=1280x720", "-frames:v", "1", str(f)], check=True)
+        elif kind == "still":   # photo-like: smooth colour field with grain
+            subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "gradients=s=1280x720:c0=0x305070:c1=0xd0a060:c2=0x406030:n=3:seed=4",
+                            "-vf", "noise=alls=30:allf=u", "-frames:v", "1", str(f)], check=True)
+        else:                   # flat graphic: a block of colour with two bars
+            subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "color=c=0xff7a1a:s=1280x720",
+                            "-vf", "drawbox=x=160:y=200:w=960:h=80:c=white:t=fill,drawbox=x=160:y=440:w=600:h=80:c=0x1d2b64:t=fill",
+                            "-frames:v", "1", str(f)], check=True)
+        a = s.ingest("reel", str(f))["asset"]
+        s.add_clip("reel", a, "V1", t, dur_s=dur, with_audio=False)
+        color = "#000000" if srcd == "#f4f1ea" else "#ffffff"
+        boxes = []
+        for txt, geom in lines:
+            s.add_text("reel", txt, t, dur, track="V2", size=96, color=color, geometry=geom)
+            x, y, w, h = (float(v) for v in geom.replace("%", "").replace("/", " ").replace(":", " ").replace("x", " ").split())
+            cw = len(txt) * 96 * 0.62 / 1280      # about where the words land inside the centred box
+            boxes.append({"text": txt, "box": [round(x / 100 + (w / 100 - cw) / 2, 3), round(y / 100 + (h / 100 - 0.1) / 2, 3), round(cw, 3), 0.1]})
+        ocr_map[str(i)] = boxes
+        t += dur
+    ref = s.render("reel")["file"]
+    ok(abs(s.probe(ref)["dur"] - 19.88) < 0.1, "reference reel is about 20 s")
+
+    real = os.environ.get("REAL_APPLE_VISION")
+    if real:
+        s.APPLE.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(real, s.APPLE)
+    else:
+        (SCRATCH / "ocr.json").write_text(json.dumps(ocr_map))
+        s.APPLE.write_text(FAKE.replace("MAP", repr(str(SCRATCH / "ocr.json"))))
+        s.APPLE.chmod(s.APPLE.stat().st_mode | stat.S_IEXEC)
+
+    # ---- rebuild it
+    r = s.rebuild_video("rb", ref)
+    print(json.dumps({k: v for k, v in r.items() if k != "shots"}))
+    for sh in r["shots"]:
+        print(f"  shot {sh['shot']}: {sh['start_s']:>5}-{sh['end_s']:<5} {sh['kind']:<8} sim {sh.get('similarity')} motion {sh['motion']} flat {sh['flat']} few {sh['few_colours']}  {sh['rebuilt_as']}  text={sh['text']}")
+    ok(r["shot_count"] == 8, f"8 shots found, got {r['shot_count']}")
+    want = [k for _, k, _, _ in REEL]
+    got = [x["kind"] for x in r["shots"]]
+    ok(got == want, f"kinds {got} vs {want}")
+    ok(abs(r["length_diff_s"]) <= 0.3, f"render length within 0.3 s: {r['length_diff_s']}")
+    ok(all(x["similarity"] is not None for x in r["shots"]), "every shot has a measured similarity")
+    P = s.load("rb")
+    texts = [c["text"]["text"] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
+    ok(sorted(texts) == sorted(["TEN TIPS", "SUBSCRIBE", "THE END"]), f"text came back as text clips: {texts}")
+    sizes = [c["text"]["size"] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
+    ok(all(abs(z - 96) <= 24 for z in sizes), f"text size within a quarter of the original 96 px: {sizes}")
+    v1 = next(tr for tr in P["tracks"] if tr["name"] == "V1")
+    ok(len(v1["clips"]) == 8, "one V1 clip per shot")
+    ok(all(x["similarity"] > 0.6 for x in r["shots"]), f"every shot looks like the reference: {[x['similarity'] for x in r['shots']]}")
+    ok(all(x["similarity"] > 0.97 for x in r["shots"] if x["kind"] == "live" and not x["text"]), "footage shots are near identical")
+    ok("placeholder" in next(x for x in r["shots"] if x["kind"] == "graphic")["rebuilt_as"], "graphic reported as a placeholder")
+    raises(s.rebuild_video, "rb", ref, contains="exists")
+    if os.environ.get("SHEET"):
+        times = [round(x["start_s"] + (x["end_s"] - x["start_s"]) / 2, 2) for x in r["shots"]]
+        sel = "+".join(f"eq(n\\,{round(t * 25)})" for t in times)
+        subprocess.run([ff, "-v", "error", "-y", "-i", ref, "-i", r["render"], "-filter_complex",
+                        f"[0:v]scale=320:180,select='{sel}'[a];[1:v]scale=320:180,select='{sel}'[b];[a][b]hstack,tile=1x8",
+                        "-frames:v", "1", os.environ["SHEET"]], check=True)
+        print("  sheet (left reference, right rebuild, at each shot's middle):", os.environ["SHEET"])
+finally:
+    if not os.environ.get("KEEP"):
+        shutil.rmtree(SCRATCH, ignore_errors=True)
+print(f"test_rebuild: {n} assertions passed")
