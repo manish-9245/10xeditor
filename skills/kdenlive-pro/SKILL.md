@@ -13,6 +13,23 @@ If the tools are missing, tell the user to run `10x doctor` (or re-run the 10xed
 ## 0. Always first
 `doctor` once per session. If melt/ffmpeg show MISSING, stop and report. Note which API keys are unset (providers needing keys are skipped, not fatal).
 
+## Start here: Autopilot or Directed (every edit)
+1. `survey_media([files/folders], reference=<sample or "">)` reads the inputs and returns facts, `notes` (low-res, mixed orientation), `autopilot` defaults and `questions`. Speech is confirmed with the local transcriber, so crowd noise is not mistaken for a vlog.
+2. Ask the user ONE line: **Autopilot** (you decide) or **Directed** (you ask first). If they already said "just do it" / "you decide" use Autopilot; if they gave a detailed brief, skip the questions you can answer from it. Default to Autopilot when unsure.
+3. **Autopilot**: use `autopilot` as is, say the assumptions in one line ("9:16 beat-cut reel, ~15 s, light moment on the hero shot, you'll pick the song"), build, render, show the result, offer changes. Do not interrogate.
+4. **Directed**: ask the `questions` with AskUserQuestion, at most 4 per call, recommended option first, skipping any the brief already answers. Add the one question the analysis raised (see notes). Then build strictly from the answers.
+5. Never ask what the survey already knows (orientation, length of footage, whether there is speech).
+
+### Answers to edit
+- **goal** beat-cut reel: section F. talking-head: `remove_silence`, `transcribe`, `add_captions`, `duck_music`, light grade, no hit-cuts. recap: `voiceover` + `add_captions` over the footage. explainer: voice + animation skills.
+- **format** 9:16 / 16:9 / 1:1: `new_project` size, then `portrait_fit` for every clip (`fit` for groups of people, `cover` for single subjects).
+- **length**: choose the shot count from it: beats * cut density. Fewer, longer shots for cinematic, 1 to 2 beats for punchy.
+- **music** own song: find the full track (section F), `detect_beats`. pick for me: `search_media` (YouTube/free), then same. compose: `generate_song`/`score_for_video`. none: no beat grid, cut on action; room tone only.
+- **text** none: no `add_text`, `add_title`, `kinetic_title`, captions. captions: `transcribe` + `add_captions`. titles: `add_title` (once or twice, never wallpaper).
+- **look** cinematic + lights: `grade` contrast 1.06 / saturation 0.92 and EffectCraft hero moments (section G). clean: no grade beyond loudness. punchy: more `cut_fx` moves, `effect` glitch/rgb_split on drops.
+- **clone** (reference given): rhythm + grade + loudness = `recreate_edit`; rhythm only = `detect_beats`/cut times only; inspiration = use it for mood, ignore its cuts.
+- Always: show every person at least once when groups appear in the footage, say so if a clip was unusable, mention soft upscaling when `notes` flagged it.
+
 ## A. "Edit my footage like this sample video"  (main path)
 1. `analyze_video(sample)` - read it back to the user in one line: length, shots, cuts/min, brightness/saturation, loudness, fades.
 2. `recreate_edit(project, sample, footage=[...], music=optional)` - clones frame size/fps, cut rhythm (every sample shot -> same-length shot), grade, fades, loudness target.

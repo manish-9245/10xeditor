@@ -2221,6 +2221,92 @@ def _ec_preset(project, kind, at_s, dur_s, params, dim=0.0, name=None):
     return {"clip": cid, "asset": aid, "file": str(f), "at_s": at_s, "dur_s": dur_s}
 
 
+_MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".mp3", ".wav", ".m4a", ".aac", ".flac", ".jpg", ".jpeg", ".png", ".webp", ".heic"}
+
+
+@mcp.tool()
+def survey_media(paths: list[str], reference: str = "") -> dict:
+    """FIRST STEP of any edit. Survey the user's inputs (files and/or folders, plus an optional reference/sample video) and return facts, the
+    questions worth asking, and the autopilot defaults. It reads only; nothing is created. Use the result for either mode:
+    AUTOPILOT = apply `autopilot` as-is, state the assumptions in one line, and build.
+    DIRECTED  = ask the user `questions` (AskUserQuestion, max 4 at a time, recommended option first), then map the answers to edit parameters
+    (see the skill, 'Answers to edit')."""
+    files = []
+    for q in paths:
+        pp = Path(q).expanduser().resolve()
+        files += sorted(f for f in pp.rglob("*") if f.suffix.lower() in _MEDIA_EXT and not f.name.startswith(".")) if pp.is_dir() else [pp]
+    if not files:
+        raise ValueError("no media files found in the given paths")
+    rows = []
+    for f in files[:120]:
+        try:
+            pr = probe(str(f))
+            rot = 0
+            if pr["kind"] == "video":
+                j = json.loads(run([exe("ffprobe"), "-v", "error", "-print_format", "json", "-show_streams", "-select_streams", "v:0", str(f)], 60).stdout)
+                st = j["streams"][0]
+                rot = abs(int(float(st.get("tags", {}).get("rotate", 0) or next((d.get("rotation", 0) for d in st.get("side_data_list", []) if "rotation" in d), 0))))
+            w, h = (pr["h"], pr["w"]) if rot in (90, 270) else (pr["w"], pr["h"])
+            row = {"file": str(f), "kind": pr["kind"], "dur_s": round(pr["dur"], 1), "w": w, "h": h,
+                   "orient": "none" if not w else "portrait" if h > w * 1.1 else "landscape" if w > h * 1.1 else "square"}
+            if pr["kind"] in ("video", "audio") and pr["has_audio"] and pr["dur"] > 1:
+                r = run([exe("ffmpeg"), "-hide_banner", "-nostats", "-t", "90", "-i", str(f), "-vn", "-af", "silencedetect=n=-35dB:d=0.4,volumedetect", "-f", "null", "-"], 120).stderr
+                sil = sum(float(x) for x in re.findall(r"silence_duration: ([\d.]+)", r))
+                mv = re.search(r"mean_volume: (-?[\d.]+)", r)
+                span = min(pr["dur"], 90)
+                row["speech_like"] = bool(mv) and float(mv.group(1)) > -38 and sil / span < 0.45 and pr["kind"] == "video"
+                row["mean_db"] = float(mv.group(1)) if mv else None
+            rows.append(row)
+        except Exception as e:
+            rows.append({"file": str(f), "kind": "unreadable", "why": str(e)[:80]})
+    # loudness alone cannot tell speech from crowd noise: confirm candidates with the local transcriber (words per second)
+    for r in [r for r in rows if r.get("speech_like")][:8]:
+        try:
+            t = transcribe(r["file"], dur_s=25)
+            r["words_per_s"] = round(len(t["words"]) / min(25, r["dur_s"]), 2)
+            r["speech_like"] = r["words_per_s"] >= 1.0
+        except Exception:
+            r["speech_like"], r["speech_unconfirmed"] = False, True
+    for r in rows:
+        if r.get("speech_like") and "words_per_s" not in r:
+            r["speech_like"], r["speech_unconfirmed"] = False, True
+    ok = [r for r in rows if r["kind"] in ("video", "image", "audio")]
+    vis = [r for r in ok if r["kind"] in ("video", "image")]
+    n_port = sum(r["orient"] == "portrait" for r in vis)
+    n_land = sum(r["orient"] == "landscape" for r in vis)
+    vid_s = sum(r["dur_s"] for r in ok if r["kind"] == "video")
+    speech = [r for r in ok if r.get("speech_like")]
+    low = [r for r in vis if r["w"] and max(r["w"], r["h"]) < 1280]
+    ref = _analyze(reference, 0.3) if reference else None
+    fmt = "9:16" if n_port >= n_land else "16:9"
+    speech_s = sum(r["dur_s"] for r in speech)
+    talk = speech_s >= 8 and speech_s >= 0.5 * vid_s   # speech must dominate the footage, one chatty clip is not a vlog
+    length = round(ref["dur_s"]) if ref else (min(60, max(15, round(vid_s * 0.35 / 5) * 5)) if vis else 30)
+    style = "talking-head cleanup" if talk else "beat-cut reel"
+    auto = {"goal": style, "format": fmt, "length_s": length, "music": "duck under speech, search free music" if talk else "find or compose a track, cut on the beat",
+            "captions": talk, "titles": False, "light_effects": "one signature moment on the hero shot" if not talk else "none",
+            "clone_reference": bool(ref), "people_all_shown": True}
+    qs = [
+        {"id": "goal", "q": "What are we making?", "options": ["Beat-cut reel (Recommended)" if not talk else "Beat-cut reel", "Talking-head / vlog cleanup" + (" (Recommended)" if talk else ""), "Recap / montage with voiceover", "Explainer"], "why": f"{len(vis)} visual files, {len(speech)} with confirmed speech ({round(speech_s)} of {round(vid_s)} s of video)"},
+        {"id": "format", "q": "Which format?", "options": [f"{fmt} (Recommended)", "9:16 vertical" if fmt != "9:16" else "16:9 landscape", "1:1 square"], "why": f"{n_port} portrait vs {n_land} landscape inputs"},
+        {"id": "length", "q": "How long should it be?", "options": [f"~{length} s (Recommended)", "15 s", "30 s", "60 s"], "why": f"{round(vid_s)} s of footage available"},
+        {"id": "music", "q": "Music?", "options": ["I'll give you the song", "Pick a track for me (free sources / YouTube)", "Compose one (GarageBand engine)", "No music"], "why": "sets beat grid and cut rhythm"},
+        {"id": "text", "q": "Text on screen?", "options": (["Captions (Recommended)", "Captions + titles", "None"] if talk else (["None (Recommended)", "Titles", "Captions for the spoken parts"] if speech else ["None (Recommended)", "Titles"])), "why": "speech detected" if talk else "no speech detected"},
+        {"id": "look", "q": "Look and effects?", "options": (["Cinematic grade + light effects (Recommended)", "Clean, natural", "Punchy, high-contrast with glitch/whip moves"] if not talk else ["Clean, natural (Recommended)", "Cinematic grade", "Punchy, high-contrast"]), "why": "drives grade, cut effects, EffectCraft moments"},
+    ]
+    if ref:
+        qs.insert(0, {"id": "clone", "q": "How closely should I copy the reference?", "options": ["Rhythm + grade + loudness (Recommended)", "Rhythm only", "Just inspiration"], "why": f"reference: {ref['dur_s']:.0f} s, {ref['shot_count']} shots"})
+    notes = []
+    if low:
+        notes.append(f"{len(low)} visual file(s) are under 1280 px: they will upscale and look soft in 1080p")
+    if n_port and n_land:
+        notes.append("mixed portrait and landscape: portrait_fit will blur-fill landscape clips")
+    if any(r["kind"] == "unreadable" for r in rows):
+        notes.append("some files could not be read and are ignored")
+    return {"counts": {"video": sum(r["kind"] == "video" for r in ok), "image": sum(r["kind"] == "image" for r in ok), "audio": sum(r["kind"] == "audio" for r in ok), "video_s": round(vid_s)},
+            "files": rows, "reference": ref and {"dur_s": ref["dur_s"], "shots": ref["shot_count"], "cuts_per_min": ref["cuts_per_min"]}, "notes": notes, "autopilot": auto, "questions": qs}
+
+
 @mcp.tool()
 def drive_download(project: str, url: str, ingest_media: bool = True, max_files: int = 50) -> dict:
     """Download from a PUBLIC Google Drive link ("anyone with the link") - a single file or a whole folder - into the project's media folder and add
