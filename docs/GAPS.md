@@ -68,7 +68,7 @@ Built and tested on real files. "Tested" means run and the output checked; where
 | 7 | Cut-outs | Built: `apple_cutout` | Clean car cut-out; text-behind-subject composite rendered through the real tools. |
 | 8 | HTML bridge | Built: `hf_overlay` | A 4 s HyperFrames overlay rendered to a transparent MOV in 7.6 s and placed. Needs internet (GSAP from a CDN) and Chrome. |
 | 9 | Voice isolation / stems | Not built | `audio_fx` denoise and eq_voice presets exist. True stem separation is not wired in. |
-| 10 | Multi-cam sync | Built: `sync_offset` | Known offsets of -2.0 s and +3.5 s recovered exactly; unrelated audio scored 3 sigma against 34 for real matches (confidence 0). It returns an offset; placing the second camera is a manual `add_clip`. |
+| 10 | Multi-cam sync | Built: `sync_offset` | Known offsets of -2.0 s and +3.5 s recovered exactly; unrelated audio scored 3 sigma against 34 for real matches (confidence 0). `multicam` builds on it: three generated angles at offsets 0, 1.25 and 2.6 s lined up within 40 ms, an unrelated clip rejected, V1 cut on the beat with no shot under 1.5 s, and the render shows the right angle in every shot (tests/test_multicam.py, on Linux with melt). Switching on who is talking is not built, and it has not been tried on real camera footage. |
 | 11 | Colour match | Built: `match_color` | Brightness, contrast and saturation adjusted toward a reference photo. A simple three-number match, not a full grade transfer. |
 | 12 | AI music with vocals | Not built | |
 | 13 | AI upscaling | Not built | Real-ESRGAN was downloaded but never run (the run was not approved). |

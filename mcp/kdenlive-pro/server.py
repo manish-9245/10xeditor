@@ -237,7 +237,7 @@ def build_xml(p: dict, render: bool = False) -> str:
             cur = c["start"] + c["dur"]
         tl.append("  </playlist>\n")
         tl.append(f'  <playlist id="pl{ti}b">' + ('<property name="kdenlive:audio_track">1</property></playlist>\n' if aud else "</playlist>\n"))
-        hide = "video" if aud else "audio"
+        hide = "both" if t.get("hidden") else "video" if aud else "audio"   # hidden: kept on the timeline but not shown or heard
         tl.append(f'  <tractor id="tr{ti}" in="0" out="{dur - 1}">\n    <property name="kdenlive:track_name">{t["name"]}</property>\n'
                   + ('    <property name="kdenlive:audio_track">1</property>\n' if aud else "")
                   + '    <property name="kdenlive:trackheight">67</property>\n    <property name="kdenlive:timeline_active">1</property>\n'
@@ -324,7 +324,7 @@ def project_info(project: str) -> dict:
     """Show assets, tracks and clips (times in seconds)."""
     p = load(project)
     return {"size": f"{p['width']}x{p['height']}", "fps": p["fps"], "target_lufs": p["target_lufs"], "assets": p["assets"],
-            "tracks": [{"track": t["name"], "clips": [{"id": c["id"], "asset": c.get("asset") or "text", "start_s": secs(p, c["start"]),
+            "tracks": [{"track": t["name"], **({"hidden": True} if t.get("hidden") else {}), "clips": [{"id": c["id"], "asset": c.get("asset") or "text", "start_s": secs(p, c["start"]),
                         "dur_s": secs(p, c["dur"]), "in_s": secs(p, c.get("in", 0)), "filters": [f["service"] for f in c["filters"]]}
                         for c in sorted(t["clips"], key=lambda c: c["start"])]} for t in p["tracks"]]}
 
@@ -4493,6 +4493,115 @@ def capture_webpage(project: str, url: str, full_page: bool = False, width: int 
     r = ingest(project, str(o))
     return {"asset": r["asset"], "file": str(o), "size": f"{w}x{h}"}
 
+
+# ============================================================ multi-camera: sync N angles by audio and cut between them
+def _mc_cuts_beats(beats: list[float], t0: float, t1: float, n: int, min_s: float) -> list[tuple[float, int]]:
+    """Cut on the first beat at least min_s after the previous cut, rotating through the angles; the last shot is also at least min_s long."""
+    cuts, cur = [(t0, 0)], 0
+    for b in beats:
+        if b - cuts[-1][0] >= min_s and t1 - b >= min_s:
+            cur = (cur + 1) % n
+            cuts.append((b, cur))
+    return cuts
+
+
+@mcp.tool()
+def multicam(project: str, assets: list[str], switch: str = "beats", cuts: list[dict] | None = None, start_s: float = 0, min_shot_s: float = 1.5,
+             dur_s: float | None = None) -> dict:
+    """Multi-camera edit of one event: align every angle to the first by audio (sync_offset), then cut between them on V1.
+    assets = asset ids, the first is the reference (its sound becomes the audio bed on an audio track). Angles that do not sync with confidence >= 0.5
+    are rejected and listed. switch = "beats" (cut on the beat of the reference audio, rotating angles) | "manual" (cuts=[{"at_s": 0, "angle": 0},
+    {"at_s": 4.2, "angle": 2}, ...], at_s counted from start_s, angle = index into assets) | "speaker" (needs speaker detection, not available yet).
+    No shot is shorter than min_shot_s. Every synced angle is also kept whole on its own hidden track above V1, so you can re-cut later by
+    moving or splitting V1 clips. Covers only the time all accepted angles share; dur_s limits it further."""
+    if switch not in ("beats", "manual", "speaker"):
+        raise ValueError('switch: "beats" | "manual" | "speaker"')
+    if switch == "speaker":
+        raise ValueError('switch="speaker" needs speaker detection, which is not available yet; use "beats" or "manual"')
+    if len(assets) < 2:
+        raise ValueError("give at least two angles (asset ids)")
+    if min_shot_s <= 0:
+        raise ValueError("min_shot_s must be > 0")
+    p = load(project)
+    A = []
+    for aid in assets:
+        a = p["assets"].get(aid) or (_ for _ in ()).throw(ValueError(f"unknown asset {aid}"))
+        if a["kind"] != "video":
+            raise ValueError(f"{aid} ({a['name']}) is not a video")
+        if not a.get("has_audio"):
+            raise ValueError(f"{aid} ({a['name']}) has no audio track to sync by")
+        A.append(aid)
+    angles, rejected = [{"asset": A[0], "offset_s": 0.0, "confidence": 1.0}], []
+    for aid in A[1:]:
+        r = sync_offset(p["assets"][A[0]]["path"], p["assets"][aid]["path"], max_s=max(90.0, max(p["assets"][x]["dur"] for x in A) + 5))
+        if r["confidence"] < 0.5:
+            rejected.append({"asset": aid, "name": p["assets"][aid]["name"], "confidence": r["confidence"], "why": "audio does not match the reference"})
+        else:
+            angles.append({"asset": aid, "offset_s": r["offset_s"], "confidence": r["confidence"]})
+    if len(angles) < 2:
+        raise ValueError("no angle synced with the reference (confidence < 0.5): " + ", ".join(f"{x['name']} {x['confidence']}" for x in rejected))
+    # event time e: the reference starts at e=0, angle i covers [offset_i, offset_i + dur_i]
+    e0 = max(x["offset_s"] for x in angles)
+    e1 = min(x["offset_s"] + p["assets"][x["asset"]]["dur"] for x in angles)
+    if dur_s:
+        e1 = min(e1, e0 + dur_s)
+    if e1 - e0 < min_shot_s:
+        raise ValueError(f"the angles share only {round(max(0, e1 - e0), 2)}s, less than min_shot_s")
+    span = e1 - e0
+    if switch == "manual":
+        if not cuts:
+            raise ValueError('switch="manual" needs cuts=[{"at_s": 0, "angle": 0}, ...]')
+        idx = {x["asset"]: i for i, x in enumerate(angles)}
+        want, dropped = [], []
+        for c in sorted(cuts, key=lambda c: float(c["at_s"])):
+            ang = c["angle"]
+            k = idx.get(A[ang] if isinstance(ang, int) and 0 <= ang < len(A) else ang)
+            if k is None:
+                raise ValueError(f"cut at {c['at_s']}s: angle {ang} is not one of the synced angles")
+            want.append((float(c["at_s"]), k))
+        if not want or want[0][0] > 0:
+            want.insert(0, (0.0, want[0][1] if want else 0))
+        plan = []
+        for at, k in want:
+            if at < 0 or at >= span:
+                dropped.append({"at_s": at, "why": "outside the shared time"})
+            elif plan and plan[-1][1] == k:
+                continue
+            elif plan and (at - plan[-1][0] < min_shot_s or span - at < min_shot_s):
+                dropped.append({"at_s": at, "why": f"closer than min_shot_s ({min_shot_s}s)"})
+            else:
+                plan.append((at, k))
+    else:
+        bt = _beats(p["assets"][A[0]]["path"], e0, span)["beats_s"]
+        plan = [(t - e0, k) for t, k in _mc_cuts_beats(bt, e0, e1, len(angles), min_shot_s)]
+        plan[0] = (0.0, plan[0][1])
+        dropped = []
+    T0 = frames(p, start_s)
+    v1 = ensure_track(p, "V1")
+    edges = [frames(p, at) for at, _ in plan] + [frames(p, span)]
+    clash = [c["id"] for c in v1["clips"] if c["start"] < T0 + edges[-1] and T0 < c["start"] + c["dur"]]
+    if clash:
+        raise ValueError(f"V1 already has clips there ({', '.join(clash)}); pick another start_s or clear V1")
+    made = []
+    grp = f"mc{p['next']}"
+    for (at, k), f0, f1 in zip(plan, edges, edges[1:]):
+        x = angles[k]
+        src = frames(p, e0 - x["offset_s"] + secs(p, f0))
+        made.append(place(p, v1, {"asset": x["asset"], "in": src, "dur": f1 - f0, "start": T0 + f0, "filters": [], "multicam": grp})["id"])
+    top = max([int(t["name"][1:]) for t in p["tracks"] if t["kind"] == "video"] + [1])
+    for i, x in enumerate(angles):
+        t = ensure_track(p, f"V{top + 1 + i}")
+        t["hidden"] = True
+        x["track"] = t["name"]
+        place(p, t, {"asset": x["asset"], "in": frames(p, e0 - x["offset_s"]), "dur": edges[-1], "start": T0, "filters": [], "multicam": grp})
+    an = 1
+    while any(c["start"] < T0 + edges[-1] and T0 < c["start"] + c["dur"] for c in next((t for t in p["tracks"] if t["name"] == f"A{an}"), {"clips": []})["clips"]):
+        an += 1
+    bed = place(p, ensure_track(p, f"A{an}"), {"asset": A[0], "in": frames(p, e0), "dur": edges[-1], "start": T0, "filters": [], "multicam": grp})
+    save(p)
+    return {"angles": angles, "rejected": rejected, "cuts": [{"at_s": round(start_s + secs(p, f), 3), "angle": k, "asset": angles[k]["asset"]} for (_, k), f in zip(plan, edges)],
+            "dropped_cuts": dropped, "v1_clips": made, "audio": {"clip": bed["id"], "track": f"A{an}", "from": A[0]},
+            "range_s": [round(start_s, 3), round(start_s + secs(p, edges[-1]), 3)], "event_window_s": [round(e0, 3), round(e1, 3)]}
 
 
 def main():
