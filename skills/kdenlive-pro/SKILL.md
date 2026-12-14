@@ -144,3 +144,33 @@ Guards you can rely on: a failed edit leaves the project unchanged; rendering wi
 - **Two cameras / recorder:** `sync_offset(ref, other)` gives where `other` goes on the timeline (`start_s=offset_s`); trust it only when `confidence` >= 0.5. **`match_color(project, clip, reference)`** makes shots from different cameras match.
 - **HyperFrames vs EffectCraft (measured on the same 4 s overlay, 1080x1920, transparent):** EffectCraft renders in about 1.4 s, HyperFrames about 8 s. Pick by job. **HyperFrames (`hf_overlay`)**: typography with real fonts and gradients, stat count-ups, UI cards, charts, maps, lower thirds: anything a web page does well (needs internet for GSAP and Chrome). **EffectCraft (`ec_*`)**: light, glow, flares, shockwaves, masks and effects ON footage, and fast iteration with `ec_preview`. They combine: HyperFrames for the typography layer, EffectCraft for the light layer.
 - **Not built (say so, do not fake):** true vocal/stem separation (use `audio_fx` denoise / eq_voice, or `reverse_engineer`'s separation), AI upscaling, face tracking that sticks a graphic to a moving face, generative video.
+
+
+### K. Check, search, version, remember (all tested)
+- **After every batch of edits run `verify_timeline(project)`** (missing files, clips past their source, overlaps, V1 gaps, off-frame text, phone-UI zone, slivers, repeated moments). Fix every `high`, then render, then `qc_render` and `review_edit`. Never say "done" before this loop is clean.
+- **Version control**: `vc_commit` before any risky change and after each finished stage; `vc_branch` to try a different cut, grade or music; `vc_diff a b` says in words what changed; `vc_merge` brings a branch back (three-way, per clip and per field; conflicts are listed and resolved with `prefer`; overlaps are reported, not hidden). `vc_checkout` refuses to overwrite uncommitted work.
+- **Find footage by describing it**: `index_media(folders)` once (free, on-device), then `search_footage("people laughing")`. It matches what Apple Vision sees, on-screen text, sound classes and spoken words. It is keyword search: say "automobile" or "car", not "the shot with the vibe".
+- **Layouts**: `layout(project, [assets], "grid_2x2" | "side_by_side" | "hero_left" | "pip_bottom_right" ...)`. Cells are pre-cropped so nobody is stretched.
+- **Music**: `music_map(project)` gives segments with lead (voice|music|none) and energy; give it to garageband-pro `score_for_video`. Where a voice leads, keep the music low.
+- **Song lyrics**: `youtube_lyrics(link)` gets timed captions (uploaded ones first, auto-generated flagged: proofread before showing). `add_lyrics(project, link, song_in_s=<where the song clip starts>, font=...)` puts one line at a time on screen in one fixed position. Non-Latin script needs a font that has it (Punjabi "Gurmukhi MN", Hindi "Devanagari Sangam MN").
+- **Brand**: `brand_from_url(url)` reads palette, fonts, logo and tagline from a public site; fix what it could not find with `set_brand`. Use scope `brand:<name>` with `remember`, and check `recall([...])` at the start of an edit: brand beats personal taste.
+- **Teach it**: when the user says "whenever I do X, do Y", call `teach_skill`; when they type `/name` or name a taught skill, call `get_skill` first and follow it.
+- **Memory**: `log_choice` after an accepted choice (transition, caption style, grade, music genre); `taste_profile` says what to apply silently (`use`) and what to still ask (`ask`).
+- **Style references**: `decompose_style(path, name)` splits a reference into pacing, beat sync, transitions, look, audio, text and fades; borrow only what the user wants. Fonts cannot be identified.
+
+### L. Anti-slop rules (an edit nobody decided looks AI-made)
+Break one only when this video needs it, and say why.
+- One effect or transition on every cut, one duration for everything, one default font: repetition without a reason. Vary the rhythm; hold hero shots longer.
+- Captions appear as they are said, never three or four words at once; titles and labels arrive as a whole line on their cue.
+- **Captions hold ONE position for the whole video.** Choose it once for this video (not a default) and keep it. `review_edit` flags text that jumps between positions.
+- UI cards, phones and screens do not drift or bob unless the camera is moving on purpose.
+- Where the video is thin, add what a good editor would: a designed caption, a motion graphic that explains, real footage of what is being said.
+
+### M. Recipes: named edit styles (cut-outs, looks, web capture)
+When the user asks for a known style ("double exposure", "thermal vision", "text behind me", "app walkthrough"), build it from these, then run the K loop (`verify_timeline`, render, `review_edit`). **Check one frame before doing a whole clip.**
+- **Text behind a person or object**: `behind_subject(project, clip, "WORDS")`. Needs a clear subject; fast motion and hair edges look rough; <= 12 s per call.
+- **Any other subject effect** (double exposure, subject isolation, step out of a card, copies on the beat, video inside a silhouette): `subject_matte(project, asset, start_s, dur_s)` gives a transparent clip; put it above the background layer. For a copy on the beat, place the same matte several times with offsets and `animate` moves. It is stepped at 10-15 fps (pass fps 20+ for a hero shot).
+- **A looks pass** (`stylize`): thermal, sketch, neon_edges, echo, light_trails, posterize, vhs, dreamy, ghost, invert, duotone. Keep the subject sharp over a stylised background: `stylize` the clip, then lay `subject_matte` of the original on top.
+- **Web or app video**: `capture_webpage(project, url, mobile=True)` for a phone-size shot, `full_page=True` for a scroll; animate the image with `animate` (slow pan down) and put it in a drawn phone frame with `ec_script`. Public https pages only.
+- **Grids**: `layout(..., "grid_3x3")` for the 3x3 travel/photo-wall look, cut between grid and full frame on beats.
+- **What we cannot do** (say so, offer a stand-in): AI presenters, avatars, generated stunt video or illustrations; hand or finger tracking (portal recipes); photos mapped onto a tracked floor; liquid-glass refraction. Stand-ins: stock or the user's own footage, drawn motion graphics, a voiceover with captions and b-roll.

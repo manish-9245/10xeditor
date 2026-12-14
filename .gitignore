@@ -6,3 +6,5 @@ site/10xeditor-kit.tar.gz
 site/kit.sha256
 site/install.sh
 site/wrangler.jsonc
+__pycache__/
+*.pyc

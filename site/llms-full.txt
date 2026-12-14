@@ -4,7 +4,7 @@ Last updated: 2026-12-14. Source: https://github.com/manish-9245/10xeditor. Webs
 
 ## What it is
 10xeditor is a toolkit that lets Claude Code edit video and make music on a Mac. It installs two MCP servers and two skills:
-- `kdenlive-pro` MCP server (91 tools) and skill: edits video in a real Kdenlive project and renders with Kdenlive's own melt engine.
+- `kdenlive-pro` MCP server (121 tools) and skill: edits video in a real Kdenlive project and renders with Kdenlive's own melt engine.
 - `garageband-pro` MCP server (50 tools) and skill: composes, mixes and masters music, and opens it in GarageBand.
 - EffectCraft integration (`ec_*` tools): After-Effects-style custom motion graphics, light traces, flares, masked effects and cut transitions, previewed on the user's footage.
 
@@ -184,7 +184,7 @@ PolyForm Noncommercial 1.0.0 (https://polyformproject.org/licenses/noncommercial
 
 ## FAQ
 Q: What is 10xeditor?
-A: 10xeditor is an open-source-visible toolkit that lets Claude Code edit video and make music on a Mac. It registers two MCP servers (kdenlive-pro with 91 tools and garageband-pro with 50 tools) and two skills that teach Claude the workflows: cloning a sample reel, cutting to the beat, After-Effects-style lights and motion graphics through EffectCraft, voiceover and captions, free stock media search, and composing and mastering music. It renders with Kdenlive's own melt engine and exports real .kdenlive projects.
+A: 10xeditor is an open-source-visible toolkit that lets Claude Code edit video and make music on a Mac. It registers two MCP servers (kdenlive-pro with 121 tools and garageband-pro with 50 tools) and two skills that teach Claude the workflows: cloning a sample reel, cutting to the beat, After-Effects-style lights and motion graphics through EffectCraft, voiceover and captions, free stock media search, and composing and mastering music. It renders with Kdenlive's own melt engine and exports real .kdenlive projects.
 
 Q: Which apps and AI tools does it work with?
 A: It drives Kdenlive (video editing), GarageBand and fluidsynth (music) and EffectCraft (motion graphics), and is controlled by Claude Code through the Model Context Protocol. Skills install into any agent that reads skills.sh style skills with npx skills add manish-9245/10xeditor. It is macOS-only today.
@@ -212,3 +212,11 @@ A: ~/KdenliveProjects and ~/GarageBandProjects. Source files are never overwritt
 
 Q: Can I use downloaded music and memes in anything?
 A: Built for personal projects. Licenses are logged per download. Copyrighted songs and memes can get muted or flagged if you upload publicly, so check before posting.
+
+## Added: recipe building blocks and lyrics
+- subject_matte: Cut the main subject (a person, car, product) out of a VIDEO as a transparent clip, free and on-device (Apple Vision, frame by frame). Returns a new
+- behind_subject: Text BEHIND the person/object in a video clip: the subject walks in front of the lettering. Give the V1 clip id and the words; it cuts the subject out
+- stylize: Render a stylised copy of a video/photo as a new asset (pre-rendered, so it is exact): look = thermal | sketch | neon_edges | echo (ghost trails of motion)
+- capture_webpage: Screenshot a public web page (headless Chrome) and add it to the project as an image: for product walkthroughs, app/website launch videos and
+- youtube_lyrics: Get a YouTube song's lyrics/captions WITH TIMINGS (youtube-transcript-api, no key). video = link or id (search_media's youtube results have the link).
+- add_lyrics: Put a YouTube song's lyrics on the timeline as timed text, one line per caption, in sync with the song. song_in_s = where in the SONG your music clip

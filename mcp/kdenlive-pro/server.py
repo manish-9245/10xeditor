@@ -5,7 +5,7 @@ Idea borrowed from felixkarevo/kdenlive-mcp (JSON project -> Kdenlive doc + melt
 rebuilt small in Python, plus two things it lacks: cloning the edit style of a sample
 video, and fetching free stock video/music/SFX/images.
 """
-import hashlib, ipaddress, json, os, re, shutil, socket, subprocess, sys, urllib.parse, urllib.request, uuid
+import html as html_, hashlib, ipaddress, json, os, re, shutil, socket, subprocess, sys, urllib.parse, urllib.request, uuid
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -2797,8 +2797,13 @@ def _apple(*args, timeout: int = 300):
 
 def _frames_at(path: str, times: list[float], width: int = 720) -> list[str]:
     outs = []
+    try:
+        st_ = Path(path).stat()
+        ver = f"{st_.st_mtime_ns}:{st_.st_size}"   # a re-rendered file at the same path must not reuse old frames
+    except OSError:
+        ver = ""
     for t in times:
-        o = ROOT / "_av" / f"{hashlib.md5((path + str(t) + str(width)).encode()).hexdigest()[:10]}.jpg"
+        o = ROOT / "_av" / f"{hashlib.md5((path + ver + str(t) + str(width)).encode()).hexdigest()[:10]}.jpg"
         o.parent.mkdir(exist_ok=True)
         if not o.exists():
             run([exe("ffmpeg"), "-y", "-v", "error"] + (["-ss", str(t)] if t else []) + ["-i", path, "-frames:v", "1", "-vf", f"scale={width}:-2", str(o)], 120)   # -ss on a still yields no frame
@@ -3267,6 +3272,1226 @@ def hf_overlay(project: str, html: str, dur_s: float, at_s: float = 0, name: str
     if place_clip:
         res["clip"] = _ec_place(project, a["asset"], at_s, dur_s)
     return res
+
+
+
+# ============================================================ version control for timelines (git for video projects)
+import copy
+import sqlite3
+import time as _time
+
+TENX = Path(os.environ.get("TENX_HOME", Path.home() / ".10xeditor"))
+
+
+def _vcd(project: str) -> Path:
+    d = pdir(project) / "_vc" / "objects"
+    d.mkdir(parents=True, exist_ok=True)
+    return d.parent
+
+
+def _canon(p: dict) -> str:
+    return json.dumps({k: v for k, v in p.items() if k != "rev"}, sort_keys=True)
+
+
+def _vc_state(project: str) -> dict:
+    f = _vcd(project) / "state.json"
+    return json.loads(f.read_text()) if f.exists() else {"head": "main", "branches": {}, "commits": {}}
+
+
+def _vc_save(project: str, st: dict) -> None:
+    (_vcd(project) / "state.json").write_text(json.dumps(st, indent=1))
+
+
+def _vc_cid(st: dict, ref: str) -> str:
+    if ref == "HEAD":
+        ref = st["head"]
+    if ref in st["branches"]:
+        return st["branches"][ref]
+    m = [c for c in st["commits"] if c.startswith(ref)]
+    if len(m) == 1:
+        return m[0]
+    raise ValueError(f"unknown ref '{ref}'. Branches: {list(st['branches']) or 'none (vc_commit first)'}")
+
+
+def _vc_get(project: str, st: dict, ref: str) -> dict:
+    if ref == "working":
+        return load(project)
+    h = st["commits"][_vc_cid(st, ref)]["hash"]
+    return json.loads((_vcd(project) / "objects" / f"{h}.json").read_text())
+
+
+def _vc_commit_obj(project: str, st: dict, p: dict, message: str, parents: list, branch: str) -> str:
+    c = _canon(p)
+    h = hashlib.sha1(c.encode()).hexdigest()[:16]
+    (_vcd(project) / "objects" / f"{h}.json").write_text(c)
+    cid = hashlib.sha1((h + str(parents) + str(_time.time())).encode()).hexdigest()[:8]
+    st["commits"][cid] = {"hash": h, "parents": parents, "branch": branch, "message": message, "time": int(_time.time())}
+    st["branches"][branch] = cid
+    _vc_save(project, st)
+    return cid
+
+
+@mcp.tool()
+def vc_commit(project: str, message: str) -> dict:
+    """Save a named snapshot of the whole timeline (like git commit). Do it before a risky change and after each finished stage, so you can compare,
+    branch, restore or merge later. Cheap: a snapshot is one small JSON file."""
+    p = load(project)
+    st = _vc_state(project)
+    br = st["head"]
+    parent = st["branches"].get(br)
+    if parent and st["commits"][parent]["hash"] == hashlib.sha1(_canon(p).encode()).hexdigest()[:16]:
+        return {"commit": parent, "branch": br, "note": "nothing changed since the last commit"}
+    return {"commit": _vc_commit_obj(project, st, p, message, [parent] if parent else [], br), "branch": br, "message": message}
+
+
+@mcp.tool()
+def vc_log(project: str, limit: int = 15) -> dict:
+    """History of the current branch (newest first), plus all branches and whether there are uncommitted changes."""
+    st = _vc_state(project)
+    cid = st["branches"].get(st["head"])
+    out = []
+    while cid and len(out) < limit:
+        c = st["commits"][cid]
+        out.append({"commit": cid, "message": c["message"], "when": _time.strftime("%Y-%m-%d %H:%M", _time.localtime(c["time"])), "merge": len(c["parents"]) > 1})
+        cid = c["parents"][0] if c["parents"] else None
+    dirty = None
+    if st["branches"].get(st["head"]):
+        dirty = hashlib.sha1(_canon(load(project)).encode()).hexdigest()[:16] != st["commits"][st["branches"][st["head"]]]["hash"]
+    return {"branch": st["head"], "branches": {b: c for b, c in st["branches"].items()}, "uncommitted_changes": dirty, "log": out}
+
+
+def _flat(p: dict) -> dict:
+    clips = {}
+    for t in p["tracks"]:
+        for c in t["clips"]:
+            clips[c["id"]] = {**c, "track": t["name"]}
+    meta = {k: v for k, v in p.items() if k not in ("tracks", "assets", "rev")}
+    return {"clips": clips, "assets": p["assets"], "tracks": {t["name"]: t["kind"] for t in p["tracks"]}, "meta": meta}
+
+
+def _same(a, b) -> bool:
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
+def _describe(p: dict, a: dict | None, b: dict | None, cid: str) -> list[str]:
+    S = lambda fr: f"{secs(p, fr)}s"
+    if a is None:
+        return [f"{cid} added on {b['track']} at {S(b['start'])} for {S(b['dur'])}" + (f" ({p['assets'].get(b.get('asset'), {}).get('name', b.get('asset'))})" if b.get("asset") else " (text/graphic)")]
+    if b is None:
+        return [f"{cid} removed (was on {a['track']} at {S(a['start'])})"]
+    out = []
+    if a["track"] != b["track"]:
+        out.append(f"{cid} moved to track {b['track']}")
+    if a["start"] != b["start"]:
+        out.append(f"{cid} moved {S(a['start'])} -> {S(b['start'])}")
+    if a["dur"] != b["dur"]:
+        out.append(f"{cid} length {S(a['dur'])} -> {S(b['dur'])}")
+    if a.get("in") != b.get("in"):
+        out.append(f"{cid} in-point {S(a.get('in', 0))} -> {S(b.get('in', 0))}")
+    if a.get("asset") != b.get("asset"):
+        out.append(f"{cid} source {a.get('asset')} -> {b.get('asset')}")
+    fa, fb = [f.get("kid") or f["service"] for f in a["filters"]], [f.get("kid") or f["service"] for f in b["filters"]]
+    if not _same(a["filters"], b["filters"]):
+        add, rem = [x for x in fb if x not in fa], [x for x in fa if x not in fb]
+        out.append(f"{cid} effects" + (f" +{'+'.join(add)}" if add else "") + (f" -{'-'.join(rem)}" if rem else "") + ("" if add or rem else " settings changed"))
+    for k in sorted(set(a) | set(b)):
+        if k not in ("track", "start", "dur", "in", "asset", "filters", "id") and a.get(k) != b.get(k):
+            out.append(f"{cid} {k} changed")
+    return out
+
+
+@mcp.tool()
+def vc_diff(project: str, a: str = "HEAD", b: str = "working") -> dict:
+    """What changed between two versions of the timeline, in plain words: clips added, removed, moved, retimed, re-sourced, effects changed, plus project
+    settings. a and b can be a commit id, a branch name, "HEAD" or "working" (the current state)."""
+    st = _vc_state(project)
+    pa, pb = _vc_get(project, st, a), _vc_get(project, st, b)
+    fa, fb = _flat(pa), _flat(pb)
+    ch = []
+    for cid in sorted(set(fa["clips"]) | set(fb["clips"]), key=lambda x: (len(x), x)):
+        ca, cb = fa["clips"].get(cid), fb["clips"].get(cid)
+        if not _same(ca, cb):
+            ch += _describe(pb, ca, cb, cid)
+    for aid in sorted(set(fa["assets"]) | set(fb["assets"])):
+        if aid not in fa["assets"]:
+            ch.append(f"asset {aid} added ({fb['assets'][aid].get('name')})")
+        elif aid not in fb["assets"]:
+            ch.append(f"asset {aid} removed")
+    for k in sorted(set(fa["meta"]) | set(fb["meta"])):
+        if k != "next" and fa["meta"].get(k) != fb["meta"].get(k):
+            ch.append(f"{k}: {fa['meta'].get(k)} -> {fb['meta'].get(k)}")
+    return {"from": a, "to": b, "changes": ch, "identical": not ch}
+
+
+@mcp.tool()
+def vc_branch(project: str, name: str, from_ref: str = "HEAD") -> dict:
+    """Create a branch (a parallel version of the edit) from a commit or branch. Try a different cut, grade or music on a branch without touching the
+    main one. Switch with vc_checkout, bring it back with vc_merge."""
+    st = _vc_state(project)
+    if name in st["branches"]:
+        raise ValueError(f"branch '{name}' exists")
+    st["branches"][name] = _vc_cid(st, from_ref)
+    _vc_save(project, st)
+    return {"branch": name, "at": st["branches"][name]}
+
+
+@mcp.tool()
+def vc_checkout(project: str, ref: str, force: bool = False) -> dict:
+    """Switch to a branch (or restore an old commit as the working timeline). Refuses to overwrite uncommitted changes unless force=True, so commit first."""
+    st = _vc_state(project)
+    cur = load(project)
+    tip = st["branches"].get(st["head"])
+    if tip and not force and hashlib.sha1(_canon(cur).encode()).hexdigest()[:16] != st["commits"][tip]["hash"]:
+        raise ValueError("uncommitted changes: vc_commit first, or force=True to discard them")
+    snap = _vc_get(project, st, ref)
+    if ref in st["branches"]:
+        st["head"] = ref
+        _vc_save(project, st)
+    snap["rev"] = cur["rev"]
+    save(snap)
+    return {"on": st["head"], "restored": ref}
+
+
+def _vc_ancestors(st: dict, cid: str) -> list:
+    seen, q = [], [cid]
+    while q:
+        c = q.pop(0)
+        if c and c not in seen:
+            seen.append(c)
+            q += st["commits"][c]["parents"]
+    return seen
+
+
+@mcp.tool()
+def vc_merge(project: str, other: str, message: str | None = None, prefer: str = "ours") -> dict:
+    """Merge another branch into the current one (three-way, per clip and per field, like git). Changes made on only one side are kept; edits to
+    DIFFERENT parts of the same clip combine (e.g. you moved it, they added an effect); the same field changed both ways is a conflict, resolved
+    with prefer="ours" or "theirs" and listed so you can review it. New clips on both sides are all kept (ids renumbered). Clips that end up
+    overlapping on one track are reported, not silently fixed. Commit your work first."""
+    st = _vc_state(project)
+    cur = load(project)
+    ours_id, theirs_id = st["branches"][st["head"]], _vc_cid(st, other)
+    if hashlib.sha1(_canon(cur).encode()).hexdigest()[:16] != st["commits"][ours_id]["hash"]:
+        raise ValueError("uncommitted changes: vc_commit first")
+    anc = _vc_ancestors(st, ours_id)
+    if theirs_id in anc:
+        return {"merged": False, "note": "already up to date"}
+    base_id = next((c for c in _vc_ancestors(st, theirs_id) if c in anc), None)
+    if base_id == ours_id:   # fast-forward
+        snap = _vc_get(project, st, other)
+        snap["rev"] = cur["rev"]
+        save(snap)
+        st["branches"][st["head"]] = theirs_id
+        _vc_save(project, st)
+        return {"merged": True, "fast_forward": True, "now_at": theirs_id}
+    if base_id is None:
+        raise ValueError("branches share no history")
+    PB, PO, PT = (_vc_get(project, st, x) for x in (base_id, ours_id, theirs_id))
+    B, O, T = _flat(PB), _flat(PO), _flat(PT)
+    nxt = max(PO.get("next", 1), PT.get("next", 1))
+    counter = [nxt]
+
+    def new_id(pre):
+        counter[0] += 1
+        return f"{pre}{counter[0]}"
+    conflicts, remap = [], {}
+    # ids created independently on both sides (same id, different content) -> renumber theirs
+    for cid, c in list(T["clips"].items()):
+        if cid not in B["clips"] and cid in O["clips"] and not _same(c, O["clips"][cid]):
+            remap[cid] = new_id("c")
+    for aid, a in T["assets"].items():
+        if aid not in B["assets"] and aid in O["assets"] and not _same(a, O["assets"][aid]):
+            remap[aid] = new_id("a")
+    grp_t = {c.get("group") for i, c in T["clips"].items() if i not in B["clips"] and c.get("group")}
+    grp_o = {c.get("group") for c in O["clips"].values() if c.get("group")}
+    for g in grp_t & grp_o:
+        remap[g] = new_id("g")
+    if remap:
+        def rm(x):
+            if isinstance(x, str):
+                return remap.get(x, x)
+            if isinstance(x, list):
+                return [rm(i) for i in x]
+            if isinstance(x, dict):
+                return {k: rm(v) for k, v in x.items()}
+            return x
+        T = {"clips": {remap.get(i, i): rm(c) for i, c in T["clips"].items()},
+             "assets": {remap.get(i, i): a for i, a in T["assets"].items()}, "tracks": T["tracks"], "meta": T["meta"]}
+        for i in list(T["clips"]):
+            T["clips"][i]["id"] = i
+    merged = {}
+    for cid in set(B["clips"]) | set(O["clips"]) | set(T["clips"]):
+        b, o, t = B["clips"].get(cid), O["clips"].get(cid), T["clips"].get(cid)
+        if _same(o, t):
+            res = o
+        elif _same(b, o):
+            res = t
+        elif _same(b, t):
+            res = o
+        elif o is None or t is None:
+            res = (o if prefer != "theirs" else t)
+            conflicts.append({"clip": cid, "what": "deleted on one side, edited on the other", "kept": "ours" if prefer != "theirs" else "theirs"})
+        else:
+            res = dict(o)
+            for k in set(o) | set(t) | set(b or {}):
+                ov, tv, bv = o.get(k), t.get(k), (b or {}).get(k)
+                if _same(ov, tv) or _same(bv, tv):
+                    continue
+                if _same(bv, ov):
+                    res[k] = tv
+                else:
+                    conflicts.append({"clip": cid, "field": k, "ours": ov if k != "filters" else "effects", "theirs": tv if k != "filters" else "effects", "kept": prefer if prefer == "theirs" else "ours"})
+                    if prefer == "theirs":
+                        res[k] = tv
+        if res is not None:
+            merged[cid] = res
+    out = copy.deepcopy(PO)
+    for k in set(O["meta"]) | set(T["meta"]):
+        if k in ("next",):
+            continue
+        b, o, t = B["meta"].get(k), O["meta"].get(k), T["meta"].get(k)
+        if not _same(o, t) and not _same(b, t):
+            if _same(b, o):
+                out[k] = t
+            else:
+                conflicts.append({"setting": k, "ours": o, "theirs": t, "kept": prefer})
+                if prefer == "theirs":
+                    out[k] = t
+    out["next"] = counter[0] + 1
+    assets = dict(PO["assets"])
+    for aid, a in T["assets"].items():
+        assets.setdefault(aid, a)
+    out["assets"] = assets
+    tr = {t["name"]: {"name": t["name"], "kind": t["kind"], "clips": []} for t in PO["tracks"]}
+    for name, kind in T["tracks"].items():
+        tr.setdefault(name, {**next(t for t in PT["tracks"] if t["name"] == name), "clips": []})
+    for cid, c in merged.items():
+        c = dict(c)
+        tn = c.pop("track")
+        tr.setdefault(tn, {"name": tn, "kind": "video", "clips": []})["clips"].append(c)
+    overlaps = []
+    for t in tr.values():
+        t["clips"].sort(key=lambda c: c["start"])
+        for x, y in zip(t["clips"], t["clips"][1:]):
+            if y["start"] < x["start"] + x["dur"] and t["kind"] == "video":
+                overlaps.append({"track": t["name"], "clips": [x["id"], y["id"]], "at_s": secs(out, y["start"])})
+    out["tracks"] = list(tr.values())
+    out["rev"] = cur["rev"]
+    save(out)
+    cid = _vc_commit_obj(project, st, load(project), message or f"merge {other} into {st['head']}", [ours_id, theirs_id], st["head"])
+    return {"merged": True, "commit": cid, "conflicts": conflicts, "overlaps": overlaps, "renumbered": remap,
+            "note": "overlapping clips on one track need a manual fix (move_clip)" if overlaps else None}
+
+
+# ============================================================ searchable footage ("grep for video")
+IDX = TENX / "media_index.db"
+_MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".jpg", ".jpeg", ".png", ".heic", ".webp"}
+
+
+def _idb():
+    IDX.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(IDX)
+    con.execute("create virtual table if not exists docs using fts5(path unindexed, t0 unindexed, t1 unindexed, text, tokenize='porter')")
+    con.execute("create table if not exists files(path text primary key, mtime real, dur real, w int, h int)")
+    return con
+
+
+@mcp.tool()
+def index_media(paths: list[str], every_s: float = 3.0, max_frames: int = 12, transcribe_speech: bool = True, force: bool = False) -> dict:
+    """Build a searchable index of your footage so you can find a shot by describing it (see search_footage). For each clip it records, per few seconds:
+    what Apple Vision sees (objects, scene, people, faces), any on-screen text (OCR), the sound class (speech / music / laughter ...) and, where
+    someone speaks, the words. All on-device and free; stored in ~/.10xeditor/media_index.db. Re-running skips files that have not changed.
+    paths = files or folders."""
+    files = []
+    for p in paths:
+        q = Path(p).expanduser()
+        files += [f for f in (sorted(q.rglob("*")) if q.is_dir() else [q]) if f.suffix.lower() in _MEDIA_EXT]
+    con = _idb()
+    done = skipped = 0
+    for f in files:
+        mt = f.stat().st_mtime
+        row = con.execute("select mtime from files where path=?", (str(f),)).fetchone()
+        if row and row[0] == mt and not force:
+            skipped += 1
+            continue
+        try:
+            pr = probe(str(f))
+        except Exception:
+            continue
+        con.execute("delete from docs where path=?", (str(f),))
+        orient = "vertical portrait" if pr["h"] > pr["w"] else "landscape wide"
+        if pr["kind"] == "image":
+            times, win = [0.0], 0.0
+        else:
+            n = max(1, min(max_frames, int(pr["dur"] / every_s) or 1))
+            times = [round(pr["dur"] * (i + 0.5) / n, 2) for i in range(n)]
+            win = pr["dur"] / n / 2
+        frs = _frames_at(str(f), times, 640) if pr["kind"] != "image" else [str(f)]
+        an = _apple("analyze", *frs) if frs else []
+        for t, fr, a in zip(times, frs, an):
+            bits = list(a.get("labels", []))
+            if a.get("people"):
+                bits += ["person", "people"] * 1 + ([f"{len(a['people'])} people"] if len(a["people"]) > 1 else [])
+            if a.get("faces"):
+                bits += ["face", "closeup" if max(b[2] for b in a["faces"]) > 0.25 else "faces"]
+            try:
+                ocr = " ".join(o["text"] for o in _apple("ocr", fr))[:200]
+            except Exception:
+                ocr = ""
+            txt = f"{' '.join(bits)} {orient} {'text: ' + ocr if ocr else ''}"
+            con.execute("insert into docs values (?,?,?,?)", (str(f), max(0, t - win), t + win, txt))
+        if pr["kind"] == "video" and pr["has_audio"]:
+            try:
+                snd = apple_sound(str(f))
+                con.execute("insert into docs values (?,?,?,?)", (str(f), 0, pr["dur"], "sound: " + " ".join(snd["seconds_by_class"])))
+                if transcribe_speech and snd["seconds_by_class"].get("speech", 0) >= 3:
+                    ws = transcribe(str(f))["words"]
+                    for i in range(0, len(ws), 24):
+                        g = ws[i:i + 24]
+                        con.execute("insert into docs values (?,?,?,?)", (str(f), g[0]["s"], g[-1]["e"], "said: " + " ".join(w["w"] for w in g)))
+            except Exception:
+                pass
+        con.execute("insert or replace into files values (?,?,?,?,?)", (str(f), mt, pr["dur"], pr["w"], pr["h"]))
+        con.commit()
+        done += 1
+    n = con.execute("select count(*) from files").fetchone()[0]
+    con.close()
+    return {"indexed_now": done, "unchanged": skipped, "total_files_in_index": n}
+
+
+@mcp.tool()
+def search_footage(query: str, limit: int = 8, expand: bool = True) -> dict:
+    """Find shots by describing them: "people laughing", "red car outdoors", "someone says secret", "vertical closeup with text". Searches what was seen, read
+    on screen, heard and said (needs index_media first). expand=True also asks Apple's on-device model for related words, so "automobile" finds "car".
+    Returns file, start/end seconds and why it matched; feed straight to add_clip(in_s=start_s)."""
+    words = re.findall(r"[A-Za-z0-9']+", query.lower())
+    if not words:
+        raise ValueError("empty query")
+    extra = []
+    if expand and APPLE.is_file():
+        try:
+            t = _apple("ask", f"Give 6 short single-word synonyms or visually related words for: {query}. Reply with only the words separated by commas.", timeout=60)["text"]
+            extra = [w for w in re.findall(r"[a-z]{3,}", t.lower()) if w not in words][:6]
+        except Exception:
+            pass
+    extra = list(dict.fromkeys(extra))
+    con = _idb()
+    total = con.execute("select count(*) from files").fetchone()[0]
+    out, seen = [], set()
+
+    def run_q(terms, tag):
+        q = " OR ".join(f'"{w}"*' if tag == "match" else f'"{w}"' for w in terms)
+        for path, t0, t1, text, sc in con.execute("select path, t0, t1, text, bm25(docs) from docs where docs match ? order by 5 limit ?", (q, limit * 4)):
+            k = (path, int(float(t0) // 3))
+            if k in seen or len(out) >= limit:
+                continue
+            seen.add(k)
+            out.append({"file": path, "start_s": round(float(t0), 2), "end_s": round(float(t1), 2), "why": text.strip()[:140], "score": round(-sc, 2), "via": tag})
+    run_q(words, "match")
+    if extra and len(out) < limit:
+        run_q(extra, "synonym")
+    con.close()
+    return {"query": query, "also_tried": extra, "results": out, "files_in_index": total}
+
+
+# ============================================================ style references: decompose, choose what to borrow
+@mcp.tool()
+def decompose_style(path: str, name: str | None = None) -> dict:
+    """Break a reference video into separate, individually reusable attributes so you can borrow some and ignore others: pacing (shot lengths, cuts/min),
+    beat_sync (does it cut on the music's beat), transitions (hard cut vs flash), look (brightness, saturation, contrast), audio (loudness, what is
+    heard), text (how much on-screen text, where, how big, example strings) and fades. Give `name` to save it (then apply_style(project, name,
+    attrs=[...]) uses only what you pick). Not detected: camera moves, exact fonts (the report says what to substitute)."""
+    src = str(Path(path).expanduser())
+    st = extract_style(src, name or "_tmp_style")
+    a = _analyze(src, 0.3)
+    cuts = [s["start"] for s in a["shots"][1:] if s["end"] - s["start"] >= 0.15]
+    ff = exe("ffmpeg")
+    kinds = {"hard": 0, "flash": 0}
+    for c in cuts[:60]:
+        r = run([ff, "-hide_banner", "-ss", str(max(0, c - 0.15)), "-t", "0.3", "-i", src, "-vf", "fps=30,scale=160:-2,signalstats,metadata=print:file=-", "-an", "-f", "null", "-"], 60)
+        y = [float(v) for v in re.findall(r"YAVG=([\d.]+)", r.stdout)]
+        if len(y) >= 5 and max(y) - sorted(y)[len(y) // 2] > 28:
+            kinds["flash"] += 1
+        else:
+            kinds["hard"] += 1
+    beat = None
+    if a["has_audio"]:
+        try:
+            b = _beats(src, 0, None)
+            bt = b["beats_s"]
+            if bt and cuts:
+                near = sum(1 for c in cuts if min(abs(c - x) for x in bt) <= 0.07)
+                beat = {"bpm": b.get("bpm"), "cuts_on_beat_pct": round(100 * near / len(cuts))}
+        except Exception:
+            pass
+    sounds = None
+    try:
+        sounds = apple_sound(src)["seconds_by_class"] if a["has_audio"] else None
+    except Exception:
+        pass
+    n = max(1, min(18, int(a["dur_s"])))
+    tm = [round(a["dur_s"] * (i + 0.5) / n, 2) for i in range(n)]
+    boxes, hits, strings = [], 0, []
+    for f in _frames_at(src, tm, 720):
+        try:
+            o = _apple("ocr", f)
+        except Exception:
+            o = []
+        if o:
+            hits += 1
+            boxes += [x["box"] for x in o]
+            strings += [x["text"] for x in o]
+    text = {"frames_with_text_pct": round(100 * hits / n), "typical_height_pct": round(100 * sorted(b[3] for b in boxes)[len(boxes) // 2], 1) if boxes else None,
+            "vertical_position": (lambda y: "top" if y < 0.33 else "middle" if y < 0.66 else "bottom")(sorted(b[1] for b in boxes)[len(boxes) // 2]) if boxes else None,
+            "examples": [x for x in dict.fromkeys(strings) if len(re.sub(r"[^A-Za-z]", "", x)) >= 4 and sum(c.isalpha() for c in x) >= 0.7 * len(x)][:5], "font": "not identifiable: pick the closest installed bold sans, or add_title styles" if boxes else None}
+    d = {"pacing": {"avg_shot_s": st["avg_shot_s"], "cuts_per_min": st["cuts_per_min"], "shot_pattern_s": st["shot_pattern_s"][:40]},
+         "beat_sync": beat, "transitions": kinds, "look": {"brightness": st["brightness"], "saturation": st["saturation"]},
+         "audio": {"lufs": st["lufs"], "heard": sounds}, "text": text, "fades": {"in": st["fade_in"], "out": st["fade_out"]},
+         "not_detected": ["camera movement", "exact font"]}
+    if name:
+        f = STYLES / f"{re.sub(r'[^A-Za-z0-9_-]', '_', name)}.json"
+        s = json.loads(f.read_text())
+        s["decomposed"] = d
+        f.write_text(json.dumps(s, indent=1))
+    else:
+        (STYLES / "_tmp_style.json").unlink(missing_ok=True)
+    return d
+
+
+# ============================================================ memory: explicit preferences, learned taste, brands
+MEMF = TENX / "memory.json"
+
+
+def _mem() -> dict:
+    return json.loads(MEMF.read_text()) if MEMF.exists() else {"prefs": {}, "events": [], "brands": {}}
+
+
+def _memsave(m: dict) -> None:
+    MEMF.parent.mkdir(parents=True, exist_ok=True)
+    MEMF.write_text(json.dumps(m, indent=1))
+
+
+def _auto_log(cat: str, val) -> None:
+    try:
+        m = _mem()
+        m["events"].append({"t": int(_time.time()), "cat": cat, "val": str(val), "scope": "me"})
+        _memsave({**m, "events": m["events"][-3000:]})
+    except Exception:
+        pass
+
+
+@mcp.tool()
+def remember(key: str, value: str, scope: str = "me") -> dict:
+    """Store an explicit preference ("captions: bold yellow active word", "never use glitch transitions", "always -14 LUFS"). scope = "me" (default), or a
+    team/brand name such as "brand:acme" or "team". recall() merges scopes; earlier scopes win."""
+    m = _mem()
+    m["prefs"].setdefault(scope, {})[key] = {"value": value, "t": int(_time.time())}
+    _memsave(m)
+    return {"saved": f"{scope}/{key}"}
+
+
+@mcp.tool()
+def recall(scopes: list[str] | None = None) -> dict:
+    """All remembered preferences, merged across scopes (list order = precedence, first wins, e.g. ["brand:acme", "team", "me"]). Where scopes disagree,
+    the conflict is listed so you can tell the user which won. Check this at the start of every edit."""
+    m = _mem()
+    scopes = scopes or list(m["prefs"])
+    merged, conflicts = {}, []
+    for sc in scopes:
+        for k, v in m["prefs"].get(sc, {}).items():
+            if k in merged and merged[k]["value"] != v["value"]:
+                conflicts.append({"key": k, "used": f"{merged[k]['scope']}: {merged[k]['value']}", "overridden": f"{sc}: {v['value']}"})
+            merged.setdefault(k, {"value": v["value"], "scope": sc})
+    return {"preferences": merged, "conflicts": conflicts, "scopes": scopes}
+
+
+@mcp.tool()
+def log_choice(category: str, value: str, scope: str = "me") -> dict:
+    """Record a style choice that was kept (category like transition, caption_style, grade, cut_density, music_genre). Some tools log automatically;
+    call this for the rest after an edit the user accepted. taste_profile() learns from these."""
+    m = _mem()
+    m["events"].append({"t": int(_time.time()), "cat": category, "val": value, "scope": scope})
+    _memsave(m)
+    return {"logged": f"{category}={value}"}
+
+
+@mcp.tool()
+def taste_profile(scope: str = "me", half_life_days: float = 45, min_events: int = 4) -> dict:
+    """What this creator actually favours, learned from logged choices with recent ones weighing more (half-life 45 days, so old habits fade). Per
+    category: the top value and its share, the runner-up, whether the latest choices drift away from it, and whether to apply it silently ("use") or
+    still ask ("ask")."""
+    m = _mem()
+    now = _time.time()
+    cats: dict = {}
+    for e in m["events"]:
+        if e["scope"] == scope:
+            cats.setdefault(e["cat"], []).append(e)
+    out = {}
+    for c, ev in cats.items():
+        w: dict = {}
+        for e in ev:
+            w[e["val"]] = w.get(e["val"], 0) + 0.5 ** ((now - e["t"]) / 86400 / half_life_days)
+        tot = sum(w.values())
+        ranked = sorted(w.items(), key=lambda kv: -kv[1])
+        top = ranked[0][0]
+        last = [e["val"] for e in ev[-3:]]
+        share = ranked[0][1] / tot
+        out[c] = {"top": top, "share": round(share, 2), "runner_up": ranked[1][0] if len(ranked) > 1 else None, "n": len(ev),
+                  "drifting": len(ev) >= 4 and last.count(top) == 0, "action": "use" if share >= 0.6 and len(ev) >= min_events and last.count(top) > 0 else "ask"}
+    return {"scope": scope, "profile": out}
+
+
+@mcp.tool()
+def set_brand(name: str, colors: list[str] | None = None, fonts: list[str] | None = None, caption_style: str | None = None, music_mood: str | None = None,
+              logo: str | None = None, notes: str | None = None) -> dict:
+    """Save a brand kit (palette hex codes, fonts, caption style, music mood, logo file, free-form rules). Use scope "brand:<name>" with remember/recall so
+    it outranks personal taste. get_brand returns it for any edit made for that brand."""
+    m = _mem()
+    m["brands"][name] = {k: v for k, v in dict(colors=colors, fonts=fonts, caption_style=caption_style, music_mood=music_mood, logo=logo, notes=notes).items() if v}
+    _memsave(m)
+    return {"brand": name, "saved": m["brands"][name]}
+
+
+@mcp.tool()
+def get_brand(name: str | None = None) -> dict:
+    """One brand kit, or the list of saved brands."""
+    m = _mem()
+    return {"brand": m["brands"].get(name)} if name else {"brands": list(m["brands"])}
+
+
+# ============================================================ verification: an editor's review, beyond technical QC
+@mcp.tool()
+def review_edit(path: str, brand: str | None = None) -> dict:
+    """Review a finished video like an editor would, not just technically (use qc_render for glitches). Scores 0-100 and lists findings, each with the
+    fix: HOOK (is something happening in the first 2 s: a person, motion, text, a good frame), PACING (shot lengths, long dead shots, variety),
+    BEAT (cuts on the music's beat), TEXT (captions in UI-covered zones, too small), LOOK (frames that dip in quality), ENDING (abrupt or clean) and,
+    when brand=<name> is given, whether the brand's rules are visible. Heuristics from on-device analysis: it cannot judge story or humour, and it
+    is not trained on engagement data."""
+    src = str(Path(path).expanduser())
+    pr = probe(src)
+    if pr["kind"] != "video":
+        raise ValueError("review_edit needs a video")
+    d = pr["dur"]
+    a = _analyze(src, 0.3)
+    lens = [s["end"] - s["start"] for s in a["shots"] if s["end"] - s["start"] >= 0.15]
+    cuts = [s["start"] for s in a["shots"][1:] if s["end"] - s["start"] >= 0.15]
+    n = max(4, min(24, int(d)))
+    tm = [round(d * (i + 0.5) / n, 2) for i in range(n)]
+    fr = _frames_at(src, tm, 720)
+    an = _apple("analyze", *fr)
+    F, scores = [], {}
+    # HOOK
+    early = [(t, x) for t, x in zip(tm, an) if t <= 2.0] or list(zip(tm, an))[:1]
+    t_pers = any(x.get("faces") or x.get("people") for _, x in early)
+    first_cut = cuts[0] if cuts else d
+    ocr0 = []
+    for f_, t in zip(fr, tm):
+        if t <= 2.0:
+            try:
+                ocr0 += _apple("ocr", f_)
+            except Exception:
+                pass
+    aes0 = max((x.get("aesthetic", 0) for _, x in early), default=0)
+    hook = 25 * (first_cut <= 2.0) + 30 * t_pers + 20 * bool(ocr0) + 25 * min(1, aes0 / 0.45)
+    scores["hook"] = round(hook)
+    if hook < 50:
+        F.append({"severity": "high", "what": "weak hook: nothing grabs in the first 2 s" + ("" if t_pers else " (no person in shot)") + ("" if ocr0 else ", no text") + ("" if first_cut <= 2 else f", first cut only at {first_cut:.1f}s"),
+                  "fix": "open on the strongest shot (rank_shots), cut within 1-2 s, or add a punchy title"})
+    # PACING
+    if lens:
+        avg = sum(lens) / len(lens)
+        cv = (sum((x - avg) ** 2 for x in lens) / len(lens)) ** 0.5 / avg
+        pace = 100
+        if d < 60:
+            pace -= min(40, abs(avg - 1.4) * 25)
+            if max(lens[:-1] or lens) > 4.0:
+                pace -= 20
+                F.append({"severity": "med", "what": f"a {max(lens[:-1] or lens):.1f}s shot drags in a short video", "fix": "trim_clip it, speed it up, or cut away to another shot"})
+        pace -= 20 if cv < 0.25 else 0
+        if cv < 0.25 and len(lens) > 6:
+            F.append({"severity": "low", "what": "every shot is nearly the same length: feels mechanical", "fix": "vary the rhythm: hold the hero shots longer, snap the rest"})
+        scores["pacing"] = max(0, round(pace))
+    # BEAT
+    if a["has_audio"] and len(cuts) >= 5:
+        try:
+            bt = _beats(src, 0, None)["beats_s"]
+            pct = round(100 * sum(1 for c in cuts if min(abs(c - x) for x in bt) <= 0.07) / len(cuts))
+            scores["beat"] = min(100, pct + 20)
+            if pct < 40:
+                F.append({"severity": "med", "what": f"only {pct}% of cuts land on the beat", "fix": "beat_montage, or nudge cut points to detect_beats times"})
+        except Exception:
+            pass
+    # TEXT (safe zones and size), portrait only. Only text that persists in the same place on 2+ sampled frames counts (captions persist; most
+    # random OCR noise does not). Signage in the footage can also persist, so findings are worded as "could be signage".
+    tx = 100
+    if pr["h"] > pr["w"]:
+        seen_t: dict = {}
+        for f_, t in zip(fr, tm):
+            try:
+                for o in _apple("ocr", f_):
+                    key = re.sub(r"[^a-z0-9]", "", o["text"].lower())
+                    if len(key) >= 4 and sum(ch.isalpha() for ch in key) >= 0.7 * len(key):
+                        x, y, w, h = o["box"]
+                        seen_t.setdefault(key, []).append((t, y, h, o["text"]))
+            except Exception:
+                pass
+        zone, tiny, persist = [], [], []
+        for key, hits in seen_t.items():
+            if len(hits) < 2 or max(h[0] for h in hits) - min(h[0] for h in hits) < 0.5:
+                continue
+            ys = [h[1] for h in hits]
+            hs = [h[2] for h in hits]
+            if max(ys) - min(ys) > 0.08:      # it moved around: scenery, not an overlay
+                continue
+            y, hh, txt, t0 = sum(ys) / len(ys), sum(hs) / len(hs), hits[0][3], hits[0][0]
+            persist.append((y, t0, txt))
+            if y + hh > 0.84 or y < 0.07:
+                zone.append((t0, txt))
+            elif hh < 0.022:
+                tiny.append((t0, txt))
+        if len(persist) >= 3 and max(p_[0] for p_ in persist) - min(p_[0] for p_ in persist) > 0.15:
+            tx -= 12
+            F.append({"severity": "med", "what": "on-screen text jumps between positions (" + ", ".join(f"{p_[2][:12]}@{round(p_[0] * 100)}%" for p_ in sorted(persist)[:3]) + "), unless it is signage in the footage", "fix": "captions and lower-thirds should hold ONE position for the whole video; pick it once and keep it"})
+        for t0, txt in sorted(zone)[:3]:
+            tx -= 15
+            F.append({"severity": "med", "at_s": t0, "what": f"text '{txt[:24]}' sits in the zone the app UI covers (or it is signage in the footage)", "fix": "if it is your caption/title, move it into the middle 70% (y_pct 25-70)"})
+        for t0, txt in sorted(tiny)[:2]:
+            tx -= 8
+            F.append({"severity": "low", "at_s": t0, "what": f"text '{txt[:24]}' is tiny on a phone (or it is signage in the footage)", "fix": "if it is your text, raise the font size"})
+        scores["text"] = max(0, tx)
+    # LOOK
+    aes = [(t, x["aesthetic"]) for t, x in zip(tm, an) if "aesthetic" in x]
+    if aes:
+        m_ = sum(v for _, v in aes) / len(aes)
+        low = [t for t, v in aes if v < m_ - 0.18]
+        scores["look"] = max(0, round(100 - 12 * len(low)))
+        if low:
+            F.append({"severity": "low", "at_s": low[:4], "what": "weaker-looking frames than the rest of the edit", "fix": "swap those shots for better ones (rank_shots) or grade them to match"})
+    # ENDING
+    last = lens[-1] if lens else d
+    fade = bool(a["fades_out_to_black"])
+    scores["ending"] = 100 if fade or last >= 0.8 else 55
+    if scores["ending"] < 100:
+        F.append({"severity": "low", "what": "ends abruptly on a very short shot with no fade", "fix": "hold the last shot 1 s or fade(out)"})
+    # BRAND
+    if brand:
+        b = _mem()["brands"].get(brand)
+        if not b:
+            F.append({"severity": "low", "what": f"no brand kit named '{brand}'", "fix": "set_brand first"})
+        else:
+            F.append({"severity": "info", "what": f"brand '{brand}' rules to check by eye: " + ", ".join(f"{k}={v}" for k, v in b.items() if k != "logo"), "fix": "compare against the storyboard"})
+    # TECHNICAL
+    try:
+        q = qc_render(src)
+        scores["technical"] = 100 if q["ok"] else max(0, 100 - 25 * len(q["issues"]))
+        for i in q["issues"]:
+            F.append({"severity": "high" if i["type"] in ("black_frames", "frozen_picture", "clipping") else "med", "at_s": i.get("at_s"), "what": i["type"].replace("_", " "), "fix": i["fix"]})
+    except Exception:
+        pass
+    w = {"hook": 3, "pacing": 2, "beat": 1, "text": 1.5, "look": 1, "ending": 0.5, "technical": 2}
+    tot = sum(w[k] for k in scores)
+    overall = round(sum(scores[k] * w[k] for k in scores) / tot) if tot else None
+    F.sort(key=lambda f: {"high": 0, "med": 1, "low": 2, "info": 3}[f["severity"]])
+    return {"score": overall, "scores": scores, "findings": F, "stats": {"shots": len(lens), "avg_shot_s": round(sum(lens) / len(lens), 2) if lens else None, "dur_s": round(d, 1)},
+            "note": "heuristic review from on-device analysis; it cannot judge story or humour"}
+
+
+# ============================================================ context + next actions
+@mcp.tool()
+def project_context(project: str) -> dict:
+    """Everything worth knowing about a project in ONE call, so you don't poke at it piece by piece: size, length, sources, per-track summary, gaps and
+    overlaps, what is missing (music, voice, captions, loudness target, fades), version history state, the creator's learned taste and, last, a short
+    list of sensible next actions with the tool to use."""
+    p = load(project)
+    S = lambda fr: round(secs(p, fr), 2)
+    tracks, end, gaps, over = [], 0, [], []
+    for t in p["tracks"]:
+        cl = sorted(t["clips"], key=lambda c: c["start"])
+        if cl:
+            end = max(end, cl[-1]["start"] + cl[-1]["dur"])
+        for x, y in zip(cl, cl[1:]):
+            if y["start"] < x["start"] + x["dur"]:
+                over.append({"track": t["name"], "clips": [x["id"], y["id"]]})
+            elif t["name"] == "V1" and y["start"] > x["start"] + x["dur"]:
+                gaps.append({"track": "V1", "at_s": S(x["start"] + x["dur"]), "len_s": S(y["start"] - x["start"] - x["dur"])})
+        tracks.append({"track": t["name"], "kind": t["kind"], "clips": len(cl), "span_s": [S(cl[0]["start"]), S(cl[-1]["start"] + cl[-1]["dur"])] if cl else None})
+    names = {t["name"] for t in p["tracks"] if t["clips"]}
+    has = lambda pre: any(n.startswith(pre) for n in names)
+    allf = [f.get("kid") or f["service"] for t in p["tracks"] for c in t["clips"] for f in c["filters"]]
+    texts = sum(1 for t in p["tracks"] for c in t["clips"] if not c.get("asset"))
+    st = _vc_state(project)
+    miss = []
+    if not has("A"):
+        miss.append("no audio at all")
+    if p["target_lufs"] is None:
+        miss.append("no loudness target")
+    if not any("fade_to_black" in k or "fade" in k for k in allf):
+        miss.append("no fade at the end")
+    sug = []
+    if not has("A"):
+        sug.append({"do": "add music", "tool": "garageband-pro score_for_video, then ingest + add_clip on A2"})
+    if p["target_lufs"] is None:
+        sug.append({"do": "set the loudness target", "tool": "set_target_loudness(project, -14)"})
+    if has("A") and not texts:
+        sug.append({"do": "add captions if there is speech", "tool": "transcribe + karaoke_captions"})
+    if gaps:
+        sug.append({"do": "close the gaps on V1", "tool": "move_clip"})
+    if over:
+        sug.append({"do": "fix overlapping clips", "tool": "move_clip / trim_clip"})
+    if end and not st["branches"].get(st["head"]):
+        sug.append({"do": "save a first snapshot", "tool": "vc_commit"})
+    if end:
+        sug.append({"do": "render and check", "tool": "render, qc_render, review_edit"})
+    try:
+        taste = {c: v["top"] for c, v in taste_profile()["profile"].items() if v["action"] == "use"}
+    except Exception:
+        taste = {}
+    return {"size": f"{p['width']}x{p['height']}", "fps": p["fps"], "length_s": S(end), "assets": {k: {"name": v.get("name"), "kind": v["kind"], "dur_s": v.get("dur")} for k, v in p["assets"].items()},
+            "tracks": tracks, "gaps": gaps, "overlaps": over, "text_clips": texts, "missing": miss, "target_lufs": p["target_lufs"],
+            "version": {"branch": st["head"], "branches": list(st["branches"]), "commits": len(st["commits"])}, "learned_taste_to_apply": taste, "next_actions": sug}
+
+
+
+# ============================================================ timeline linter, layouts, teachable skills, brand from a website, music map
+@mcp.tool()
+def verify_timeline(project: str) -> dict:
+    """Lint the timeline BEFORE rendering (like a code linter): missing source files, clips that run past the end of their source, overlapping clips on one
+    track, gaps (black) on V1, text outside the frame or in the phone-UI zone, flash-frame slivers, the same source moment used twice on V1, empty tracks.
+    Each issue has severity, where, and the fix. Run it after every batch of edits."""
+    p = load(project)
+    S = lambda fr: round(secs(p, fr), 2)
+    I = []
+    add = lambda sev, where, what, fix: I.append({"severity": sev, "where": where, "what": what, "fix": fix})
+    portrait = p["height"] > p["width"]
+    used = []
+    for t in p["tracks"]:
+        cl = sorted(t["clips"], key=lambda c: c["start"])
+        if not cl:
+            continue
+        for c in cl:
+            a = p["assets"].get(c.get("asset")) if c.get("asset") else None
+            nm = (a or {}).get("name", "text") if a else "text"
+            if a:
+                if not Path(a["path"]).exists():
+                    add("high", f"{t['name']} {c['id']} at {S(c['start'])}s", f"source file missing: {a['path']}", "restore the file or re-ingest and replace the clip")
+                elif a.get("dur") and a["kind"] != "image" and secs(p, c.get("in", 0) + c["dur"]) > a["dur"] + 0.06:
+                    add("high", f"{t['name']} {c['id']} ({nm})", f"runs {round(secs(p, c.get('in', 0) + c['dur']) - a['dur'], 2)}s past the end of its source", "trim_clip shorter or pick an earlier in-point")
+            if c["dur"] < max(2, round(p["fps"][0] / p["fps"][1] * 0.1)):
+                add("med", f"{t['name']} {c['id']} at {S(c['start'])}s", f"sliver: {c['dur']} frame(s) long, shows as a flash", "remove it or extend it")
+            tx = c.get("text")
+            if tx:
+                m = re.match(r"([\d.-]+)%/([\d.-]+)%:([\d.]+)%x([\d.]+)%", str(tx.get("geometry", "")))
+                if m:
+                    x, y, w, h = map(float, m.groups())
+                    if x < 0 or y < 0 or x + w > 100.5 or y + h > 100.5:
+                        add("high", f"{t['name']} {c['id']} '{str(tx.get('text'))[:20]}'", "text box extends outside the frame", "geometry must stay inside 0-100%")
+                    elif portrait and (y + h > 84 or y < 7):
+                        add("med", f"{t['name']} {c['id']} '{str(tx.get('text'))[:20]}' at {S(c['start'])}s", "text sits where the phone UI covers it", "keep text in the middle 70% (y 25-70)")
+            if a and t["name"] == "V1" and a["kind"] == "video":
+                used.append((c.get("asset"), c.get("in", 0), c.get("in", 0) + c["dur"], c["id"]))
+        for x, y in zip(cl, cl[1:]):
+            if y["start"] < x["start"] + x["dur"] and t["kind"] == "video" and t["name"] != "V1" or (t["name"] == "V1" and y["start"] < x["start"] + x["dur"]):
+                add("high", f"{t['name']} {x['id']}+{y['id']} at {S(y['start'])}s", "clips overlap on one track", "move_clip, or put one on another track on purpose")
+            elif t["name"] == "V1" and y["start"] > x["start"] + x["dur"]:
+                add("med", f"V1 at {S(x['start'] + x['dur'])}s", f"{S(y['start'] - x['start'] - x['dur'])}s gap: black frames", "close the gap with move_clip or fill it")
+    for i, a in enumerate(used):
+        for b in used[i + 1:]:
+            if a[0] == b[0] and min(a[2], b[2]) - max(a[1], b[1]) > 0.5 * p["fps"][0] / p["fps"][1]:
+                add("low", f"V1 {a[3]} and {b[3]}", "the same moment of the same source is used twice", "vary the in-point or use another shot")
+    ends = [c["start"] + c["dur"] for t in p["tracks"] for c in t["clips"]]
+    order = {"high": 0, "med": 1, "low": 2}
+    I.sort(key=lambda i: order[i["severity"]])
+    return {"ok": not any(i["severity"] == "high" for i in I), "issues": I, "length_s": S(max(ends)) if ends else 0,
+            "note": "static checks on the timeline; use render + qc_render + review_edit for the picture itself"}
+
+
+_LAYOUTS = {
+    "side_by_side": [(0, 0, 50, 100), (50, 0, 50, 100)],
+    "stack": [(0, 0, 100, 50), (0, 50, 100, 50)],
+    "three_columns": [(0, 0, 33.3, 100), (33.3, 0, 33.4, 100), (66.7, 0, 33.3, 100)],
+    "four_columns": [(0, 0, 25, 100), (25, 0, 25, 100), (50, 0, 25, 100), (75, 0, 25, 100)],
+    "grid_2x2": [(0, 0, 50, 50), (50, 0, 50, 50), (0, 50, 50, 50), (50, 50, 50, 50)],
+    "grid_3x3": [(c * 100 / 3, r * 100 / 3, 100 / 3, 100 / 3) for r in range(3) for c in range(3)],
+    "hero_left": [(0, 0, 62, 100), (62, 0, 38, 50), (62, 50, 38, 50)],
+    "hero_right": [(38, 0, 62, 100), (0, 0, 38, 50), (0, 50, 38, 50)],
+    "pip_bottom_right": [(0, 0, 100, 100), (62, 62, 35, 35)],
+    "pip_top_right": [(0, 0, 100, 100), (62, 3, 35, 35)],
+}
+
+
+@mcp.tool()
+def layout(project: str, assets: list[str], preset: str = "side_by_side", start_s: float = 0, dur_s: float = 5, fit: str = "fill") -> dict:
+    """Show several clips at once in a preset layout : side_by_side | stack | three_columns | four_columns | grid_2x2 |
+    hero_left | hero_right | pip_bottom_right | pip_top_right. assets = asset ids in slot order (slot 1 = the big/first one). fit="fill" crops each clip to
+    fill its cell (nobody is stretched), fit="contain" shows the whole clip inside its cell. Each clip goes on its own track (V1, V2, ...), muted except slot 1."""
+    cells = _LAYOUTS.get(preset)
+    if not cells:
+        raise ValueError(f"preset must be one of {sorted(_LAYOUTS)}")
+    if len(assets) > len(cells):
+        raise ValueError(f"{preset} has {len(cells)} slots, got {len(assets)} assets")
+    out = []
+    P0 = load(project)
+    W, H = P0["width"], P0["height"]
+    d = pdir(project) / "cells"
+    d.mkdir(exist_ok=True)
+    for i, (aid, (x, y, w, h)) in enumerate(zip(assets, cells)):
+        cw, ch = int(W * w / 100) // 2 * 2, int(H * h / 100) // 2 * 2
+        a = load(project)["assets"][aid]
+        use = aid
+        if fit == "fill" and (w, h) != (100, 100) or (fit == "fill" and a["kind"] != "video"):
+            # pre-crop the source to the cell's shape with ffmpeg (centred), so MLT only has to place it
+            o = d / f"{aid}_{preset}_{i}.mp4"
+            vf = f"crop='min(iw,ih*{cw}/{ch})':'min(ih,iw*{ch}/{cw})',scale={cw}:{ch},setsar=1,fps={P0['fps'][0]}/{P0['fps'][1]},format=yuv420p"
+            cmd = [exe("ffmpeg"), "-y", "-v", "error"] + (["-loop", "1"] if a["kind"] == "image" else []) + ["-t", str(dur_s), "-i", a["path"], "-vf", vf]
+            cmd += (["-c:a", "aac", "-b:a", "160k"] if i == 0 and a["kind"] == "video" and a.get("has_audio") else ["-an"]) + ["-c:v", "libx264", "-crf", "18", str(o)]
+            run(cmd, 600)
+            use = ingest(project, str(o))["asset"]
+        r = add_clip(project, use, f"V{i + 1}", start_s=start_s, dur_s=dur_s, with_audio=(i == 0))
+        cid = r["clips"][0] if isinstance(r["clips"][0], str) else r["clips"][0]["id"]
+        p = load(project)
+        t, c = find_clip(p, cid)
+        c["filters"].append(_affine(f"0={_rect(W, H, W * x / 100, H * y / 100, W * w / 100, H * h / 100, 1.0)}"))
+        save(p)
+        out.append({"slot": i + 1, "clip": cid, "cell_pct": [x, y, w, h]})
+    return {"preset": preset, "slots": out, "fit": fit}
+
+
+SKILLS_DIR = TENX / "skills"
+
+
+@mcp.tool()
+def teach_skill(name: str, instructions: str, description: str = "") -> dict:
+    """Teach the editor a reusable way of working ("whenever I cut an interview, remove ums and pauses over 0.4s, keep captions at the bottom third").
+    Saved as a named skill in ~/.10xeditor/skills. Later: list_skills, get_skill(name) and follow it. Write instructions as steps using the tools."""
+    n = re.sub(r"[^A-Za-z0-9_-]", "-", name.strip().lstrip("/"))[:48] or "skill"
+    SKILLS_DIR.mkdir(parents=True, exist_ok=True)
+    (SKILLS_DIR / f"{n}.md").write_text(f"# /{n}\n{description}\n\n{instructions.strip()}\n")
+    return {"saved": f"/{n}", "path": str(SKILLS_DIR / f"{n}.md")}
+
+
+@mcp.tool()
+def list_skills() -> dict:
+    """The skills you taught with teach_skill: name and first line of each."""
+    out = []
+    for f in sorted(SKILLS_DIR.glob("*.md")) if SKILLS_DIR.exists() else []:
+        lines = [l for l in f.read_text().splitlines() if l.strip()]
+        out.append({"skill": "/" + f.stem, "about": (lines[1] if len(lines) > 1 else "")[:100]})
+    return {"skills": out}
+
+
+@mcp.tool()
+def get_skill(name: str) -> dict:
+    """The full text of a taught skill. When the user types /name or names it, call this first and follow it for the edit."""
+    f = SKILLS_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '-', name.strip().lstrip('/'))}.md"
+    if not f.exists():
+        raise ValueError(f"no skill '{name}'. Taught skills: {[x.stem for x in SKILLS_DIR.glob('*.md')] if SKILLS_DIR.exists() else []}")
+    return {"skill": name, "text": f.read_text()}
+
+
+@mcp.tool()
+def brand_from_url(url: str, name: str | None = None) -> dict:
+    """Build a brand kit from a website (paste the URL): palette (most-used real colours in its CSS, plus its theme colour), fonts, site name, logo
+    (saved locally) and tagline. Saves it with set_brand so edits can follow it (remember scope "brand:<name>"). Public sites only. It reads the page's
+    HTML and first stylesheets: a site that paints everything with JavaScript may give a thin result, and the report says so."""
+    _public_https(url)
+    UA = {"User-Agent": "Mozilla/5.0 (10xeditor brand reader)"}
+
+    def get(u, limit=400_000):
+        _public_https(u)
+        with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=20) as r:
+            return r.read(limit)
+    html = get(url).decode("utf-8", "ignore")
+    base = url
+    meta = lambda k: (re.search(r'<meta[^>]+(?:property|name)=["\']%s["\'][^>]+content=["\']([^"\']+)' % k, html, re.I) or re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']%s["\']' % k, html, re.I) or [None, None])[1]
+    site = meta("og:site_name") or (re.search(r"<title>([^<]+)", html, re.I) or [None, ""])[1].strip()[:60]
+    css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", html, re.S | re.I)) + " ".join(re.findall(r'style=["\']([^"\']+)', html))
+    for href in re.findall(r'<link[^>]+rel=["\']stylesheet["\'][^>]+href=["\']([^"\']+)', html, re.I)[:3]:
+        try:
+            css += get(urllib.parse.urljoin(base, href), 300_000).decode("utf-8", "ignore")
+        except Exception:
+            pass
+    cnt: dict = {}
+    for h in re.findall(r"#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b", css):
+        h = h.lower() if len(h) == 6 else "".join(c * 2 for c in h.lower())
+        r_, g_, b_ = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        if max(r_, g_, b_) - min(r_, g_, b_) < 24:      # skip white / black / greys
+            continue
+        cnt[h] = cnt.get(h, 0) + 1
+    palette = ["#" + h for h, _ in sorted(cnt.items(), key=lambda kv: -kv[1])[:5]]
+    theme = meta("theme-color")
+    if theme and theme.startswith("#") and theme.lower() not in palette:
+        palette.insert(0, theme.lower())
+    fonts = []
+    for f in re.findall(r"font-family\s*:\s*([^;}{]+)", css, re.I):
+        for fam in f.split(","):
+            fam = html_.unescape(fam).strip().strip("\"'&;")
+            if fam and not fam.lower().endswith("fallback") and re.fullmatch(r"[A-Za-z0-9 _.-]{2,40}", fam) and fam.lower() not in ("inherit", "sans-serif", "serif", "monospace", "system-ui", "-apple-system", "ui-sans-serif", "ui-serif", "ui-monospace", "initial", "unset") and not fam.startswith("var(") and fam not in fonts:
+                fonts.append(fam)
+    for gf in re.findall(r"fonts\.googleapis\.com/css2?\?family=([^&\"']+)", html + css):
+        fam = urllib.parse.unquote(gf).split(":")[0].replace("+", " ")
+        if fam not in fonts:
+            fonts.insert(0, fam)
+    nm = re.sub(r"[^A-Za-z0-9_-]", "-", name or site or urllib.parse.urlparse(url).hostname)[:40]
+    logo = None
+    cand = re.findall(r'<link[^>]+rel=["\'](?:apple-touch-icon|icon|shortcut icon)["\'][^>]*href=["\']([^"\']+)', html, re.I) + ([meta("og:image")] if meta("og:image") else [])
+    for c in cand[:3]:
+        try:
+            data = get(urllib.parse.urljoin(base, c), 3_000_000)
+            ext = ".svg" if data[:200].lstrip().startswith(b"<") else (".png" if data[:4] == b"\x89PNG" else ".jpg")
+            d = TENX / "brands" / nm
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"logo{ext}").write_bytes(data)
+            logo = str(d / f"logo{ext}")
+            break
+        except Exception:
+            continue
+    kit = set_brand(nm, colors=palette or None, fonts=fonts[:3] or None, logo=logo, notes=(meta("og:description") or meta("description") or "")[:200] or None)
+    kit["source"] = url
+    kit["thin"] = not palette or not fonts
+    if kit["thin"]:
+        kit["note"] = "little found: this site probably paints its styles with JavaScript. Fix the palette and fonts by hand with set_brand."
+    return kit
+
+
+@mcp.tool()
+def music_map(project: str) -> dict:
+    """Read the finished picture and say what the music should do, part by part (like a composer's spotting notes): the cut points, where people speak
+    (so the music stays under them) and where nobody does (the music can lead), how the cutting pace changes, and ~5 segments each with lead (voice|music|none),
+    energy (low|medium|high) and the cue moments. Heuristic, from cuts and sound classes. Feed it to garageband-pro score_for_video, or use it to pick a track."""
+    p = load(project)
+    fps = p["fps"][0] / p["fps"][1]
+    v1 = sorted([c for t in p["tracks"] if t["name"] == "V1" for c in t["clips"]], key=lambda c: c["start"])
+    if not v1:
+        raise ValueError("no clips on V1")
+    end = max(c["start"] + c["dur"] for t in p["tracks"] for c in t["clips"]) / fps
+    cuts = [round(c["start"] / fps, 2) for c in v1[1:]]
+    speech = []
+    for c in v1:
+        a = p["assets"].get(c.get("asset"))
+        if not a or a["kind"] != "video":
+            continue
+        try:
+            s = apple_sound(a["path"], c.get("in", 0) / fps, c["dur"] / fps)
+        except Exception:
+            continue
+        for r in s["ranges"].get("speech", []):
+            t0 = c["start"] / fps + max(0, r[0]); t1 = c["start"] / fps + min(c["dur"] / fps, r[1])
+            if t1 - t0 >= 0.8:
+                speech.append([round(t0, 2), round(t1, 2)])
+    win = 5.0
+    pace = [{"t": round(i * win, 1), "cuts_per_min": round(sum(1 for x in cuts if i * win <= x < (i + 1) * win) * 60 / win)} for i in range(int(end // win) + 1)]
+    med = sorted(x["cuts_per_min"] for x in pace)[len(pace) // 2] or 1
+    bounds = [0.0]
+    cand = sorted(set([r[0] for r in speech] + [r[1] for r in speech] + [pace[i]["t"] for i in range(1, len(pace)) if abs(pace[i]["cuts_per_min"] - pace[i - 1]["cuts_per_min"]) > max(15, 0.6 * med)]))
+    for t in cand:
+        if t - bounds[-1] >= 3 and end - t >= 3:
+            bounds.append(round(t, 1))
+    bounds = bounds[:5] if len(bounds) > 5 else bounds
+    bounds.append(round(end, 1))
+    segs = []
+    for a_, b_ in zip(bounds, bounds[1:]):
+        sp = sum(max(0, min(b_, r[1]) - max(a_, r[0])) for r in speech) / max(0.1, b_ - a_)
+        cpm = sum(1 for x in cuts if a_ <= x < b_) * 60 / max(0.1, b_ - a_)
+        lead = "voice" if sp > 0.35 else ("music" if sp < 0.05 else "none")
+        energy = "high" if cpm > 1.4 * med else ("low" if cpm < 0.6 * med or lead == "voice" else "medium")
+        segs.append({"from_s": a_, "to_s": b_, "lead": lead, "energy": energy, "cuts_per_min": round(cpm)})
+    return {"duration_s": round(end, 1), "speech": "throughout" if sum(r[1] - r[0] for r in speech) > 0.6 * end else ("some" if speech else "none"),
+            "speech_regions": speech[:20], "cuts": cuts[:60], "pace": pace, "segments": segs,
+            "ending": "fade" if any("fade" in str(f) for c in v1[-1:] for f in c["filters"]) else "hit",
+            "next": "garageband-pro score_for_video(...) with these segments, or pick a track whose energy follows them"}
+
+
+
+def _yt_id(v: str) -> str:
+    m = re.search(r"(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{11})", v) or re.fullmatch(r"([A-Za-z0-9_-]{11})", v.strip())
+    if not m:
+        raise ValueError("give a YouTube link or an 11-character video id")
+    return m.group(1)
+
+
+@mcp.tool()
+def youtube_lyrics(video: str, languages: list[str] | None = None, keep_sound_tags: bool = False) -> dict:
+    """Get a YouTube song's lyrics/captions WITH TIMINGS (youtube-transcript-api, no key). video = link or id (search_media's youtube results have the link).
+    Prefers uploaded captions over auto-generated ones and says which it got. Returns lines=[{text, start_s, dur_s}] plus the plain text. Only works when
+    the video has captions: many official music videos do not, and auto-captions of singing can be wrong, so check the text before putting it on screen.
+    languages = preference order (default English, Hindi); if none match it uses whatever captions exist and reports the language."""
+    from youtube_transcript_api import YouTubeTranscriptApi
+    vid = _yt_id(video)
+    api = YouTubeTranscriptApi()
+    langs = languages or ["en", "en-US", "en-GB", "hi"]
+    try:
+        tl = api.list(vid)
+    except Exception as e:
+        raise ValueError(f"no captions available for {vid} ({type(e).__name__}); YouTube may also be blocking this network. Try another upload of the song") from e
+    tr = None
+    for finder in (tl.find_manually_created_transcript, tl.find_generated_transcript):
+        try:
+            tr = finder(langs)
+            break
+        except Exception:
+            continue
+    if tr is None:      # a song's lyrics are usually in its own language: take what exists (uploaded first) and say which
+        avail = list(tl)
+        if not avail:
+            raise ValueError("this video has no captions")
+        tr = next((t for t in avail if not t.is_generated), avail[0])
+    got = tr.fetch()
+    lines = []
+    for sn in got:
+        t = re.sub(r"\s+", " ", sn.text.replace("\n", " ")).strip()
+        if not keep_sound_tags and re.fullmatch(r"[\[(♪\s].*[\])♪\s]?", t) and re.search(r"\[.*\]|\(.*\)|^♪+$", t):
+            continue
+        if sum(ch.isalpha() for ch in t) >= 2:        # drops stray marks and empty auto-caption noise
+            lines.append({"text": t, "start_s": round(sn.start, 2), "dur_s": round(sn.duration, 2)})
+    lines.sort(key=lambda l: l["start_s"])
+    for i, l in enumerate(lines[:-1]):          # YouTube lets a caption run past the next one's start: end it where the next begins
+        l["dur_s"] = round(max(0.3, min(l["dur_s"], lines[i + 1]["start_s"] - l["start_s"])), 2)
+    return {"video_id": vid, "language": tr.language_code, "auto_generated": bool(tr.is_generated), "n_lines": len(lines), "lines": lines,
+            "text": "\n".join(l["text"] for l in lines),
+            "warning": "auto-generated: singing is often mis-heard, proofread before showing it" if tr.is_generated else None}
+
+
+@mcp.tool()
+def add_lyrics(project: str, video: str, song_start_s: float = 0, song_in_s: float = 0, dur_s: float | None = None, track: str = "V3", size: int = 64,
+               geometry: str = "5%/52%:90%x14%", color: str = "#ffffff", languages: list[str] | None = None, font: str = "Helvetica Neue") -> dict:
+    """Put a YouTube song's lyrics on the timeline as timed text, one line per caption, in sync with the song. song_in_s = where in the SONG your music clip
+    starts (its in-point); song_start_s = where that music begins on the timeline; dur_s = how much timeline to cover (default: to the end of the project).
+    Lines outside that window are skipped. Holds ONE position for every line (set geometry once). For non-Latin lyrics pass a font that has the script (Punjabi: "Gurmukhi MN", Hindi: "Devanagari Sangam MN"). Proofread auto-generated captions first with youtube_lyrics."""
+    r = youtube_lyrics(video, languages)
+    p = load(project)
+    end = max((c["start"] + c["dur"] for t in p["tracks"] for c in t["clips"]), default=0) / (p["fps"][0] / p["fps"][1])
+    lim = (song_start_s + dur_s) if dur_s else end
+    n = 0
+    for ln in r["lines"]:
+        t0 = song_start_s + ln["start_s"] - song_in_s
+        t1 = t0 + ln["dur_s"]
+        if t1 <= max(0, song_start_s) or t0 >= lim:
+            continue
+        t0 = max(t0, song_start_s)
+        t1 = min(t1, lim)
+        if t1 - t0 < 0.3:
+            continue
+        add_text(project, ln["text"], t0, t1 - t0 - 0.05, track=track, size=size, color=color, geometry=geometry, outline_px=3, font=font)
+        n += 1
+    return {"lines_placed": n, "of": r["n_lines"], "auto_generated": r["auto_generated"], "language": r["language"], "warning": r["warning"]}
+
+
+
+# ============================================================ recipe building blocks: moving cut-outs, stylised looks, web capture
+@mcp.tool()
+def subject_matte(project: str, asset: str, start_s: float = 0, dur_s: float = 4, fps: int = 12) -> dict:
+    """Cut the main subject (a person, car, product) out of a VIDEO as a transparent clip, free and on-device (Apple Vision, frame by frame). Returns a new
+    asset (alpha .mov) that is the subject on transparency. This is what text BEHIND a person, double exposure, subject isolation, a subject stepping out of a
+    card, copies of the subject and "show something inside the silhouette" are built from. Cost ~0.3 s per frame: keep dur_s short (max 12) and fps 10-15
+    (it is played back at the project rate, so motion looks slightly stepped; fine for a silhouette, fps 20+ for a hero shot). Edges are Apple's, so
+    fast motion and hair can look rough: check one frame first."""
+    p = load(project)
+    a = p["assets"][asset]
+    if a["kind"] != "video":
+        raise ValueError("pick a video asset (for a photo use apple_cutout)")
+    dur_s = min(float(dur_s), 12.0)
+    fps = max(6, min(int(fps), 30))
+    if not APPLE.is_file():
+        raise RuntimeError("apple-vision helper missing: run `10x repair`")
+    d = pdir(project) / "matte" / uuid.uuid4().hex[:8]
+    d.mkdir(parents=True, exist_ok=True)
+    run([exe("ffmpeg"), "-y", "-v", "error", "-ss", str(start_s), "-t", str(dur_s), "-i", a["path"], "-vf", f"fps={fps},scale=720:-2", str(d / "f%04d.png")], 300)
+    frames = sorted(d.glob("f*.png"))
+    if not frames:
+        raise RuntimeError("no frames read from the source")
+    for f in frames:
+        _apple("mask", str(f), str(d / ("m" + f.name[1:])))
+    n = len(list(d.glob("m*.png")))
+    out = d / "cutout.mov"
+    run([exe("ffmpeg"), "-y", "-v", "error", "-framerate", str(fps), "-i", str(d / "m%04d.png"), "-c:v", "qtrle", "-pix_fmt", "argb", str(out)], 300)
+    for f in d.glob("*.png"):
+        f.unlink()
+    r = ingest(project, str(out))
+    return {"asset": r["asset"], "file": str(out), "frames": n, "fps": fps, "dur_s": round(n / fps, 2),
+            "use": "place it on a track ABOVE your text/graphics (add_clip) with the same start and in-point as the shot it was cut from"}
+
+
+@mcp.tool()
+def behind_subject(project: str, clip: str, text: str, size: int = 150, geometry: str = "0%/30%:100%x24%", color: str = "#ffffff", fps: int = 12,
+                   text_track: str = "V2", cutout_track: str = "V3", font: str = "Helvetica Neue", weight: int = 900) -> dict:
+    """Text BEHIND the person/object in a video clip: the subject walks in front of the lettering. Give the V1 clip id and the words; it cuts the subject out
+    of that clip's footage (subject_matte), puts your text on text_track and the cut-out on top on cutout_track, same timing as the clip. Short clips
+    only (<= 12 s per call). The cut-out takes the clip's own position/crop so it lines up. Check one frame with extract_frame after a render."""
+    p = load(project)
+    t, c = find_clip(p, clip)
+    if not c.get("asset"):
+        raise ValueError("pick a video clip, not a text clip")
+    fr = p["fps"][0] / p["fps"][1]
+    m = subject_matte(project, c["asset"], c.get("in", 0) / fr, min(12.0, c["dur"] / fr), fps)
+    add_text(project, text, c["start"] / fr, min(12.0, c["dur"] / fr), track=text_track, size=size, color=color, geometry=geometry, weight=weight, font=font, outline_px=0)
+    r = add_clip(project, m["asset"], cutout_track, start_s=c["start"] / fr, dur_s=m["dur_s"], with_audio=False)
+    cid = r["clips"][0] if isinstance(r["clips"][0], str) else r["clips"][0]["id"]
+    p = load(project)
+    t2, c2 = find_clip(p, cid)
+    c2["filters"] = [f for f in copy.deepcopy(c["filters"]) if f["service"] in ("affine", "crop")] + c2["filters"]    # same geometry as the shot it was cut from
+    save(p)
+    return {"text_clip_track": text_track, "cutout_clip": cid, "cutout_track": cutout_track, "covers_s": m["dur_s"]}
+
+
+_LOOKS = {
+    "thermal": "format=gray,eq=contrast=1.3,pseudocolor=preset=heat,eq=saturation=1.2",
+    "sketch": "format=gray,edgedetect=low=0.08:high=0.25,negate,eq=contrast=1.2",
+    "neon_edges": "split[a][b];[a]edgedetect=low=0.06:high=0.2,hue=h=200:s=4,gblur=sigma=2[e];[b]eq=brightness=-0.35[d];[d][e]blend=all_mode=addition",
+    "echo": "split[a][b];[b]lagfun=decay=0.96[l];[a][l]blend=all_mode=lighten:all_opacity=0.8",
+    "light_trails": "eq=brightness=-0.15:contrast=1.2,lagfun=decay=0.985,eq=saturation=1.4",
+    "posterize": "lutyuv=y='floor(val/48)*48':u='floor(val/48)*48':v='floor(val/48)*48',eq=saturation=1.5",
+    "vhs": "noise=alls=18:allf=t,chromashift=crh=3:cbh=-3,eq=saturation=1.3:contrast=1.1,gblur=sigma=0.6",
+    "dreamy": "gblur=sigma=3,eq=brightness=0.04:saturation=1.3",
+    "ghost": "tmix=frames=6,eq=saturation=0.8",
+    "invert": "negate",
+    "duotone": "format=gray,curves=r='0/0.1 1/1':b='0/0.35 1/0.6',eq=contrast=1.1",
+}
+
+
+@mcp.tool()
+def stylize(project: str, asset: str, look: str, start_s: float = 0, dur_s: float = 5) -> dict:
+    """Render a stylised copy of a video/photo as a new asset (pre-rendered, so it is exact): look = thermal | sketch | neon_edges | echo (ghost trails of motion)
+    | light_trails (bright lights smear) | posterize | vhs | dreamy | ghost | invert | duotone. Use it for the per-pixel looks recipes ask for (Thermal Vision,
+    Sketch, Echo Print, Light Trails...). Combine with subject_matte to keep the subject sharp over a stylised background. Returns the new asset id."""
+    f = _LOOKS.get(look)
+    if not f:
+        raise ValueError(f"look must be one of {sorted(_LOOKS)}")
+    p = load(project)
+    a = p["assets"][asset]
+    d = pdir(project) / "looks"
+    d.mkdir(exist_ok=True)
+    o = d / f"{asset}_{look}_{uuid.uuid4().hex[:5]}.mp4"
+    vf = f"scale=trunc(iw/2)*2:trunc(ih/2)*2,{f},format=yuv420p" if "[" not in f else f"scale=trunc(iw/2)*2:trunc(ih/2)*2,{f},format=yuv420p"
+    if a["kind"] == "image":
+        cmd = [exe("ffmpeg"), "-y", "-v", "error", "-loop", "1", "-t", str(dur_s), "-i", a["path"]]
+    else:
+        cmd = [exe("ffmpeg"), "-y", "-v", "error", "-ss", str(start_s), "-t", str(dur_s), "-i", a["path"]]
+    run(cmd + ["-vf", vf, "-an", "-c:v", "libx264", "-crf", "17", str(o)], 600)
+    r = ingest(project, str(o))
+    return {"asset": r["asset"], "look": look, "file": str(o)}
+
+
+@mcp.tool()
+def capture_webpage(project: str, url: str, full_page: bool = False, width: int = 1440, height: int = 900, mobile: bool = False) -> dict:
+    """Screenshot a public web page (headless Chrome) and add it to the project as an image: for product walkthroughs, app/website launch videos and
+    explainers that show a page. First screen by default; full_page=True captures a tall page (about 3.5 screens). mobile=True uses a phone-sized window.
+    Public https pages only. Pair it with overlay/transform for a phone-frame look, or animate for a scroll."""
+    _public_https(url)
+    chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    if not Path(chrome).exists():
+        raise RuntimeError("Google Chrome is not installed (needed for page capture)")
+    w, h = (430, 932) if mobile else (width, height)
+    if full_page:
+        h = h * 3 + 400 if not mobile else h * 3
+    d = pdir(project) / "captures"
+    d.mkdir(exist_ok=True)
+    o = d / f"page_{uuid.uuid4().hex[:6]}.png"
+    run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", f"--window-size={w},{h}", "--virtual-time-budget=6000",
+         f"--screenshot={o}"] + (["--user-agent=Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"] if mobile else []) + [url], 90)
+    if not o.exists():
+        raise RuntimeError("Chrome did not produce a screenshot (the page may block headless browsers)")
+    r = ingest(project, str(o))
+    return {"asset": r["asset"], "file": str(o), "size": f"{w}x{h}"}
 
 
 
