@@ -2941,23 +2941,27 @@ def rank_shots(paths: list[str], samples: int = 3) -> dict:
 
 # ============================================================ hand, body and face tracking (Apple Vision)
 def _anchor(kind: str, pts: dict):
-    """One (x, y) per frame to follow: the face centre, the nose (else neck) of a body, the point between thumb and index tips of a hand."""
+    """One (x, y) per frame to follow: the face centre, the nose (else neck) of a body, the point between thumb and index tips of a hand.
+    When those joints are hidden (a hand half out of frame, a body seen from behind), the middle of the joints that were found."""
     g = lambda k: pts[k][:2] if k in pts else None
     if kind == "face":
         return g("center")
     if kind == "body":
-        return g("nose") or g("neck")
-    a, b = g("thumb_tip"), g("index_tip")
-    if a and b:
-        return [round((a[0] + b[0]) / 2, 3), round((a[1] + b[1]) / 2, 3)]
-    return b or g("wrist")
+        hit = g("nose") or g("neck")
+    else:
+        a, b = g("thumb_tip"), g("index_tip")
+        hit = [round((a[0] + b[0]) / 2, 3), round((a[1] + b[1]) / 2, 3)] if a and b else (b or g("wrist"))
+    if hit or not pts:
+        return hit
+    xy = [v[:2] for v in pts.values()]
+    return [round(sum(x for x, _ in xy) / len(xy), 3), round(sum(y for _, y in xy) / len(xy), 3)]
 
 
 @mcp.tool()
 def track_points(project: str, asset: str, kind: str = "hand", fps: float = 10, start_s: float = 0, dur_s: float | None = None, detail: bool = False) -> dict:
     """Per-frame tracking with Apple Vision (free, on-device): kind = hand (21 finger joints) | body (19 joints: nose, shoulders, wrists...) | face (box).
     Returns `anchor` = [[t, x, y] or [t, null, null]] (t in seconds of the asset, x/y 0..1 of the upright picture, y from the top): the point between
-    thumb and index tips for a hand, the nose for a body, the face centre for a face. coverage = share of sampled frames with a point.
+    thumb and index tips for a hand, the nose for a body, the face centre for a face (the middle of the joints found when those are hidden). coverage = share of sampled frames with a point.
     detail=True also returns every joint per frame. The full track is saved beside the project (tracks/) and its path returned."""
     if kind not in ("hand", "body", "face"):
         raise ValueError("kind must be hand, body or face")

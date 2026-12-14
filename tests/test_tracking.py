@@ -87,6 +87,11 @@ try:
     ok(tp["frames"] == 40 and tp["found"] == 37 and tp["coverage"] == 0.925, f"coverage counted: {tp['frames']} {tp['found']} {tp['coverage']}")
     ok(tp["anchor"][0][1] == 0.3 and tp["anchor"][10][1] is None, "anchor is the face centre, null where nothing was found")
     ok(Path(tp["file"]).exists() and "track" not in tp, "full track saved to a file, not returned by default")
+    # a hand half out of frame: thumb and index tips hidden, other joints found -> the middle of the joints found
+    ok(s._anchor("hand", {"thumb_tip": [0.5, 0.1, 0.7], "index_tip": [0.6, 0.2, 0.8]}) == [0.55, 0.15], "hand anchor between the two tips")
+    ok(s._anchor("hand", {"thumb_ip": [0.58, 0.06, 0.4], "index_mcp": [0.6, 0.0, 0.3]}) == [0.59, 0.03], "partial hand falls back to the middle")
+    ok(s._anchor("body", {"left_shoulder": [0.4, 0.5, 0.9], "right_shoulder": [0.6, 0.5, 0.9]}) == [0.5, 0.5], "body seen without a nose")
+    ok(s._anchor("hand", {}) is None, "nothing found stays empty")
     raises(s.tracked_caption, "trk", vc, "x", side="up", contains="side must be")
     cap = s.tracked_caption("trk", vc, "HELLO", follow="face", side="below", size=40, color="#ffffff")
     ok(cap["track"] == "V2" and cap["keyframes"] >= 30, f"caption placed with keyframes: {cap}")
