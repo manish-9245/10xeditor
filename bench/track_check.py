@@ -96,3 +96,4 @@ for kind in ("face", "hand"):
     result[kind]["caption"] = cap
     result[kind]["strip"] = str(strip)
 print("RESULT " + json.dumps(result))
+# 195424
