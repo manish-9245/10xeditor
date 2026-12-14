@@ -2037,6 +2037,62 @@ def audio_fx(project: str, clip: str, preset: str) -> dict:
     return {"audio_clips": n, "preset": preset}
 
 
+_TENX = Path(os.environ.get("TENX_HOME", Path.home() / ".10xeditor"))
+UPSCALE_VENV = _TENX / "upscale-venv"
+UPSCALE_MODEL = _TENX / "models" / "realesr-general-x4v3.pth"
+
+
+@mcp.tool()
+def upscale(project: str, asset: str, scale: float = 2, start_s: float = 0, dur_s: float | None = None) -> dict:
+    """AI-upscale a section of a low-resolution video (for example 576x1024 phone footage going into a 1080x1920 reel) with a local model
+    (Real-ESRGAN compact, BSD-3-Clause, no key, runs on this machine). Only the section you use: start_s / dur_s in the asset's own time,
+    at most 30 s per call. scale 1.5-4. Adds the result as a new video asset (with the section's sound); put it on the timeline with add_clip
+    at in_s=0. Needs the optional install (Apple Silicon Mac): `10x repair --upscale`."""
+    import time as _t
+    def f3(x):
+        return f"{x:.3f}".rstrip("0").rstrip(".")
+    if not 1.5 <= scale <= 4:
+        raise ValueError("scale must be 1.5 to 4")
+    if start_s < 0:
+        raise ValueError("start_s must be >= 0")
+    if dur_s is not None and dur_s <= 0:
+        raise ValueError("dur_s must be > 0")
+    p = load(project)
+    a = p["assets"].get(asset) or (_ for _ in ()).throw(ValueError(f"unknown asset {asset}"))
+    if a["kind"] != "video":
+        raise ValueError(f"{asset} ({a['name']}) is not a video")
+    if start_s >= a["dur"]:
+        raise ValueError(f"start_s is past the end of {a['name']} ({round(a['dur'], 2)}s)")
+    dur = min(a["dur"] - start_s, dur_s if dur_s is not None else a["dur"])
+    if dur > 30.0001:
+        raise ValueError(f"that is {round(dur, 1)}s; upscale at most 30 s per call (set start_s / dur_s to the part you use)")
+    W, H = round(a["w"] * scale / 2) * 2, round(a["h"] * scale / 2) * 2
+    if max(W, H) > 4096:
+        raise ValueError(f"{a['w']}x{a['h']} x{scale:g} = {W}x{H}; keep the result at most 4096 px on its long side")
+    py = UPSCALE_VENV / "bin" / "python"
+    if not py.exists() or run([str(py), "-c", "import torch"], 120).returncode:
+        raise RuntimeError("AI upscaling is not installed. run: 10x repair --upscale")
+    if not UPSCALE_MODEL.is_file():
+        raise RuntimeError(f"the upscale model is missing ({UPSCALE_MODEL.name}). run: 10x repair --upscale")
+    out_dir = pdir(project) / "upscaled"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{asset}-{f3(start_s)}s-{f3(dur)}s-x{f3(scale)}.mp4"
+    t0 = _t.time()
+    r = run([str(py), str(Path(__file__).with_name("upscale.py")), exe("ffmpeg"), a["path"], f3(start_s), f3(dur), str(out),
+             f3(scale), str(UPSCALE_MODEL), str(a["w"]), str(a["h"]), "/".join(map(str, a.get("fps") or [30, 1]))], 3600)
+    took = _t.time() - t0
+    if r.returncode or not out.is_file():
+        out.unlink(missing_ok=True)
+        msg = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+        raise RuntimeError(f"upscaling failed: {msg[:400]}")
+    info = json.loads(r.stdout.strip().splitlines()[-1])
+    aid = _ingest(p, str(out), f"{Path(a['name']).stem} ({f3(scale)}x, {f3(start_s)}-{f3(start_s + dur)}s)")
+    save(p)
+    return {"asset": aid, "size": f"{W}x{H}", "from": f"{a['w']}x{a['h']}", "section_s": [round(start_s, 3), round(start_s + dur, 3)],
+            "device": info["device"], "frames": info["frames"], "seconds_per_second_of_video": round(took / max(dur, 1e-6), 1),
+            "note": "The new asset starts at the section's start: add_clip it with in_s=0. The original asset is unchanged."}
+
+
 @mcp.tool()
 def apply_lut(project: str, clip: str, cube_path: str) -> dict:
     """Apply a .cube colour LUT (film looks) to a video clip."""

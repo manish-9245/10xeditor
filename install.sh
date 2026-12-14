@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # 10xeditor installer: discovers what you already have, installs only what is missing.
 #   curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | bash
-#   flags: --yes  --voice  --animation  --all  --no-claude  --dry-run  --help
+#   flags: --yes  --voice  --animation  --all  --upscale  --no-claude  --dry-run  --help
 set -euo pipefail
 
 SITE="${TENX_SITE:-https://10xeditor.buildwithmanish.com}"
 TENX_HOME="${TENX_HOME:-$HOME/.10xeditor}"
 SF2_URL="https://github.com/mrbumpy409/GeneralUser-GS/raw/main/GeneralUser-GS.sf2"
-YES=0; VOICE=0; ANIM=0; NOCLAUDE=0; DRY=0; ASKED_EXTRAS=1
+YES=0; VOICE=0; ANIM=0; UPSCALE=0; NOCLAUDE=0; DRY=0; ASKED_EXTRAS=1
 
 usage() { sed -n '2,5p' "$0" 2>/dev/null || echo "see https://10xeditor.buildwithmanish.com"; }
 for a in "$@"; do case "$a" in
   --yes|-y) YES=1;; --voice) VOICE=1; ASKED_EXTRAS=0;; --animation) ANIM=1; ASKED_EXTRAS=0;; --all) VOICE=1; ANIM=1; ASKED_EXTRAS=0;;
-  --no-claude) NOCLAUDE=1;; --dry-run) DRY=1;; --help|-h) usage; exit 0;;
+  --upscale) UPSCALE=1; ASKED_EXTRAS=0;; --no-claude) NOCLAUDE=1;; --dry-run) DRY=1;; --help|-h) usage; exit 0;;
   *) echo "unknown flag: $a"; exit 2;; esac; done
 
 if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; C=$'\033[36m'; D=$'\033[2m'; N=$'\033[0m'; else B=; G=; Y=; R=; C=; D=; N=; fi
@@ -161,7 +161,7 @@ if [ -n "$CLAUDE" ]; then
     run "$CLAUDE" mcp add "$name" -s user "$@" -- "$VENV/bin/python" "$script" >/dev/null
     ok "mcp    $name"
   }
-  KENV=(); [ -n "$KD_APP" ] && KENV=(-e "KDENLIVE_BIN=$KD_APP"); [ -x "${EC_BIN:-}" ] && KENV+=(-e "EFFECTCRAFT_BIN=$EC_BIN")
+  KENV=(-e "TENX_HOME=$TENX_HOME"); [ -n "$KD_APP" ] && KENV+=(-e "KDENLIVE_BIN=$KD_APP"); [ -x "${EC_BIN:-}" ] && KENV+=(-e "EFFECTCRAFT_BIN=$EC_BIN")
   reg kdenlive-pro "$KIT/mcp/kdenlive-pro/server.py" ${KENV[@]+"${KENV[@]}"}
   reg garageband-pro "$KIT/mcp/garageband-pro/server.py" -e "GBPRO_SOUNDFONT=$SF2"
   if [ -x "$EC_BIN" ]; then
@@ -195,6 +195,25 @@ if [ "$ANIM" = 1 ]; then
   RD="$HOME/rea-video"
   [ -d "$RD" ] || run git clone --depth 1 https://github.com/JuneYaooo/rea-video "$RD"
   if [ "$DRY" != 1 ] && [ -d "$RD" ]; then ( cd "$RD" && PYTHON_BIN="$PY" bash scripts/install_skill.sh ) >/dev/null 2>&1 && ok "rea-video ready" || warn "rea-video install failed; the editor works without it"; fi
+fi
+
+if [ "$UPSCALE" = 1 ]; then
+  step "AI upscaling for low-res clips (Real-ESRGAN compact, BSD-3-Clause, 4.9 MB model; PyTorch in its own venv)"
+  UV="$TENX_HOME/upscale-venv"; UM="$TENX_HOME/models/realesr-general-x4v3.pth"
+  UM_URL="https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth"
+  UM_SHA="8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292"
+  if [ "$OS" = Darwin ] && [ "$ARCH" != arm64 ]; then warn "AI upscaling needs an Apple Silicon Mac (PyTorch has no Intel Mac build for this version); skipped"
+  elif [ ! -f "$KIT/requirements-upscale.txt" ] || [ ! -f "$KIT/mcp/kdenlive-pro/upscale.py" ]; then warn "this kit does not include AI upscaling yet; skipped (install from a checkout, or wait for the next kit release)"
+  elif [ -x "$UV/bin/python" ] && "$UV/bin/python" -c "import torch" >/dev/null 2>&1 && [ -s "$UM" ]; then ok "AI upscaling already installed"
+  else
+    { [ -x "$UV/bin/python" ] || run "$PY" -m venv "$UV"; } \
+      && run "$UV/bin/python" -m pip install -q --upgrade pip \
+      && run "$UV/bin/python" -m pip install -q -r "$KIT/requirements-upscale.txt" \
+      && run mkdir -p "$TENX_HOME/models" \
+      && { [ -s "$UM" ] || { run curl -fsSL "$UM_URL" -o "$UM.part" && { [ "$DRY" = 1 ] || [ "$(shasum -a 256 "$UM.part" | awk '{print $1}')" = "$UM_SHA" ]; } && run mv "$UM.part" "$UM"; }; } \
+      && ok "AI upscaling installed" \
+      || { rm -f "$UM.part"; warn "AI upscaling not installed (the rest works without it); retry with: 10x repair --upscale"; }
+  fi
 fi
 
 # ------------------------------------------------------------------ 9. the 10x command

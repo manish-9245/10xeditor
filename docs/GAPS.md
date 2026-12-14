@@ -35,7 +35,7 @@ Priority: **H** = clear win for reels and explainers, **M** = useful, **L** = ni
 | 10 | Multi-camera sync | general editor need | Line up clips shot on two devices by their audio | Not built | M |
 | 11 | Shot color matching | general editor need | Match the grade of consecutive shots | Not built | L |
 | 12 | AI music with vocals | `acestep` | Generate songs with lyrics | Instrumental MIDI and soundfont only. ACE-Step on this Mac is unchecked | L |
-| 13 | AI upscaling | general editor need | Sharpen low-res sources | Blocked: the Real-ESRGAN binary was downloaded but not run | L |
+| 13 | AI upscaling | general editor need | Sharpen low-res sources | Built: `upscale` (Real-ESRGAN compact, optional install); speed on Apple Silicon not measured yet | L |
 | 14 | Translation and dubbing | general | Translate captions or dub | Parakeet is English-oriented; not checked | L |
 | 15 | Generative video and restyle | `ai-video-generation`, `video-edit` | Text-to-video, restyle, outfit swap | **Deliberately not pursued**: cloud, paid, key-gated | n/a |
 
@@ -71,7 +71,7 @@ Built and tested on real files. "Tested" means run and the output checked; where
 | 10 | Multi-cam sync | Built: `sync_offset` | Known offsets of -2.0 s and +3.5 s recovered exactly; unrelated audio scored 3 sigma against 34 for real matches (confidence 0). It returns an offset; placing the second camera is a manual `add_clip`. |
 | 11 | Colour match | Built: `match_color` | Brightness, contrast and saturation adjusted toward a reference photo. A simple three-number match, not a full grade transfer. |
 | 12 | AI music with vocals | Not built | |
-| 13 | AI upscaling | Not built | Real-ESRGAN was downloaded but never run (the run was not approved). |
+| 13 | AI upscaling | Built: `upscale` | Real-ESRGAN realesr-general-x4v3 (BSD-3-Clause, 4.9 MB) in its own venv. On a 576x1024 clip made from a 1152x2048 original, 2x came out with 1.4x (test pattern) to 1.8x (text) the edge detail of a lanczos resize, at the same distance from the original (tests/test_upscale.py, Linux CPU, 3 to 5 minutes per second of video). Not yet timed on Apple Silicon. |
 | 14 | Translation and dubbing | Not built | |
 | 15 | Generative video | Not pursued | Paid and keyed. |
 

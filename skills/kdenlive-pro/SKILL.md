@@ -90,7 +90,7 @@ Recipe for "make a reel from these clips/photos, to this song":
 3. Cuts: hard cuts on the beat by default. `cut_fx(a, b, kind, dur_s)` (whip, punch, flash, ...) only where the story turns (reveal, drop, finale), 8 to 12 per reel, not on every cut. 1-beat shots dur_s=0.2, longer 0.3.
 4. Lights and motion graphics: use EffectCraft (section G), never the old `lens_flare`/`light_trace`. For each hero moment: gridded frame of the exact shot, `ec_preview` until it looks hand-made, then `ec_script`/`ec_light_signature`. Typical moments: badge flare, the drop (flash + shockwave), one signature light on the hero shot. Sparse and restrained.
 5. `kinetic_title` (stacked pop-in lines), `progress_bar`, only when the user wants text/graphics; "no text" means none.
-6. Draft render, storyboard sheet, fix, final render. Quality tip: sources are often 576x1024, so `portrait_fit` upscales and sharpens lightly.
+6. Draft render, storyboard sheet, fix, final render. Quality tip: sources are often 576x1024, so `portrait_fit` upscales and sharpens lightly. For a visibly sharper result on the clips you actually use, `upscale(project, asset, 2, start_s=..., dur_s=...)` (AI, local, max 30 s per call, optional install `10x repair --upscale`, Apple Silicon) adds a 2x asset; `add_clip` it with `in_s=0`. It sharpens edges and text; it cannot invent detail the camera never caught.
 - Opacity inside the affine filter does not fade; fade overlays with a `brightness` alpha filter (the light/flash tools do this).
 
 ## G. Motion graphics and light work with EffectCraft (bespoke, never generic)
@@ -130,7 +130,7 @@ Also available directly: the `effectcraft` MCP server (upstream engine, 700+ com
 | Audio clean-up | `audio_fx`: voice_clean, denoise, eq_voice, compress, normalize, radio, telephone, bass_boost, echo, deep_voice, chipmunk; then `duck_music`, `set_target_loudness` |
 | Deliver | `export_media`: youtube_1080, youtube_4k, reels_9x16, square_1x1, whatsapp_small (small file), gif, prores (master), mp3, wav, thumbnail |
 Guards you can rely on: a failed edit leaves the project unchanged; rendering with a moved/deleted source file stops with "missing source file(s)" instead of rendering black; odd file names (spaces, quotes, accents, &) work. A 40-clip 80 s timeline draft-renders in about 30 s.
-**Not covered:** multi-camera sync, AI upscaling, and Google Images search (Google serves nothing to scripts now; use Openverse/Wikimedia/NASA or a keyed source the user supplies).
+**Not covered:** multi-camera sync and Google Images search (Google serves nothing to scripts now; use Openverse/Wikimedia/NASA or a keyed source the user supplies).
 
 ### J. Free on-device analysis, smarter edits (all tested)
 **Rule: when you only need facts, ask the Mac, not yourself.** Apple's own models run locally for free, so use them before looking at frames or burning tokens. Look at images yourself only for visual QA at the end.
@@ -143,7 +143,7 @@ Guards you can rely on: a failed edit leaves the project unchanged; rendering wi
 - **Long talking video to shorts:** `find_highlights(path, count)` (local transcript + voice energy + Apple rating), `highlight_reel(project, path)` lays them on the timeline. **Edit by transcript:** `cut_by_text(project, path, ["um", "you know", "sentence to drop"])`.
 - **Two cameras / recorder:** `sync_offset(ref, other)` gives where `other` goes on the timeline (`start_s=offset_s`); trust it only when `confidence` >= 0.5. **`match_color(project, clip, reference)`** makes shots from different cameras match.
 - **HyperFrames vs EffectCraft (measured on the same 4 s overlay, 1080x1920, transparent):** EffectCraft renders in about 1.4 s, HyperFrames about 8 s. Pick by job. **HyperFrames (`hf_overlay`)**: typography with real fonts and gradients, stat count-ups, UI cards, charts, maps, lower thirds: anything a web page does well (needs internet for GSAP and Chrome). **EffectCraft (`ec_*`)**: light, glow, flares, shockwaves, masks and effects ON footage, and fast iteration with `ec_preview`. They combine: HyperFrames for the typography layer, EffectCraft for the light layer.
-- **Not built (say so, do not fake):** true vocal/stem separation (use `audio_fx` denoise / eq_voice, or `reverse_engineer`'s separation), AI upscaling, face tracking that sticks a graphic to a moving face, generative video.
+- **Not built (say so, do not fake):** true vocal/stem separation (use `audio_fx` denoise / eq_voice, or `reverse_engineer`'s separation), face tracking that sticks a graphic to a moving face, generative video.
 
 
 ### K. Check, search, version, remember (all tested)
