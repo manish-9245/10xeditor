@@ -4,6 +4,24 @@ on:
   push:
     branches: [claude/mac-checks]
 jobs:
+  rebuild:
+    if: contains(github.event.head_commit.message, '[rebuild]')
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: fix/3-rebuild-video, path: app}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: brew install ffmpeg mlt >/dev/null && melt -version | head -1
+      - run: |
+          SDKROOT="$(xcrun --show-sdk-path)" /usr/bin/swiftc -O -swift-version 5 app/mcp/kdenlive-pro/apple/main.swift -o av && ./av avail
+          python -m venv v && v/bin/pip install -q -r app/requirements.txt
+          mkdir -p out && cd app && REAL_APPLE_VISION="$GITHUB_WORKSPACE/av" SHEET="$GITHUB_WORKSPACE/out/rebuild-sheet.jpg" ../v/bin/python tests/test_rebuild.py
+          REAL_APPLE_VISION="$GITHUB_WORKSPACE/av" ../v/bin/python tests/test_rebuild.py >/dev/null 2>&1; echo second-run-exit $?
+      - name: images as text
+        if: always()
+        run: for f in out/*.jpg; do [ -f "$f" ] && echo "IMG $(basename "$f") $(base64 -i "$f" | tr -d '\n')"; done; true
   tracking:
     if: contains(github.event.head_commit.message, '[tracking]')
     runs-on: macos-latest
