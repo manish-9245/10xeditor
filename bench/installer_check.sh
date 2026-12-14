@@ -55,3 +55,4 @@ t 7-live-site    "curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | 
 echo; echo "== files changed by the second run"; as "cd ~ && find .10xeditor .claude .local claude-animation-skills rea-video -newer /tmp/tenx-marker -type f 2>/dev/null | grep -v '/__pycache__/' | head -40" | clean
 echo "== second run, lines that did something instead of finding it installed:"; grep "✓\|!" "$L/4-second-run.txt" | grep -v "already\|Darwin\|python \|Kdenlive\|fluidsynth\|GarageBand\|git$\|Claude Code\|local checkout\|on your PATH\|All good\|soundfont" || echo none
 echo "== personal paths left in logs:"; grep -rlE "/Users/[A-Za-z0-9._-]+" "$L" || echo none
+# run 1921
