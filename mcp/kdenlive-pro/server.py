@@ -2409,28 +2409,30 @@ function mk(cx,cy,w,h,kind){var k=0.5523,sh=new Shape();
   else{sh.vertices=[[cx,cy-h/2],[cx+w/2,cy],[cx,cy+h/2],[cx-w/2,cy]];
     sh.inTangents=[[-w/2*k,0],[0,-h/2*k],[w/2*k,0],[0,h/2*k]];sh.outTangents=[[w/2*k,0],[0,h/2*k],[-w/2*k,0],[0,-h/2*k]];}
   sh.closed=true;return sh;}
-var m=top.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
 var c0=ecPx(P.from),c1=ecPx(P.to||P.from),w=P.w/100*W,h=P.h/100*H;
-var path=m.property("ADBE Mask Shape");
-if(P.to){var N=Math.max(4,Math.round(DUR*FPS));for(var i=0;i<=N;i++){var u=i/N,e=u*u*(3-2*u);path.setValueAtTime(DUR*u,mk(c0[0]+(c1[0]-c0[0])*e,c0[1]+(c1[1]-c0[1])*e,w,h,P.shape));}}
-else path.setValue(mk(c0[0],c0[1],w,h,P.shape));
-m.property("ADBE Mask Feather").setValue([P.feather,P.feather]);
-if(INV)m.inverted=true;
-// effect lives on whichever layer shows the treated look
-function treat(L,kind){
-  if(kind=="color_pop"){var q=ecFx(L,"ADBE HUE SATURATION");q.property(3).setValue(-100);}
-  else if(kind=="spotlight"){var b=ecFx(L,"ADBE Brightness & Contrast 2");b.property(1).setValue(-AM);}
-  else if(kind=="blur_bg"){ecFx(L,"ADBE Gaussian Blur 2").property(1).setValue(AM);}
-  else if(kind=="glow"){var g=ecFx(L,"ADBE Glo2");g.property(2).setValue(45);g.property(3).setValue(AM*0.6);g.property(4).setValue(AM/25);}
-  else if(kind=="tint"){var t=ecFx(L,"ADBE Tint");t.property(1).setValue(ecC(P.color));t.property(3).setValue(AM);}
-  else if(kind=="exposure"){var e2=ecFx(L,"ADBE Brightness & Contrast 2");e2.property(1).setValue(AM);}
-  else if(kind=="glitch"){var td=ecFx(L,"ADBE Turbulent Displace");td.property(2).setValue(AM);td.property(3).setValue(50);}
-  else if(kind=="pixelate"){var mo=ecFx(L,"ADBE Mosaic");mo.property(1).setValue(Math.round(AM));mo.property(2).setValue(Math.round(AM));}
-  else throw "unknown effect "+kind;
-}
-// "outside" effects (color_pop, spotlight, blur_bg) are applied to the BASE; "inside" effects (glow, tint, exposure, glitch, pixelate) to the masked top.
-if(FX=="color_pop"||FX=="spotlight"||FX=="blur_bg")treat(base,FX);else treat(top,FX);
-if(FX=="zoom"){var s2=top.property("Transform").property("Scale");s2.setValue([AM,AM]);}
+var ZS=(FX=="zoom")?(100+AM)/100:1;   // zoom: the inside layer is scaled about the mask centre, so its mask is drawn 1/ZS the size
+var N=P.to?Math.max(4,Math.round(DUR*FPS)):0;
+function ctr(u){var e=u*u*(3-2*u);return [c0[0]+(c1[0]-c0[0])*e,c0[1]+(c1[1]-c0[1])*e];}
+// the same feathered mask on any layer; inv=true covers everything outside it
+function addMask(L,inv,s){var m=L.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");var path=m.property("ADBE Mask Shape");
+  if(N){for(var i=0;i<=N;i++){var c=ctr(i/N);path.setValueAtTime(DUR*i/N,mk(c[0],c[1],w/s,h/s,P.shape));}}
+  else path.setValue(mk(c0[0],c0[1],w/s,h/s,P.shape));
+  m.property("ADBE Mask Feather").setValue([P.feather/s,P.feather/s]);if(inv)m.inverted=true;return m;}
+// static values go in as two keyframes: some effects ignore a plain setValue (Brightness & Contrast and Mosaic did on the Mac runner)
+function hold(pr,v){pr.setValueAtTime(0,v);pr.setValueAtTime(DUR,v);}
+addMask(top,INV,ZS);
+if(FX=="color_pop"){var q=ecFx(base,"ADBE HUE SATURATION");q.property(3).setValue(-100);}
+else if(FX=="blur_bg"){ecFx(base,"ADBE Gaussian Blur 2").property(1).setValue(AM);}
+else if(FX=="spotlight"){var dim=comp.layers.addSolid([0,0,0],"dim",W,H,1);addMask(dim,!INV,1);ecOp(dim,[[0,AM],[DUR,AM]]);}
+else if(FX=="exposure"){var lift=comp.layers.addSolid([1,1,1],"lift",W,H,1);addMask(lift,INV,1);lift.blendingMode=BlendingMode.ADD;ecOp(lift,[[0,AM*0.6],[DUR,AM*0.6]]);}
+else if(FX=="glow"){var g=ecFx(top,"ADBE Glo2");g.property(2).setValue(45);g.property(3).setValue(AM*0.6);g.property(4).setValue(AM/25);}
+else if(FX=="tint"){var tn=ecFx(top,"ADBE Tint");tn.property(1).setValue(ecC(P.color));tn.property(3).setValue(AM);}
+else if(FX=="glitch"){var td=ecFx(top,"ADBE Turbulent Displace");td.property(2).setValue(AM);td.property(3).setValue(50);}
+else if(FX=="pixelate"){var mo=ecFx(top,"ADBE Mosaic");hold(mo.property(1),Math.max(2,Math.round(W/AM)));hold(mo.property(2),Math.max(2,Math.round(H/AM)));}
+else if(FX=="zoom"){var tr=top.property("Transform"),an=tr.property("Anchor Point"),po=tr.property("Position");
+  if(N){for(var j=0;j<=N;j++){var cz=ctr(j/N);an.setValueAtTime(DUR*j/N,cz);po.setValueAtTime(DUR*j/N,cz);}}else{hold(an,c0);hold(po,c0);}
+  hold(tr.property("Scale"),[ZS*100,ZS*100]);}
+else throw "unknown effect "+FX;
 ecSave();
 """
 _EC_REGION_FX = ["color_pop", "spotlight", "blur_bg", "glow", "tint", "exposure", "glitch", "pixelate", "zoom"]
