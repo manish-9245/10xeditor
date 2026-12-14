@@ -34,7 +34,9 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends ffmpeg melt
 
       - name: Install Python requirements
-        run: pip install -r requirements.txt
+        run: |
+          pip install -r requirements.txt
+          if [ -f tests/requirements.txt ]; then pip install -r tests/requirements.txt; fi
 
       - name: Tools load
         run: python -c "import sys, asyncio; sys.path.insert(0, 'mcp/kdenlive-pro'); import server as s; print(len(asyncio.run(s.mcp.list_tools())), 'tools load')"
