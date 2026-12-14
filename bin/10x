@@ -33,7 +33,7 @@ doctor() {
   [ -x "$TENX_HOME/apple-vision" ] && ok "Apple on-device analysis (free)" "$("$TENX_HOME/apple-vision" avail 2>/dev/null | tr -d '{}"')" || opt "Apple on-device analysis (free)" "needs Xcode CLT, then: 10x repair"
   [ -d "$HOME/claude-animation-skills" ] && ok "animation skill pack" "15 styles" || opt "animation skill pack" "10x repair --animation"
   [ -f "$HOME/claude-animation-skills/kit/models/kokoro-v1.0.onnx" ] && ok "AI voices (Kokoro)" || opt "AI voices (Kokoro)" "10x repair --voice  (~1 GB)"
-  JV="$TENX_HOME/judge-venv/bin/python"; [ -x "$JV" ] && "$JV" -c "import audiobox_aesthetics" 2>/dev/null && [ -s "$TENX_HOME/models/audiobox-aesthetics.pt" ] && ok "music judge (Audiobox Aesthetics)" "installed" || opt "music judge (Audiobox Aesthetics)" "not installed: 10x repair --judge  (Apple Silicon, ~2 GB)"
+  JV="$TENX_HOME/judge-venv/bin/python"; [ -x "$JV" ] && "$JV" -c "import audiobox_aesthetics" 2>/dev/null && [ -s "$TENX_HOME/models/audiobox-aesthetics.pt" ] && ok "music judge (Audiobox Aesthetics)" "installed" || opt "music judge (Audiobox Aesthetics)" "not installed: 10x repair --judge  (Apple Silicon, ~1 GB)"
   [ -d "$HOME/rea-video" ] && ok "rea-video" "shot-by-shot breakdown" || opt "rea-video" "10x repair --animation"
   KF="$HOME/.kdenlive-pro/keys.env"
   for k in YOUTUBE_API_KEY KLIPY_API_KEY; do grep -q "^$k=" "$KF" 2>/dev/null && ok "key $k" "set" || opt "key $k" "optional: 10x key $k=..."; done

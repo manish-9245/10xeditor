@@ -1035,7 +1035,7 @@ JUDGE_AXES = {"PQ": "production_quality", "PC": "production_complexity", "CE": "
 def _judge_ready() -> str | None:
     """None when the scorer is installed, otherwise why not."""
     if not (JUDGE_VENV / "bin" / "python").exists():
-        return "the music judge is not installed: run 10x repair --judge (Apple Silicon, about 2 GB)"
+        return "the music judge is not installed: run 10x repair --judge (Apple Silicon, about 1 GB)"
     if not JUDGE_MODEL.exists() or JUDGE_MODEL.stat().st_size == 0:
         return f"the music judge model is missing ({JUDGE_MODEL}): run 10x repair --judge"
     return None
@@ -1110,6 +1110,9 @@ def score_for_video(name: str, duration_s: float, mood: str = "upbeat", genre: s
     res["variants"] = [{"song": nm, "file": f["file"], **{k: v for k, v in s.items() if k != "device"}, "kept": i == best}
                        for i, (nm, f, s) in enumerate(zip(names, files, scores))]
     res["judge"] = "kept the highest production_quality + content_enjoyment; the scores are a learned proxy for taste, not taste"
+    spread = max(rank) - min(rank)
+    if spread < 0.3:
+        res["judge"] += f"; the versions scored within {spread:.2f} of each other, which is a tie in practice: listen before you choose"
     return res
 
 

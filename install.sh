@@ -198,10 +198,10 @@ if [ "$ANIM" = 1 ]; then
 fi
 
 if [ "$JUDGE" = 1 ]; then
-  step "Music judge (Meta Audiobox Aesthetics, CC-BY-4.0 weights; PyTorch in its own venv, about 2 GB)"
+  step "Music judge (Meta Audiobox Aesthetics, CC-BY-4.0 weights; PyTorch in its own venv, about 1 GB)"
   JV="$TENX_HOME/judge-venv"; JM="$TENX_HOME/models/audiobox-aesthetics.pt"
   JM_URL="https://dl.fbaipublicfiles.com/audiobox-aesthetics/checkpoint.pt"
-  JM_SHA="__JM_SHA__"
+  JM_SHA="a4931a7a01c3e6733352e9d85371835f03bf9135f8b31e1583c23538811d4a32"
   if [ "$OS" = Darwin ] && [ "$ARCH" != arm64 ]; then warn "the music judge needs an Apple Silicon Mac (PyTorch has no Intel Mac build for this version); skipped"
   elif [ ! -f "$KIT/requirements-judge.txt" ] || [ ! -f "$KIT/mcp/garageband-pro/judge.py" ]; then warn "this kit does not include the music judge yet; skipped (install from a checkout, or wait for the next kit release)"
   elif [ -x "$JV/bin/python" ] && "$JV/bin/python" -c "import audiobox_aesthetics" >/dev/null 2>&1 && [ -s "$JM" ]; then ok "music judge already installed"
