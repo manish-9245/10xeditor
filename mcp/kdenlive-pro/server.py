@@ -2776,6 +2776,500 @@ def ec_script(project: str, jsx: str, dur_s: float, at_s: float = 0, comp: str =
 
 
 
+# ============================================================ Apple on-device analysis (free, offline, no AI credits)
+APPLE = Path(os.environ.get("TENX_HOME", Path.home() / ".10xeditor")) / "apple-vision"
+STYLES = Path(os.environ.get("TENX_HOME", Path.home() / ".10xeditor")) / "styles"
+
+
+def _apple(*args, timeout: int = 300):
+    if not APPLE.is_file():
+        raise RuntimeError("apple-vision helper missing. Run `10x repair` (compiles it; needs Xcode command line tools) "
+                           "or compile mcp/kdenlive-pro/apple/main.swift to ~/.10xeditor/apple-vision.")
+    r = subprocess.run([str(APPLE), *map(str, args)], capture_output=True, text=True, timeout=timeout)
+    try:
+        out = json.loads(r.stdout)
+    except Exception:
+        raise RuntimeError("apple-vision failed: " + (r.stderr or r.stdout)[-300:])
+    if isinstance(out, dict) and out.get("error"):
+        raise RuntimeError(out["error"])
+    return out
+
+
+def _frames_at(path: str, times: list[float], width: int = 720) -> list[str]:
+    outs = []
+    for t in times:
+        o = ROOT / "_av" / f"{hashlib.md5((path + str(t) + str(width)).encode()).hexdigest()[:10]}.jpg"
+        o.parent.mkdir(exist_ok=True)
+        if not o.exists():
+            run([exe("ffmpeg"), "-y", "-v", "error"] + (["-ss", str(t)] if t else []) + ["-i", path, "-frames:v", "1", "-vf", f"scale={width}:-2", str(o)], 120)   # -ss on a still yields no frame
+        if o.exists():
+            outs.append(str(o))
+    return outs
+
+
+def _subject_x(r: dict):
+    """Horizontal centre (0..1) of the main subject in one analysed frame: biggest face, else biggest person, else salient region."""
+    for k in ("faces", "people", "salient"):
+        bs = r.get(k) or []
+        if bs:
+            b = max(bs, key=lambda b: b[2] * b[3])
+            return round(b[0] + b[2] / 2, 3)
+    return None
+
+
+@mcp.tool()
+def apple_analyze(path: str, samples: int = 5, start_s: float = 0, dur_s: float | None = None) -> dict:
+    """FREE on-device analysis with Apple Vision (no AI credits, offline). For a photo, or `samples` frames across a video: faces, people and the
+    salient subject (boxes as [x, y_from_top, w, h] in 0..1), an aesthetics score 0..1 (higher = better looking), and what the picture shows.
+    Use it instead of looking at frames yourself when you only need facts: where is the subject, is anyone in shot, which frame looks best."""
+    src = str(Path(path).expanduser())
+    pr = probe(src)
+    if pr["kind"] == "image":
+        files, times = [src], [0.0]
+    else:
+        d = dur_s or max(0.1, pr["dur"] - start_s)
+        times = [round(start_s + d * (i + 0.5) / samples, 2) for i in range(samples)]
+        files = _frames_at(src, times)
+    res = _apple("analyze", *files)
+    for r, t in zip(res, times):
+        r["t"] = t
+        r.pop("file", None)
+        r["subject_x"] = _subject_x(r)
+    aes = [r["aesthetic"] for r in res if "aesthetic" in r]
+    return {"frames": res, "aesthetic_avg": round(sum(aes) / len(aes), 3) if aes else None,
+            "people_in_shot": any(r.get("faces") or r.get("people") for r in res), "faces_seen": max((len(r.get("faces") or []) for r in res), default=0)}
+
+
+@mcp.tool()
+def apple_cutout(project: str, path: str, at_s: float = 0, name: str | None = None) -> dict:
+    """FREE subject cut-out (Apple Vision, no credits): removes the background of a photo, or of one video frame at at_s, and adds the transparent PNG to
+    the project bin. Put it on a track ABOVE a copy of the footage (or above text) to get text-behind-the-subject, sticker and pop-out effects."""
+    src = str(Path(path).expanduser())
+    pr = probe(src)
+    if pr["kind"] == "video":
+        o = ROOT / "_av" / f"full_{hashlib.md5((src + str(at_s)).encode()).hexdigest()[:10]}.png"
+        o.parent.mkdir(exist_ok=True)
+        run([exe("ffmpeg"), "-y", "-v", "error", "-ss", str(at_s), "-i", src, "-frames:v", "1", str(o)], 120)
+        src = str(o)
+    out = ROOT / "_av" / f"cut_{hashlib.md5((src).encode()).hexdigest()[:10]}.png"
+    r = _apple("mask", src, out)
+    if not r.get("subjects"):
+        raise ValueError("no foreground subject found in this image")
+    a = ingest(project, str(out), name or (Path(path).stem + "_cutout"))
+    return {"asset": a["asset"], "file": str(out), "subjects": r["subjects"]}
+
+
+@mcp.tool()
+def apple_sound(path: str, start_s: float = 0, dur_s: float | None = None) -> dict:
+    """FREE sound classification (Apple SoundAnalysis, no credits): says when there is speech, music, laughter, applause, crowd, vehicles, etc. Returns
+    per-class time ranges. Use it to find where people talk, where music plays, or where a laugh or cheer lands, before cutting."""
+    src = str(Path(path).expanduser())
+    wav = ROOT / "_av" / f"snd_{hashlib.md5((src + str(start_s) + str(dur_s)).encode()).hexdigest()[:10]}.wav"
+    wav.parent.mkdir(exist_ok=True)
+    run([exe("ffmpeg"), "-y", "-v", "error", "-ss", str(start_s)] + (["-t", str(dur_s)] if dur_s else []) + ["-i", src, "-vn", "-ac", "1", "-ar", "16000", str(wav)], 300)
+    ev = _apple("sound", wav)
+    ranges: dict[str, list] = {}
+    for e in ev:
+        for c in e["top"][:2]:
+            if c["conf"] >= 0.45:
+                rs = ranges.setdefault(c["label"], [])
+                s, t = e["t"] + start_s, e["t"] + start_s + e["d"]
+                if rs and s <= rs[-1][1] + 0.05:
+                    rs[-1][1] = round(t, 2)
+                else:
+                    rs.append([round(s, 2), round(t, 2)])
+    tot = {k: round(sum(b - a for a, b in v), 1) for k, v in ranges.items()}
+    top = dict(sorted(tot.items(), key=lambda kv: -kv[1])[:8])
+    return {"seconds_by_class": top, "ranges": {k: ranges[k] for k in top}}
+
+
+@mcp.tool()
+def apple_ask(prompt: str) -> dict:
+    """Ask Apple's FREE on-device language model (Apple Intelligence, no credits, offline). It is small, so use it for short jobs only: rate or label a
+    line, summarise a sentence, pick between options. Not for creative direction or long reasoning; do those yourself."""
+    return _apple("ask", prompt, timeout=120)
+
+
+@mcp.tool()
+def smart_reframe(path: str, output: str | None = None, in_s: float = 0, dur_s: float = 3, width: int = 1080, height: int = 1920) -> dict:
+    """Landscape (or any) clip to vertical that FOLLOWS THE SUBJECT: finds the face/person/subject in sampled frames with Apple Vision (free), then crops the
+    frame around them and pans as they move. If the subject is too wide to crop (a group, a wide shot) it falls back to the blurred-fill fit instead of
+    cutting people off. Returns the new file; ingest it and add_clip as usual."""
+    src = str(Path(path).expanduser())
+    pr = probe(src)
+    if pr["kind"] == "image" or pr["w"] <= pr["h"]:
+        return portrait_fit(src, output, dur_s, in_s, width, height, "cover" if pr["w"] <= pr["h"] else "fit")
+    times = [round(in_s + dur_s * (i + 0.5) / 5, 2) for i in range(5)]
+    res = _apple("analyze", *_frames_at(src, times))
+    xs = [_subject_x(r) for r in res]
+    wide = [max((b[2] for b in (r.get("faces") or r.get("people") or r.get("salient") or [])), default=0) for r in res]
+    iw = height * pr["w"] / pr["h"]
+    fit = lambda sx: max(0.0, min(1.0, (sx * iw - width / 2) / (iw - width)))
+    if max(wide, default=0) * iw > width * 0.92 or not any(x is not None for x in xs):
+        out = portrait_fit(src, output, dur_s, in_s, width, height, "fit")
+        out["reframe"] = "fit (subject too wide to crop)" if any(x is not None for x in xs) else "fit (no subject found)"
+        return out
+    pts = [x for x in xs if x is not None]
+    f0, f1 = fit(pts[0]), fit(pts[-1])
+    pan = None if abs(f1 - f0) < 0.06 else f1
+    out = portrait_fit(src, output, dur_s, in_s, width, height, "cover", focus_x=round(f0 if pan else fit(sorted(pts)[len(pts) // 2]), 3), pan_to=pan)
+    out["reframe"] = {"subject_x": pts, "pan": bool(pan)}
+    return out
+
+
+@mcp.tool()
+def rank_shots(paths: list[str], samples: int = 3) -> dict:
+    """Rank clips/photos best-first for a reel using free on-device Apple Vision: aesthetics score, plus a bonus when a person or face is in shot and when
+    a clear subject exists. Use it to choose which shots get the strongest beats and to avoid starting on a weak one."""
+    out = []
+    for p in paths:
+        try:
+            a = apple_analyze(p, samples)
+        except Exception as e:
+            out.append({"path": p, "score": 0, "error": str(e)[:80]})
+            continue
+        fr = a["frames"]
+        sc = (a["aesthetic_avg"] or 0) + (0.15 if a["people_in_shot"] else 0) + (0.05 if any(f.get("salient") for f in fr) else 0)
+        out.append({"path": p, "score": round(sc, 3), "aesthetic": a["aesthetic_avg"], "people": a["people_in_shot"], "faces": a["faces_seen"]})
+    return {"ranked": sorted(out, key=lambda r: -r["score"])}
+
+
+# ============================================================ karaoke captions (EffectCraft)
+@mcp.tool()
+def karaoke_captions(project: str, words: list[dict], offset_s: float = 0, words_per_line: int = 4, size: int = 88, y_pct: float = 68,
+                     base_color: str = "#ffffff", active_color: str = "#ffe600", outline_color: str = "#000000", pop: float = 1.14, upper: bool = True,
+                     place_clip: bool = True) -> dict:
+    """Karaoke-style captions: a short line shows, and the word being spoken lights up (colour change + a small pop) inside the line while the other
+    words stay white. words = output of `transcribe` ([{w, s, e}] seconds). offset_s = where the speech starts on the timeline. Rendered with
+    EffectCraft as one transparent clip on top of the picture (so it is a single clip you can move or delete)."""
+    ws = [w for w in words if w.get("w")]
+    if not ws:
+        raise ValueError("no words")
+    groups, cur = [], []
+    for w in ws:
+        if cur and (len(cur) >= words_per_line or w["s"] - cur[-1]["e"] > 0.7 or cur[-1]["w"].endswith((".", "?", "!"))):
+            groups.append(cur)
+            cur = []
+        cur.append(w)
+    groups.append(cur)
+    data = [[[(x["w"].upper() if upper else x["w"]), round(x["s"], 3), round(x["e"], 3)] for x in g] for g in groups]
+    dur = ws[-1]["e"] + 0.4
+    jsx = """
+var comp=app.project.items.addComp("G",P.W,P.H,1,P.dur,P.fps);
+var DATA=%s, SIZE=%d, Y=P.H*%s/100, BASE=%s, ACT=%s, OUT=%s, POP=%s;
+function mk(t,col,sz){var l=comp.layers.addText(t);var p=l.property("ADBE Text Properties").property("ADBE Text Document");var d=p.value;
+ d.fontSize=sz;d.font="Helvetica-Bold";d.fillColor=ecC(col);d.applyStroke=true;d.strokeColor=ecC(OUT);d.strokeWidth=Math.max(4,Math.round(sz/9));d.strokeOverFill=false;
+ d.justification=ParagraphJustification.CENTER_JUSTIFY;p.setValue(d);return l;}
+function wid(l){return l.sourceRectAtTime(0,false).width;}
+function setSz(l,sz){var p=l.property("ADBE Text Properties").property("ADBE Text Document");var d=p.value;d.fontSize=sz;d.strokeWidth=Math.max(4,Math.round(sz/9));p.setValue(d);}
+function vis(l,a,b){var dt=1/P.fps,o=l.property("ADBE Transform Group").property("ADBE Opacity");o.setValueAtTime(0,0);if(a>dt*1.5)o.setValueAtTime(a-dt,0);o.setValueAtTime(a,100);o.setValueAtTime(b,100);o.setValueAtTime(b+dt,0);}
+for(var g=0;g<DATA.length;g++){
+ var G=DATA[g],gs=G[0][1],ge=G[G.length-1][2]+0.12,bases=[],acts=[],i,sz=SIZE;
+ for(i=0;i<G.length;i++){bases.push(mk(G[i][0],BASE,sz));}
+ var gap=sz*0.28,tot=0;for(i=0;i<G.length;i++)tot+=wid(bases[i]);tot+=gap*(G.length-1);
+ var f=Math.min(1,P.W*0.9/tot);if(f<1){sz=Math.floor(SIZE*f);gap=sz*0.28;tot=0;for(i=0;i<G.length;i++){setSz(bases[i],sz);tot+=wid(bases[i]);}tot+=gap*(G.length-1);}
+ var x=(P.W-tot)/2;
+ for(i=0;i<G.length;i++){
+  var w=wid(bases[i]),cx=x+w/2;x+=w+gap;
+  var a=mk(G[i][0],ACT,sz);if(sz!=SIZE)setSz(a,sz);
+  bases[i].property("ADBE Transform Group").property("ADBE Position").setValue([cx,Y]);
+  a.property("ADBE Transform Group").property("ADBE Position").setValue([cx,Y]);
+  var gs0=Math.max(0,gs-0.05);vis(bases[i],gs0,ge);
+  var ws=G[i][1],we=(i<G.length-1)?G[i+1][1]:G[i][2]+0.1;vis(a,ws,we);
+  var sc=a.property("ADBE Transform Group").property("ADBE Scale");sc.setValueAtTime(ws,[100,100]);sc.setValueAtTime(ws+0.07,[POP*100,POP*100]);sc.setValueAtTime(Math.min(we,ws+0.22),[100,100]);
+ }
+}
+ecSave();
+""" % (json.dumps(data), size, y_pct, json.dumps(base_color), json.dumps(active_color), json.dumps(outline_color), pop)
+    r = ec_script(project, jsx, dur, at_s=offset_s, name="karaoke", place_clip=place_clip)
+    return {**r, "lines": len(groups), "words": len(ws)}
+
+
+# ============================================================ render QC
+@mcp.tool()
+def qc_render(path: str, target_lufs: float | None = None, expect_w: int | None = None, expect_h: int | None = None, max_silence_s: float = 1.0) -> dict:
+    """Check a finished video before you hand it over: black frames in the middle, frozen picture, silent gaps, clipping / true peak, loudness vs a
+    target, audio-vs-picture length mismatch, wrong size. Returns ok + a list of issues, each with the fix to try. Run it after every render and fix
+    until it is clean (the QC loop)."""
+    src = str(Path(path).expanduser())
+    pr = probe(src)
+    if pr["kind"] != "video":
+        raise ValueError("qc_render needs a video file")
+    d = pr["dur"]
+    vf, af = "blackdetect=d=0.12:pix_th=0.12,freezedetect=n=0.004:d=0.8", "silencedetect=n=-48dB:d=0.5,ebur128=peak=true"
+    r = run([exe("ffmpeg"), "-hide_banner", "-i", src, "-vf", vf] + (["-af", af] if pr["has_audio"] else []) + ["-f", "null", "-"], 1800)
+    e = r.stderr
+    issues = []
+    for a, b in re.findall(r"black_start:([\d.]+).*?black_end:([\d.]+)", e):
+        a, b = float(a), float(b)
+        if a > 0.6 and b < d - 0.6:
+            issues.append({"type": "black_frames", "at_s": [a, b], "fix": "a clip is missing or a fade stuck: check that span's clips and fades"})
+    fs = [float(x) for x in re.findall(r"freeze_start: ([\d.]+)", e)]
+    fe = [float(x) for x in re.findall(r"freeze_end: ([\d.]+)", e)]
+    for i, a in enumerate(fs):
+        b = fe[i] if i < len(fe) else d
+        if b - a >= 1.0 and not (a < 0.3 and pr["dur"] < 3):
+            issues.append({"type": "frozen_picture", "at_s": [a, round(b, 2)], "fix": "that span repeats one frame: a clip ended early or a still is too long"})
+    st = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", e)]
+    se = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", e)]
+    for i, a in enumerate(st):
+        b = se[i] if i < len(se) else d
+        if b - a >= max_silence_s:
+            issues.append({"type": "silence", "at_s": [a, round(b, 2)], "fix": "dead air: add music/sfx there, or trim the gap (remove_silence)"})
+    stats = {"dur_s": round(d, 2), "size": f"{pr['w']}x{pr['h']}", "fps": pr["fps"]}
+    if pr["has_audio"]:
+        m = e.rsplit("Summary:", 1)[-1]
+        g = lambda k: (re.search(k + r":\s+(-?[\d.]+)", m) or [None, None])[1]
+        lufs, peak = g("I"), g("Peak")
+        stats["lufs"], stats["true_peak_dbfs"] = float(lufs) if lufs else None, float(peak) if peak else None
+        if peak and float(peak) > -0.3:
+            issues.append({"type": "clipping", "value_dbfs": float(peak), "fix": "set_target_loudness(project, -14) or lower music volume; peak must stay under -1 dBFS"})
+        if target_lufs is not None and lufs and abs(float(lufs) - target_lufs) > 1.5:
+            issues.append({"type": "loudness", "value_lufs": float(lufs), "target": target_lufs, "fix": f"set_target_loudness(project, {target_lufs}) and re-render"})
+        ad = run([exe("ffprobe"), "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=duration", "-of", "csv=p=0", src]).stdout.strip()
+        try:
+            if abs(float(ad) - d) > 0.3:
+                issues.append({"type": "av_length_mismatch", "audio_s": round(float(ad), 2), "video_s": round(d, 2), "fix": "audio and picture end at different times: trim the longer track"})
+        except ValueError:
+            pass
+    else:
+        issues.append({"type": "no_audio", "fix": "the video has no sound: add music or voice if that is not intended"})
+    if expect_w and expect_h and (pr["w"], pr["h"]) != (expect_w, expect_h):
+        issues.append({"type": "wrong_size", "got": f"{pr['w']}x{pr['h']}", "want": f"{expect_w}x{expect_h}", "fix": "new_project with the right width/height, or export_media preset"})
+    return {"ok": not issues, "issues": issues, "stats": stats}
+
+
+# ============================================================ style profiles
+@mcp.tool()
+def extract_style(path: str, name: str) -> dict:
+    """Study a reference video once and SAVE its style under `name` (~/.10xeditor/styles). Stores shot rhythm (average / shortest shot, cuts per minute,
+    the actual shot-length pattern), look (brightness, saturation), fades, loudness and aspect. Later: apply_style(project, name) to reuse it on any
+    new footage, so you can make many videos in one proven style without the reference around."""
+    a = _analyze(str(Path(path).expanduser()), 0.3)
+    lens = [round(s["end"] - s["start"], 2) for s in a["shots"] if s["end"] - s["start"] >= 0.15]   # sub-0.15s "shots" are flashes / effects, not cuts
+    n = max(1, len(lens))
+    st = {"name": name, "source": str(path), "aspect": round(a["width"] / a["height"], 3), "fps": a["fps"], "dur_s": a["dur_s"], "avg_shot_s": round(sum(lens) / n, 2),
+          "min_shot_s": min(lens, default=0), "cuts_per_min": round(n * 60 / a["dur_s"], 1) if a["dur_s"] else 0, "shot_pattern_s": lens, "brightness": a["brightness_0_255"], "saturation": a["saturation"],
+          "fade_in": a["fades_in_from_black"], "fade_out": a["fades_out_to_black"], "lufs": (a.get("loudness") or {}).get("lufs")}
+    STYLES.mkdir(parents=True, exist_ok=True)
+    (STYLES / f"{re.sub(r'[^A-Za-z0-9_-]', '_', name)}.json").write_text(json.dumps(st, indent=1))
+    return st
+
+
+@mcp.tool()
+def list_styles() -> dict:
+    """Saved style profiles (from extract_style) with their headline numbers."""
+    out = []
+    for f in sorted(STYLES.glob("*.json")) if STYLES.exists() else []:
+        s = json.loads(f.read_text())
+        out.append({k: s[k] for k in ("name", "avg_shot_s", "cuts_per_min", "brightness", "saturation", "lufs", "aspect")})
+    return {"styles": out}
+
+
+@mcp.tool()
+def apply_style(project: str, name: str) -> dict:
+    """Apply a saved style to the project's existing clips: match its look (brightness / saturation) per clip, its fades, and its loudness target. It does
+    NOT recut: use the returned `cut_every_s` (and `shot_pattern_s`) with beat_montage or when splitting, so the rhythm matches too."""
+    f = STYLES / f"{re.sub(r'[^A-Za-z0-9_-]', '_', name)}.json"
+    if not f.exists():
+        raise ValueError(f"no style '{name}'. Saved: {[x.stem for x in STYLES.glob('*.json')]}")
+    s = json.loads(f.read_text())
+    p = load(project)
+    n = 0
+    for t in p["tracks"]:
+        if t["kind"] != "video":
+            continue
+        for c in t["clips"]:
+            a = p["assets"].get(c.get("asset"))
+            if not a or a["kind"] != "video" or not s["brightness"]:
+                continue
+            m = _analyze(a["path"], 0.3)
+            if m["brightness_0_255"] and m["saturation"] and s["saturation"]:
+                c["filters"].append({"service": "avfilter.eq", "kid": "avfilter.eq", "params": {
+                    "av.brightness": fnum(max(-0.25, min(0.25, (s["brightness"] - m["brightness_0_255"]) / 255))),
+                    "av.saturation": fnum(max(0.5, min(1.8, s["saturation"] / max(m["saturation"], 1))))}})
+                n += 1
+    save(p)
+    if s.get("lufs"):
+        set_target_loudness(project, s["lufs"])
+    return {"graded_clips": n, "loudness_target": s.get("lufs"), "cut_every_s": s["avg_shot_s"], "shot_pattern_s": s["shot_pattern_s"], "fade_in": s["fade_in"], "fade_out": s["fade_out"]}
+
+
+# ============================================================ highlights / cut by transcript
+@mcp.tool()
+def find_highlights(path: str, count: int = 5, min_s: float = 8, max_s: float = 45, use_apple_llm: bool = True) -> dict:
+    """Find the best moments in a long talking video (podcast, lecture, vlog). Transcribes locally (Parakeet), splits into sentence-aligned segments of
+    min_s..max_s, and scores each: how loud and lively the voice is, speaking pace, hook words, and (free, on-device) Apple's model rating of how
+    quotable it is. Returns the top `count` as {start, end, text, score}. Turn them into clips with highlight_reel."""
+    tr = transcribe(path)
+    ws = tr["words"]
+    if not ws:
+        raise ValueError("no speech found")
+    segs, cur = [], []
+    for w in ws:
+        cur.append(w)
+        dur = cur[-1]["e"] - cur[0]["s"]
+        if (dur >= min_s and w["w"].endswith((".", "?", "!"))) or dur >= max_s:
+            segs.append(cur)
+            cur = []
+    if cur and cur[-1]["e"] - cur[0]["s"] >= min_s * 0.6:
+        segs.append(cur)
+    src = str(Path(path).expanduser())
+    hook = re.compile(r"\b(secret|never|always|mistake|biggest|best|worst|how|why|nobody|everyone|truth|stop|learn|money|free|new)\b", re.I)
+    rows = []
+    for g in segs:
+        s, e = g[0]["s"], g[-1]["e"]
+        txt = " ".join(x["w"] for x in g)
+        r = run([exe("ffmpeg"), "-hide_banner", "-ss", str(s), "-t", str(e - s), "-i", src, "-vn", "-af", "ebur128", "-f", "null", "-"], 300)
+        m = r.stderr.rsplit("Summary:", 1)[-1]
+        lra = float((re.search(r"LRA:\s+(-?[\d.]+)", m) or [0, 0])[1])
+        lufs = float((re.search(r"I:\s+(-?[\d.]+)", m) or [0, -40])[1])
+        pace = len(g) / max(e - s, 1)
+        sc = min(lufs + 40, 30) / 30 * 2 + min(lra, 12) / 12 + min(abs(pace - 2.6), 2) * -0.3 + 0.35 * len(hook.findall(txt)) + (0.4 if txt.rstrip().endswith("?") else 0)
+        rows.append({"start": round(s, 2), "end": round(e, 2), "text": txt, "score": round(sc, 2)})
+    if use_apple_llm and APPLE.is_file():
+        try:
+            tmp = ROOT / "_av" / "rate.json"
+            tmp.write_text(json.dumps([r["text"][:400] for r in rows]))
+            for r, v in zip(rows, _apple("rate", tmp, timeout=900)):
+                if v >= 0:
+                    r["apple_rating"] = v
+                    r["score"] = round(r["score"] + v / 10 * 2, 2)
+        except Exception:
+            pass
+    rows.sort(key=lambda r: -r["score"])
+    return {"highlights": rows[:count], "segments_considered": len(rows)}
+
+
+@mcp.tool()
+def highlight_reel(project: str, path: str, count: int = 5, min_s: float = 8, max_s: float = 40, track: str = "V1") -> dict:
+    """One call: find_highlights then lay the best segments on the timeline back to back (in time order), ready for captions, music and render."""
+    h = find_highlights(path, count, min_s, max_s)["highlights"]
+    a = ingest(project, path)
+    if a["kind"] == "audio" and track.startswith("V"):
+        track = "A1"   # audio-only source: no picture track
+    placed = []
+    for x in sorted(h, key=lambda r: r["start"]):
+        placed.append(add_clip(project, a["asset"], track, in_s=x["start"], dur_s=round(x["end"] - x["start"], 2)))
+    return {"asset": a["asset"], "segments": [{"start": x["start"], "end": x["end"], "text": x["text"][:80]} for x in sorted(h, key=lambda r: r["start"])]}
+
+
+@mcp.tool()
+def cut_by_text(project: str, path: str, remove: list[str], pad_s: float = 0.05, track: str = "V1") -> dict:
+    """Edit video by editing its transcript: remove every spoken occurrence of the given words/phrases (fillers like "um", "you know", or a sentence that
+    should go) and place the remaining speech on the timeline as continuous clips. Transcribes locally. Returns what was cut."""
+    tr = transcribe(path)
+    ws = tr["words"]
+    norm = lambda s: re.sub(r"[^a-z0-9' ]", "", s.lower()).strip()
+    toks = [norm(w["w"]) for w in ws]
+    kill = [False] * len(ws)
+    for ph in remove:
+        parts = norm(ph).split()
+        for i in range(len(ws) - len(parts) + 1):
+            if toks[i:i + len(parts)] == parts:
+                for j in range(i, i + len(parts)):
+                    kill[j] = True
+    a = ingest(project, path)
+    if a["kind"] == "audio" and track.startswith("V"):
+        track = "A1"   # audio-only source: no picture track
+    pr = probe(str(Path(path).expanduser()))
+    keep, st, cut = [], 0.0, []
+    for i, w in enumerate(ws):
+        if kill[i]:
+            keep.append((st, max(st, w["s"] - pad_s)))
+            st = w["e"] + pad_s
+            cut.append(w["w"])
+    keep.append((st, pr["dur"]))
+    n = 0
+    for s, e in keep:
+        if e - s > 0.15:
+            add_clip(project, a["asset"], track, in_s=round(s, 3), dur_s=round(e - s, 3))
+            n += 1
+    return {"asset": a["asset"], "clips": n, "removed_words": cut}
+
+
+# ============================================================ multicam sync, colour match
+@mcp.tool()
+def sync_offset(ref: str, other: str, max_s: float = 90) -> dict:
+    """How far `other` is shifted from `ref`, found by matching their audio (works for two cameras or a camera + a separate recorder filming the same
+    event). offset_s > 0 means other starts that many seconds AFTER ref's start: put it at start_s=offset_s on the timeline. confidence is 0..1;
+    below about 0.5 treat the result as unreliable (nothing shared to match)."""
+    import numpy as np
+
+    def load_audio(p):
+        r = subprocess.run([exe("ffmpeg"), "-v", "error", "-i", str(Path(p).expanduser()), "-t", str(max_s), "-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "-"], capture_output=True, timeout=300)
+        x = np.frombuffer(r.stdout, dtype=np.float32)
+        if x.size < 8000:
+            raise ValueError(f"no usable audio in {p}")
+        x = np.abs(np.diff(x, prepend=0))   # emphasise transients, less sensitive to level and hum
+        return x - x.mean()
+    a, b = load_audio(ref), load_audio(other)
+    n = 1 << (len(a) + len(b)).bit_length()
+    cc = np.fft.irfft(np.fft.rfft(a, n) * np.conj(np.fft.rfft(b, n)), n)
+    cc = np.concatenate([cc[-(len(b) - 1):], cc[:len(a)]])
+    k = int(np.argmax(cc))
+    lag = k - (len(b) - 1)
+    z = float((cc[k] - cc.mean()) / (cc.std() + 1e-9))   # how far the best match stands above the noise of all other shifts
+    return {"offset_s": round(lag / 8000, 3), "confidence": round(min(1.0, max(0.0, (z - 8) / 25)), 2), "peak_sigma": round(z, 1)}
+
+
+@mcp.tool()
+def match_color(project: str, clip: str, reference: str, ref_at_s: float = 1.0) -> dict:
+    """Make a clip's look match a reference shot (a photo, or a frame of a video): adjusts brightness, contrast and saturation so the two read as the same
+    scene. Use it so shots from different cameras or times of day cut together."""
+    p = load(project)
+    _, c = find_clip(p, clip)
+    a = p["assets"][c["asset"]]
+
+    def stats(path, t):
+        pr = probe(path)
+        o = _frames_at(path, [0.0 if pr["kind"] == "image" else t], 640)[0]
+        r = run([exe("ffmpeg"), "-hide_banner", "-i", o, "-vf", "signalstats,metadata=print:file=-", "-f", "null", "-"])
+        g = lambda k: float((re.search(k + r"=([\d.]+)", r.stdout) or [0, 0])[1])
+        return g("YAVG"), g("YHIGH") - g("YLOW"), g("SATAVG")
+    ry, rc, rs = stats(str(Path(reference).expanduser()), ref_at_s)
+    cy, cc_, cs = stats(a["path"], secs(p, c.get("in", 0)) + 0.5)
+    br = max(-0.25, min(0.25, (ry - cy) / 255))
+    ct = max(0.6, min(1.6, rc / max(cc_, 1)))
+    sa = max(0.5, min(1.8, rs / max(cs, 1)))
+    c["filters"].append({"service": "avfilter.eq", "kid": "avfilter.eq", "params": {"av.brightness": fnum(br), "av.contrast": fnum(ct), "av.saturation": fnum(sa)}})
+    save(p)
+    return {"brightness": round(br, 3), "contrast": round(ct, 2), "saturation": round(sa, 2)}
+
+
+# ============================================================ HyperFrames bridge (HTML/CSS/GSAP motion graphics)
+HF_CLI = Path.home() / ".claude" / "skills" / "hyperframes" / "scripts" / "plugin-cli.mjs"
+
+
+@mcp.tool()
+def hf_overlay(project: str, html: str, dur_s: float, at_s: float = 0, name: str = "hf", fps: int = 30, place_clip: bool = True) -> dict:
+    """Render an HTML/CSS/GSAP motion graphic with HyperFrames into a TRANSPARENT clip and place it on the timeline. Best for typography, titles with real
+    fonts and gradients, UI cards, charts, stat count-ups, maps, lower thirds: anything a web page does well. (EffectCraft is better for light, glow,
+    flares, masks and effects ON footage; this is better for text and data graphics.) `html` is a full HyperFrames composition (root element with
+    data-composition-id, data-width/height/duration, a paused GSAP timeline in window.__timelines; see the hyperframes-core skill). Keep the root
+    background transparent. Needs node and the hyperframes skills installed; the page loads GSAP from a CDN, so it needs internet."""
+    if not HF_CLI.is_file():
+        raise RuntimeError("HyperFrames skills not installed (~/.claude/skills/hyperframes). Install them, or use ec_script instead.")
+    p = load(project)
+    d = pdir(project) / "hf" / re.sub(r"[^A-Za-z0-9_-]", "_", name)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "index.html").write_text(html)
+    for f, body in (("hyperframes.json", '{"$schema":"https://hyperframes.heygen.com/schema/hyperframes.json"}'), ("meta.json", json.dumps({"id": name, "name": name}))):
+        if not (d / f).exists():
+            (d / f).write_text(body)
+    out = d / f"{name}.mov"
+    env = {**os.environ, "HYPERFRAMES_NO_TELEMETRY": "1", "DO_NOT_TRACK": "1"}
+    r = subprocess.run(["node", str(HF_CLI), "render", "--format", "mov", "-o", str(out), "--quiet", "--fps", str(fps)], cwd=d, capture_output=True, text=True, timeout=900, env=env)
+    if r.returncode or not out.exists():
+        raise RuntimeError("hyperframes render failed: " + (r.stderr or r.stdout)[-500:])
+    a = ingest(project, str(out), name)
+    res = {"asset": a["asset"], "file": str(out)}
+    if place_clip:
+        res["clip"] = _ec_place(project, a["asset"], at_s, dur_s)
+    return res
+
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--set-key":  # python server.py --set-key NAME=value
         k, v = sys.argv[2].split("=", 1)

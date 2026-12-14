@@ -133,6 +133,18 @@ else warn "skipped EffectCraft: lights and motion graphics tools will be unavail
 fi
 
 # ------------------------------------------------------------------ 7. skills + MCP
+# ------------------------------------------------------------------ 6c. Apple on-device analysis (free, no AI credits)
+step "Apple on-device analysis: faces, cut-outs, sound, free model (compiled locally from the kit)"
+AV="$TENX_HOME/apple-vision"
+if [ "$(uname -s)" != Darwin ]; then warn "Apple helpers are macOS-only; skipped"
+elif [ -x "$AV" ] && "$AV" avail >/dev/null 2>&1; then ok "apple-vision already built"
+elif ! command -v swiftc >/dev/null 2>&1 || ! xcrun --show-sdk-path >/dev/null 2>&1; then warn "needs Xcode command line tools (xcode-select --install); free analysis tools stay off, 10x repair retries"
+elif [ "$DRY" = 1 ]; then ok "would compile apple/main.swift"
+else
+  SDKROOT="$(xcrun --show-sdk-path)" /usr/bin/swiftc -O -swift-version 5 "$KIT/mcp/kdenlive-pro/apple/main.swift" -o "$AV" >/dev/null 2>&1 \
+    && ok "apple-vision built ($("$AV" avail 2>/dev/null))" || warn "could not compile apple-vision; the rest works without it"
+fi
+
 step "Teaching Claude (skills + MCP servers)"
 if [ -n "$CLAUDE" ]; then
   SK="$HOME/.claude/skills"; run mkdir -p "$SK"

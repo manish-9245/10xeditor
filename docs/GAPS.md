@@ -51,3 +51,41 @@ Priority: **H** = clear win for reels and explainers, **M** = useful, **L** = ni
 3. Style profiles (#1) and highlight cutting (#2).
 4. Subject-aware reframing (#3), using the macOS Vision framework locally. Not yet tested here.
 5. The HyperFrames bridge (#8), after confirming alpha output.
+
+
+## Status after the build round (14 Dec 2026)
+
+Built and tested on real files. "Tested" means run and the output checked; where it says looked-at, a frame sheet was read by eye.
+
+| # | Gap | Now | How it was checked |
+|---|-----|-----|--------------------|
+| 1 | Save and reuse a style | Built: `extract_style`, `apply_style`, `list_styles` | Extracted from the Victoris reel (36 shots, 81 cuts/min, -12.7 LUFS), applied to two new clips. Look and loudness applied; the cut rhythm is returned for `beat_montage`, not applied automatically. |
+| 2 | Highlights and cut-by-transcript | Built: `find_highlights`, `highlight_reel`, `cut_by_text` | Spoken test file: three segments ranked (Apple model rating mixed in), "Um, you know" removed and clips placed with the gap closed. Not tried on a long real recording. |
+| 3 | Subject-aware reframing | Built: `smart_reframe` (Apple Vision) | Subject at the right of a 1920 canvas stayed centred in the vertical crop across the clip. Pan path and group fallback exist; the pan was not exercised. |
+| 4 | Karaoke captions | Built: `karaoke_captions` | Frame sheet: one line at a time, the spoken word turns yellow and pops. Fixed one bug (keyframes under one frame apart). |
+| 5 | Render QC loop | Built: `qc_render` | A deliberately broken video flagged the black span, frozen picture, silent gap and loudness; the finished reel passed clean. |
+| 6 | Shot ranking | Built: `rank_shots` | 12 real clips ranked in 3.3 s; the group shot with 5 faces came first. Scores are an aesthetics model, not taste. |
+| 7 | Cut-outs | Built: `apple_cutout` | Clean car cut-out; text-behind-subject composite rendered through the real tools. |
+| 8 | HTML bridge | Built: `hf_overlay` | A 4 s HyperFrames overlay rendered to a transparent MOV in 7.6 s and placed. Needs internet (GSAP from a CDN) and Chrome. |
+| 9 | Voice isolation / stems | Not built | `audio_fx` denoise and eq_voice presets exist. True stem separation is not wired in. |
+| 10 | Multi-cam sync | Built: `sync_offset` | Known offsets of -2.0 s and +3.5 s recovered exactly; unrelated audio scored 3 sigma against 34 for real matches (confidence 0). It returns an offset; placing the second camera is a manual `add_clip`. |
+| 11 | Colour match | Built: `match_color` | Brightness, contrast and saturation adjusted toward a reference photo. A simple three-number match, not a full grade transfer. |
+| 12 | AI music with vocals | Not built | |
+| 13 | AI upscaling | Not built | Real-ESRGAN was downloaded but never run (the run was not approved). |
+| 14 | Translation and dubbing | Not built | |
+| 15 | Generative video | Not pursued | Paid and keyed. |
+
+Also added: free on-device analysis through Apple's own frameworks (`apple_analyze`, `apple_sound`, `apple_ask`), compiled from `mcp/kdenlive-pro/apple/main.swift` by the installer.
+
+### HyperFrames vs EffectCraft
+
+Same 4 s transparent 1080x1920 overlay (count-up stat, kinetic title, underline wipe, lower third), built both ways:
+
+| | HyperFrames | EffectCraft |
+|---|---|---|
+| Render time | about 8 s | about 1.4 s |
+| Typography | real fonts, CSS gradients and glow, easy | basic; needs per-word layers and manual layout |
+| Light, glow, flares, masks, effects on footage | weak | strong |
+| Needs | node, Chrome, internet for GSAP | one local binary |
+
+Use HyperFrames for text and data graphics and EffectCraft for light and effects; they combine in one timeline.
