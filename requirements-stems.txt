@@ -1,5 +1,5 @@
 # Optional stem separation (separate_audio). Installed by `install.sh --stems` into ~/.10xeditor/stems-venv, never the main venv:
-# PyTorch is large (about 2 GB on macOS). Demucs is MIT; the htdemucs weights download once on first use and are cached by torch.
+# PyTorch is a large download; needs an Apple Silicon Mac (torch 2.8 has no Intel Mac build). Demucs is MIT; the htdemucs weights download once on first use and are cached by torch.
 torch==2.8.0
 torchaudio==2.8.0
 demucs==4.0.1

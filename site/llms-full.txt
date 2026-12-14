@@ -81,6 +81,7 @@ YouTube (official API key optional, yt-dlp download), NASA, Wikimedia Commons, I
 - `overlay`: One call:
 - `sfx_at`: Drop a sound effect (asset id or file path) at specific timeline times (hits on text pops, jokes, beats).
 - `audio_fx`: 
+- `separate_audio`: Split the sound of an audio or video asset into stems with a local model (Demucs, no key): vocals, instrumental (source minus vocals), drums, bass, other. Each stem becomes a new audio asset. Max 10 minutes of audio per call. Optional install: `10x repair --stems` (Apple Silicon Mac).
 - `apply_lut`: Apply a .cube colour LUT (film looks) to a video clip.
 - `freeze_frame`: Freeze the picture at a timeline time for hold_s seconds (splits the clip there, inserts a still, ripples everything after).
 - `caption_timeline`: Transcribe the speech on an audio track (default A1 = clip audio) and burn in captions at the right timeline times.

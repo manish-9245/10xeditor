@@ -51,7 +51,8 @@ def err(fn, want, *args):
 
 err(s.separate_audio, "stems:", "st", a, ["piano"])
 err(s.separate_audio, "model must", "st", a, None, "../evil")
-installed = (s.STEMS_VENV / "bin" / "python").exists()
+_py = s.STEMS_VENV / "bin" / "python"
+installed = _py.is_file() and subprocess.run([str(_py), "-c", "import demucs, torch"], capture_output=True).returncode == 0  # same check as separate_audio
 if not installed:
     err(s.separate_audio, "run: 10x repair --stems", "st", a)
     print("  SKIP: stems not installed here, so the separation and the null test did not run")
@@ -68,6 +69,10 @@ else:
         return np.frombuffer(raw, np.float32)
     x = pcm(song)
     y = pcm(p["assets"][r["stems"]["vocals"]["asset"]]["path"]) + pcm(p["assets"][r["stems"]["instrumental"]["asset"]]["path"])
+    voc = pcm(p["assets"][r["stems"]["vocals"]["asset"]]["path"])
+    voc_db = 10 * np.log10(np.mean(voc ** 2) / np.mean(x ** 2) + 1e-12)
+    ok(voc_db > -40, f"the vocal stem is not silent ({voc_db:.1f} dB against the source), so the instrumental is not just the source")
+    ok(not list((s.pdir("st") / "stems").rglob("*.f32")), "no raw PCM left in the project")
     n = min(len(x), len(y))
     null_db = 10 * np.log10(np.mean((x[:n] - y[:n]) ** 2) / np.mean(x[:n] ** 2) + 1e-12)
     print(f"  null test: vocals + instrumental vs source = {null_db:.1f} dB; {r['seconds_per_minute_of_audio']} s per minute on {r['device']}")

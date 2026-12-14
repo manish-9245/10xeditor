@@ -161,7 +161,7 @@ if [ -n "$CLAUDE" ]; then
     run "$CLAUDE" mcp add "$name" -s user "$@" -- "$VENV/bin/python" "$script" >/dev/null
     ok "mcp    $name"
   }
-  KENV=(); [ -n "$KD_APP" ] && KENV=(-e "KDENLIVE_BIN=$KD_APP"); [ -x "${EC_BIN:-}" ] && KENV+=(-e "EFFECTCRAFT_BIN=$EC_BIN")
+  KENV=(-e "TENX_HOME=$TENX_HOME"); [ -n "$KD_APP" ] && KENV+=(-e "KDENLIVE_BIN=$KD_APP"); [ -x "${EC_BIN:-}" ] && KENV+=(-e "EFFECTCRAFT_BIN=$EC_BIN")
   reg kdenlive-pro "$KIT/mcp/kdenlive-pro/server.py" ${KENV[@]+"${KENV[@]}"}
   reg garageband-pro "$KIT/mcp/garageband-pro/server.py" -e "GBPRO_SOUNDFONT=$SF2"
   if [ -x "$EC_BIN" ]; then
@@ -198,14 +198,17 @@ if [ "$ANIM" = 1 ]; then
 fi
 
 if [ "$STEMS" = 1 ]; then
-  step "Stem separation: vocals / instrumental / drums (Demucs, MIT; PyTorch, about 2 GB, in its own venv)"
+  step "Stem separation: vocals / instrumental / drums (Demucs, MIT; PyTorch is a large download, in its own venv)"
   SV="$TENX_HOME/stems-venv"
-  if [ -x "$SV/bin/python" ] && "$SV/bin/python" -c "import demucs, torch" >/dev/null 2>&1; then ok "stem separation already installed"
+  if [ "$OS" = Darwin ] && [ "$ARCH" != arm64 ]; then warn "stem separation needs an Apple Silicon Mac (PyTorch has no Intel Mac build for this version); skipped"
+  elif [ ! -f "$KIT/requirements-stems.txt" ] || [ ! -f "$KIT/mcp/kdenlive-pro/stems.py" ]; then warn "this kit does not include stem separation yet; skipped (install from a checkout, or wait for the next kit release)"
+  elif [ -x "$SV/bin/python" ] && "$SV/bin/python" -c "import demucs, torch" >/dev/null 2>&1; then ok "stem separation already installed"
   else
-    [ -x "$SV/bin/python" ] || run "$PY" -m venv "$SV"
-    run "$SV/bin/python" -m pip install -q --upgrade pip
-    run "$SV/bin/python" -m pip install -q -r "$KIT/requirements-stems.txt"
-    run "$SV/bin/python" -c "from demucs.pretrained import get_model; get_model('htdemucs')" && ok "stem separation installed (htdemucs model cached)"
+    { [ -x "$SV/bin/python" ] || run "$PY" -m venv "$SV"; } \
+      && run "$SV/bin/python" -m pip install -q --upgrade pip \
+      && run "$SV/bin/python" -m pip install -q -r "$KIT/requirements-stems.txt" \
+      && run "$SV/bin/python" -c "from demucs.pretrained import get_model; get_model('htdemucs')" && ok "stem separation installed (htdemucs model cached)" \
+      || warn "stem separation not installed (the rest works without it); retry with: 10x repair --stems"
   fi
 fi
 

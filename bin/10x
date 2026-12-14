@@ -33,7 +33,7 @@ doctor() {
   [ -x "$TENX_HOME/apple-vision" ] && ok "Apple on-device analysis (free)" "$("$TENX_HOME/apple-vision" avail 2>/dev/null | tr -d '{}"')" || opt "Apple on-device analysis (free)" "needs Xcode CLT, then: 10x repair"
   [ -d "$HOME/claude-animation-skills" ] && ok "animation skill pack" "15 styles" || opt "animation skill pack" "10x repair --animation"
   [ -f "$HOME/claude-animation-skills/kit/models/kokoro-v1.0.onnx" ] && ok "AI voices (Kokoro)" || opt "AI voices (Kokoro)" "10x repair --voice  (~1 GB)"
-  SV="$TENX_HOME/stems-venv/bin/python"; [ -x "$SV" ] && "$SV" -c "import demucs, torch" 2>/dev/null && ok "stem separation (Demucs)" "installed" || opt "stem separation (Demucs)" "not installed: 10x repair --stems  (~2 GB)"
+  SV="$TENX_HOME/stems-venv/bin/python"; [ -x "$SV" ] && "$SV" -c "import demucs, torch" 2>/dev/null && ok "stem separation (Demucs)" "installed" || opt "stem separation (Demucs)" "not installed: 10x repair --stems  (Apple Silicon, large download)"
   [ -d "$HOME/rea-video" ] && ok "rea-video" "shot-by-shot breakdown" || opt "rea-video" "10x repair --animation"
   KF="$HOME/.kdenlive-pro/keys.env"
   for k in YOUTUBE_API_KEY KLIPY_API_KEY; do grep -q "^$k=" "$KF" 2>/dev/null && ok "key $k" "set" || opt "key $k" "optional: 10x key $k=..."; done
