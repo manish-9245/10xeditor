@@ -2962,7 +2962,8 @@ def track_points(project: str, asset: str, kind: str = "hand", fps: float = 10, 
     """Per-frame tracking with Apple Vision (free, on-device): kind = hand (21 finger joints) | body (19 joints: nose, shoulders, wrists...) | face (box).
     Returns `anchor` = [[t, x, y] or [t, null, null]] (t in seconds of the asset, x/y 0..1 of the upright picture, y from the top): the point between
     thumb and index tips for a hand, the nose for a body, the face centre for a face (the middle of the joints found when those are hidden). coverage = share of sampled frames with a point.
-    detail=True also returns every joint per frame. The full track is saved beside the project (tracks/) and its path returned."""
+    detail=True also returns every joint per frame. The full track is saved beside the project (tracks/) and its path returned; a later call
+    with the same asset and settings reuses it while the source file is unchanged."""
     if kind not in ("hand", "body", "face"):
         raise ValueError("kind must be hand, body or face")
     if not 1 <= fps <= 30:
@@ -2977,20 +2978,32 @@ def track_points(project: str, asset: str, kind: str = "hand", fps: float = 10, 
         raise ValueError("track_points needs a video asset")
     if start_s >= a["dur"]:
         raise ValueError(f"start_s is past the end of the asset ({a['dur']:.2f}s)")
-    try:
-        res = _apple("track", a["path"], kind, fps, start_s, dur_s or 0, timeout=1800)
-    except RuntimeError as e:
-        if "unknown command" in str(e):
-            raise RuntimeError("this apple-vision helper predates tracking: run `10x repair` to rebuild it") from None
-        raise
-    if not isinstance(res, dict) or "track" not in res:
-        raise RuntimeError("this apple-vision helper predates tracking: run `10x repair` to rebuild it")
+    out_f = pdir(project) / "tracks" / f"{safe(asset)}-{kind}-{fps:g}fps-{start_s:g}-{dur_s or 0:g}.json"
+    src = Path(a["path"])
+    stamp = {"path": str(src), "size": src.stat().st_size, "mtime": src.stat().st_mtime} if src.is_file() else None
+    res = None
+    if stamp and out_f.is_file():   # same asset, same settings, same file on disk: reuse the saved track (tracked_caption calls this every time)
+        try:
+            old = json.loads(out_f.read_text())
+            if old.get("source") == stamp and isinstance(old.get("track"), list):
+                res = old
+        except (OSError, ValueError):
+            pass
+    if res is None:
+        try:
+            res = _apple("track", a["path"], kind, fps, start_s, dur_s or 0, timeout=1800)
+        except RuntimeError as e:
+            if "unknown command" in str(e):
+                raise RuntimeError("this apple-vision helper predates tracking: run `10x repair` to rebuild it") from None
+            raise
+        if not isinstance(res, dict) or "track" not in res:
+            raise RuntimeError("this apple-vision helper predates tracking: run `10x repair` to rebuild it")
+        res["source"] = stamp
+        out_f.parent.mkdir(exist_ok=True)
+        out_f.write_text(json.dumps(res))
     anchor = [[f["t"], *(_anchor(kind, f["points"]) or [None, None])] for f in res["track"]]
     n = len(anchor)
     hit = sum(1 for x in anchor if x[1] is not None)
-    out_f = pdir(project) / "tracks" / f"{asset}-{kind}-{fps:g}fps-{start_s:g}-{dur_s or 0:g}.json"
-    out_f.parent.mkdir(exist_ok=True)
-    out_f.write_text(json.dumps(res))
     r = {"asset": asset, "kind": kind, "fps": res["fps"], "frames": n, "found": hit, "coverage": round(hit / n, 3) if n else 0,
          "anchor": anchor, "file": str(out_f)}
     if detail:

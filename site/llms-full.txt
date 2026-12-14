@@ -106,7 +106,7 @@ YouTube (official API key optional, yt-dlp download), NASA, Wikimedia Commons, I
 - `apple_sound`: FREE sound classification (Apple SoundAnalysis, no credits):
 - `apple_ask`: Ask Apple's FREE on-device language model (Apple Intelligence, no credits, offline).
 - `track_points`: Per-frame hand, body or face points from Apple Vision (free, on-device), with coverage.
-- `tracked_caption`: A caption that stays beside a moving head or hand, as a text clip with position keyframes.
+- `tracked_caption`: A caption that stays beside a moving face, body or hand, as a text clip with position keyframes.
 - `smart_reframe`: Landscape (or any) clip to vertical that FOLLOWS THE SUBJECT:
 - `rank_shots`: Rank clips/photos best-first for a reel using free on-device Apple Vision:
 - `karaoke_captions`: Karaoke-style captions:

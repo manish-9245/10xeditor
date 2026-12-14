@@ -138,7 +138,9 @@ step "Apple on-device analysis: faces, cut-outs, sound, free model (compiled loc
 AV="$TENX_HOME/apple-vision"
 if [ "$(uname -s)" != Darwin ]; then warn "Apple helpers are macOS-only; skipped"
 elif [ -x "$AV" ] && "$AV" avail >/dev/null 2>&1 && [ "$(cat "$AV.src-sha256" 2>/dev/null)" = "$(shasum -a 256 "$KIT/mcp/kdenlive-pro/apple/main.swift" | awk '{print $1}')" ]; then ok "apple-vision already built"
-elif ! command -v swiftc >/dev/null 2>&1 || ! xcrun --show-sdk-path >/dev/null 2>&1; then warn "needs Xcode command line tools (xcode-select --install); free analysis tools stay off, 10x repair retries"
+elif ! command -v swiftc >/dev/null 2>&1 || ! xcrun --show-sdk-path >/dev/null 2>&1; then
+  if [ -x "$AV" ] && "$AV" avail >/dev/null 2>&1; then warn "apple-vision is older than this kit and Xcode command line tools are missing (xcode-select --install): the current helper stays in use, only tracking needs the rebuild"
+  else warn "needs Xcode command line tools (xcode-select --install); free analysis tools stay off, 10x repair retries"; fi
 elif [ "$DRY" = 1 ]; then ok "would compile apple/main.swift"
 else
   # rebuilt when the kit's main.swift changes (new commands such as `track`), tracked by the source hash kept beside the binary

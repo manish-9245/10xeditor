@@ -1,8 +1,8 @@
 """track_points and tracked_caption (issue #10).
 
 On Linux (or a Mac without the helper) a stand-in apple-vision prints a known face path, so the Python side, the keyframes and the
-melt render are checked: the caption must follow the point. With REAL_APPLE_VISION=/path/to/apple-vision and TRACK_CLIP=<video with a
-visible hand> the real helper is used for the hand coverage check instead.
+melt render are checked: the caption must follow the point, and a second call reuses the saved track. The real helper (hand, body
+and face on real photos) is checked on a Mac by bench/tracking_check.py, outside this test.
 Run: python tests/test_tracking.py
 """
 import json
@@ -87,6 +87,11 @@ try:
     ok(tp["frames"] == 40 and tp["found"] == 37 and tp["coverage"] == 0.925, f"coverage counted: {tp['frames']} {tp['found']} {tp['coverage']}")
     ok(tp["anchor"][0][1] == 0.3 and tp["anchor"][10][1] is None, "anchor is the face centre, null where nothing was found")
     ok(Path(tp["file"]).exists() and "track" not in tp, "full track saved to a file, not returned by default")
+    fake("old")   # a second call with the same settings reuses the saved track and does not run the helper
+    ok(s.track_points("trk", va, "face", fps=10)["anchor"] == tp["anchor"], "saved track reused")
+    os.utime(vid, (1, 1))   # the source changed: the helper runs again
+    raises(s.track_points, "trk", va, "face", fps=10, contains="predates tracking")
+    fake("new")
     # a hand half out of frame: thumb and index tips hidden, other joints found -> the middle of the joints found
     ok(s._anchor("hand", {"thumb_tip": [0.5, 0.1, 0.7], "index_tip": [0.6, 0.2, 0.8]}) == [0.55, 0.15], "hand anchor between the two tips")
     ok(s._anchor("hand", {"thumb_ip": [0.58, 0.06, 0.4], "index_mcp": [0.6, 0.0, 0.3]}) == [0.59, 0.03], "partial hand falls back to the middle")

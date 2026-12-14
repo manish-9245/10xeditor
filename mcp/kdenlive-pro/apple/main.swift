@@ -181,7 +181,7 @@ func trackPoints(path: String, kind: String, fps: Double, start: Double, dur: Do
         switch kind {
         case "hand":
             let rq = VNDetectHumanHandPoseRequest(); rq.maximumHandCount = 2
-            try? h.perform([rq])
+            do { try h.perform([rq]) } catch { fail("vision tracking failed at \(t)s: \(error.localizedDescription)") }
             let obs = rq.results ?? []; n = obs.count
             var best = -1.0
             for o in obs {
@@ -192,7 +192,7 @@ func trackPoints(path: String, kind: String, fps: Double, start: Double, dur: Do
             }
         case "body":
             let rq = VNDetectHumanBodyPoseRequest()
-            try? h.perform([rq])
+            do { try h.perform([rq]) } catch { fail("vision tracking failed at \(t)s: \(error.localizedDescription)") }
             let obs = rq.results ?? []; n = obs.count
             var best = -1.0
             for o in obs {
@@ -203,9 +203,10 @@ func trackPoints(path: String, kind: String, fps: Double, start: Double, dur: Do
             }
         default:
             let rq = VNDetectFaceRectanglesRequest()
-            try? h.perform([rq])
+            do { try h.perform([rq]) } catch { fail("vision tracking failed at \(t)s: \(error.localizedDescription)") }
             let obs = rq.results ?? []; n = obs.count
-            if let o = obs.max(by: { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height }) {
+            // the most confident face; the larger box only breaks a tie
+            if let o = obs.max(by: { $0.confidence == $1.confidence ? $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height : $0.confidence < $1.confidence }) {
                 let b = o.boundingBox
                 pts["center"] = [r3(b.midX), r3(1 - b.midY), r3(CGFloat(o.confidence))]
                 pts["box"] = box(b)
