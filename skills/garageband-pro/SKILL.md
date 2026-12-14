@@ -32,3 +32,6 @@ After every render: `analyze_audio` -> tempo/key must equal what you composed (t
 - Mix levels (CC volume): drums 100-110, bass ~100, chords 80-90, pad 55-65, lead 90. Reverb send: pad high (70), lead 40, bass low (10).
 - Loudness: -14 LUFS social/YouTube, -16 podcast/background-under-voice (video music), -9 club.
 - Don't claim it "sounds good": say what you measured and what you changed.
+
+## Verified in the real GarageBand window
+MIDI import was checked visually: all tracks arrive with distinct instruments (SoCal drums, fingerstyle bass, electric piano, analog pad, vibraphone), the key (A minor) is read from the file, notes show in Piano Roll and Score. **Tempo is not adopted**: GarageBand keeps the open project's tempo (78 shown for a 100 BPM file). After `gb_import`, tell the user to set the tempo display to the song's bpm, or use `render_audio`/`render_stems` (fluidsynth, exact tempo) for anything that must match a video. Menu control works through the computer-use `app_menu` tool without extra Accessibility setup; the AppleScript `gb_menu`/`gb_key` tools still need Accessibility.

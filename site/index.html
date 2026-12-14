@@ -531,7 +531,7 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
    <li>GarageBand menu automation (needs macOS Accessibility permission). Opening MIDI works.</li>
    <li>Music quality is measured, not judged by ear</li>
    <li>Idea→video and explainer flows have not run as one chain</li>
-   <li>Titles are text overlays, not Kdenlive's Titler. Source clips that are low-res stay soft.</li>
+   <li>Titles can now be real Kdenlive Titler clips (<code>titler=True</code>); the fast default is still filter text. Low-res source clips stay soft: lanczos upscaling only, no AI upscaler installed.</li><li>Pro transitions (whip, punch, glitch) are checked on frames; the other seven styles (spin, flash, shake, blur_pull, three more whips) are built but not yet looked at. Opened in the Kdenlive window: exports load; the effect ids Kdenlive didn't know were fixed. GarageBand: MIDI import verified in the real window, tempo is not adopted from the file.</li>
   </ul></div>
  </div>
 </div></section>

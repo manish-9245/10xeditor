@@ -1034,6 +1034,10 @@ def score_for_video(name: str, duration_s: float, mood: str = "upbeat", genre: s
     gen = genre or M.get(mood, ("pop", None))[0]
     bpm = GENRES[gen]["bpm"]
     s_name = safe(name)
+    k = 1
+    while (sdir(s_name) / "song.json").exists():   # re-scoring the same video: never fail on a used name
+        k += 1
+        s_name = safe(f"{name}_{k}")
     generate_song(s_name, gen, key, bpm, "short", duration_s=duration_s - 1.5)
     res = {"song": s_name, "genre": gen}
     if render:
@@ -1102,7 +1106,11 @@ def gb_open(path: str) -> dict:
     r = run(["open", "-a", "GarageBand", str(p)])
     if r.returncode:
         raise RuntimeError(r.stderr[:300])
-    return {"opened": str(p)}
+    out = {"opened": str(p)}
+    if p.suffix.lower() in (".mid", ".midi"):
+        out["tempo_note"] = ("Verified in the GarageBand window: notes, key and instruments import correctly, but GarageBand keeps the OPEN project's tempo "
+                             "(it showed 78 for a 100 BPM file). Check the tempo display and set it to the song's bpm, or the music plays too slow/fast.")
+    return out
 
 
 @mcp.tool()
@@ -1113,7 +1121,10 @@ def gb_import(song: str, open_app: bool = True) -> dict:
     f = export_midi(song)["file"]
     if open_app:
         gb_open(f)
-    return {"file": f, "opened": open_app}
+    r = {"file": f, "opened": open_app}
+    if open_app:
+        r["tempo_note"] = "GarageBand may keep its open project's tempo instead of the MIDI's: set the tempo display to the song's bpm (song_info)."
+    return r
 
 
 def _keystroke(key: str, mods: list[str]) -> str:

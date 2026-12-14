@@ -178,7 +178,14 @@ def build_xml(p: dict, render: bool = False) -> str:
         for c in sorted(t["clips"], key=lambda c: c["start"]):
             if c["start"] > cur:
                 tl.append(f'    <blank length="{c["start"] - cur}"/>\n')
-            if c.get("text"):
+            if c.get("text") and c["text"].get("titler"):
+                pid = f"txt_{c['id']}"
+                out.append(f'  <producer id="{pid}" in="0" out="{c["dur"] - 1}">\n'
+                           f'    <property name="mlt_service">kdenlivetitle</property>\n    <property name="xmldata">{escape(_titler_xml(p, c["text"], c["dur"]))}</property>\n'
+                           f'    <property name="length">{c["dur"]}</property>\n    <property name="kdenlive:clipname">{escape(c["text"]["text"][:40])}</property>\n'
+                           f'    <property name="kdenlive:id">{900 + int(c["id"][1:])}</property>\n    <property name="kdenlive:clip_type">2</property>\n  </producer>\n')
+                src_in = 0
+            elif c.get("text"):
                 pid = f"txt_{c['id']}"
                 out.append(f'  <producer id="{pid}" in="0" out="{c["dur"] - 1}">\n'
                            f'    <property name="mlt_service">color</property>\n    <property name="resource">0x00000000</property>\n'
@@ -199,7 +206,7 @@ def build_xml(p: dict, render: bool = False) -> str:
                                f'    <property name="warp_resource">{escape(a["path"])}</property>\n    <property name="length">{wl}</property>\n'
                                f'    <property name="kdenlive:clipname">{escape(a["name"])}</property>\n  </producer>\n')
             tl.append(f'    <entry producer="{pid}" in="{src_in}" out="{src_in + c["dur"] - 1}">\n')
-            if c.get("text"):
+            if c.get("text") and not c["text"].get("titler"):
                 x = c["text"]
                 tl.append(filt_xml({"service": "dynamictext", "kid": "dynamictext", "params": {
                     "argument": x["text"], "family": x.get("family", "Sans"), "size": x["size"], "fgcolour": x["color"], "bgcolour": x.get("bg", "0x00000000"),
@@ -350,15 +357,33 @@ def add_clip(project: str, asset: str, track: str = "V1", start_s: float | None 
     return {"clips": ids, "start_s": secs(p, st), "dur_s": secs(p, d)}
 
 
+def _titler_xml(p: dict, x: dict, dur: int) -> str:
+    """Kdenlive Titler document (editable in the Kdenlive window). Geometry '5%/62%:90%x16%' -> pixels; the text is auto-sized to fit its box width."""
+    W, H = p["width"], p["height"]
+    m = re.match(r"([\d.]+)%/([\d.]+)%:([\d.]+)%x([\d.]+)%", x["geometry"])
+    gx, gy, gw, gh = (float(v) for v in m.groups()) if m else (5, 62, 90, 16)
+    bw, bx, by = W * gw / 100, W * gx / 100, H * gy / 100
+    size = x["size"]
+    longest = max((len(l) for l in x["text"].split("\n")), default=1)
+    size = int(min(size, bw / max(1, longest) / 0.66))   # bold sans is ~0.66 em wide per character
+    col = lambda h: ",".join(str(int(h.lstrip("#")[i:i + 2], 16)) for i in (0, 2, 4)) + ",255"
+    return (f'<kdenlivetitle width="{W}" height="{H}" out="{dur - 1}"><item type="QGraphicsTextItem" z-index="0"><position x="{bx:.0f}" y="{by:.0f}">'
+            f'<transform>1,0,0,0,1,0,0,0,1</transform></position><content line-spacing="0" shadow="0;#64000000;3;3;3" font-underline="0" box-width="{bw:.0f}" '
+            f'font="{x.get("family", "Helvetica")}" letter-spacing="0" font-pixel-size="{size}" font-italic="0" typewriter="0;2;1;0;0" alignment="4" '
+            f'font-weight="{x.get("weight", 700)}" font-color="{col(x["color"])}" font-outline-color="{col(x.get("olcolour", "#000000"))}" '
+            f'font-outline="{x.get("outline", 0)}">{escape(x["text"])}</content></item><startviewport rect="0,0,{W},{H}"/><endviewport rect="0,0,{W},{H}"/>'
+            f'<background color="0,0,0,0"/></kdenlivetitle>')
+
+
 @mcp.tool()
 def add_text(project: str, text: str, start_s: float, dur_s: float, track: str = "V2", size: int = 72, color: str = "#ffffff",
              geometry: str = "0%/70%:100%x20%", outline_px: int = 0, outline_color: str = "#000000", weight: int = 700, font: str = "Helvetica Neue",
-             bg: str = "0x00000000") -> dict:
-    """Overlay a text title (MLT dynamictext). geometry is x/y:WxH in %; default = lower third, centered.
+             bg: str = "0x00000000", titler: bool = False) -> dict:
+    """Overlay a text title (MLT dynamictext), or with titler=True a real Kdenlive Titler clip (editable by double-click in the Kdenlive window). geometry is x/y:WxH in %; default = lower third, centered.
     outline_px (e.g. 4) + outline_color make captions readable on any footage; weight 100-1000; font = any installed font family."""
     p = load(project)
     c = place(p, ensure_track(p, track), {"text": {"text": text, "size": size, "color": color, "geometry": geometry, "outline": outline_px,
-                                                    "olcolour": outline_color, "weight": weight, "family": font, "bg": bg},
+                                                    "olcolour": outline_color, "weight": weight, "family": font, "bg": bg, "titler": titler},
                                            "start": frames(p, start_s), "dur": max(1, frames(p, dur_s)), "filters": []})
     save(p)
     return {"clip": c["id"]}
@@ -527,21 +552,21 @@ def cut_fx(project: str, clip_a: str, clip_b: str, kind: str = "whip_left", dur_
     elif kind in ("punch", "flash"):
         fa.append(_affine(f"{ex}={R(1)};{last}={R(1.32)}"))
         fb.append(_affine(f"0={R(1.32)};{h}={R(1)}"))
-        fa.append({"service": "avfilter.gblur", "kid": "gblur", "params": {"av.sigma": f"{ex}=0;{last}=22"}})
-        fb.append({"service": "avfilter.gblur", "kid": "gblur", "params": {"av.sigma": f"0=22;{h}=0"}})
+        fa.append({"service": "avfilter.gblur", "kid": "avfilter.gblur", "params": {"av.sigma": f"{ex}=0;{last}=22"}})
+        fb.append({"service": "avfilter.gblur", "kid": "avfilter.gblur", "params": {"av.sigma": f"0=22;{h}=0"}})
     elif kind == "spin":
         fa.append(_affine(f"{ex}={R(1)};{last}={R(1.7)}", rotate_kf=f"{ex}=0;{last}=-20"))
         fb.append(_affine(f"0={R(1.7)};{h}={R(1)}", rotate_kf=f"0=20;{h}=0"))
-        fa.append({"service": "avfilter.gblur", "kid": "gblur", "params": {"av.sigma": f"{ex}=0;{last}=18"}})
-        fb.append({"service": "avfilter.gblur", "kid": "gblur", "params": {"av.sigma": f"0=18;{h}=0"}})
+        fa.append({"service": "avfilter.gblur", "kid": "avfilter.gblur", "params": {"av.sigma": f"{ex}=0;{last}=18"}})
+        fb.append({"service": "avfilter.gblur", "kid": "avfilter.gblur", "params": {"av.sigma": f"0=18;{h}=0"}})
     elif kind == "mosaic":
-        fa.append({"service": "frei0r.pixeliz0r", "kid": "pixelize", "params": {"0": f"{ex}=0.002;{last}=0.2", "1": f"{ex}=0.002;{last}=0.2"}})
-        fb.append({"service": "frei0r.pixeliz0r", "kid": "pixelize", "params": {"0": f"0=0.2;{h}=0.002", "1": f"0=0.2;{h}=0.002"}})
+        fa.append({"service": "frei0r.pixeliz0r", "kid": "frei0r.pixeliz0r", "params": {"0": f"{ex}=0.002;{last}=0.2", "1": f"{ex}=0.002;{last}=0.2"}})
+        fb.append({"service": "frei0r.pixeliz0r", "kid": "frei0r.pixeliz0r", "params": {"0": f"0=0.2;{h}=0.002", "1": f"0=0.2;{h}=0.002"}})
     elif kind == "glitch":
-        fa.append({"service": "frei0r.rgbsplit0r", "kid": "rgbsplit", "params": {"0": f"{ex}=0.5;{ex + 1}=0.72;{last}=0.72", "1": f"{ex}=0.5;{ex + 1}=0.3;{last}=0.3"}})
-        fa.append({"service": "frei0r.glitch0r", "kid": "glitch", "params": {"0": f"{ex}=0;{ex + 1}=0.95;{last}=0.95", "1": "0.35", "2": "0.8"}})
-        fb.append({"service": "frei0r.rgbsplit0r", "kid": "rgbsplit", "params": {"0": f"0=0.72;{h}=0.5", "1": f"0=0.3;{h}=0.5"}})
-        fb.append({"service": "frei0r.glitch0r", "kid": "glitch", "params": {"0": f"0=0.95;{h}=0", "1": "0.35", "2": "0.8"}})
+        fa.append({"service": "frei0r.rgbsplit0r", "kid": "frei0r.rgbsplit0r", "params": {"0": f"{ex}=0.5;{ex + 1}=0.72;{last}=0.72", "1": f"{ex}=0.5;{ex + 1}=0.3;{last}=0.3"}})
+        fa.append({"service": "frei0r.glitch0r", "kid": "frei0r.glitch0r", "params": {"0": f"{ex}=0;{ex + 1}=0.95;{last}=0.95", "1": "0.35", "2": "0.8"}})
+        fb.append({"service": "frei0r.rgbsplit0r", "kid": "frei0r.rgbsplit0r", "params": {"0": f"0=0.72;{h}=0.5", "1": f"0=0.3;{h}=0.5"}})
+        fb.append({"service": "frei0r.glitch0r", "kid": "frei0r.glitch0r", "params": {"0": f"0=0.95;{h}=0", "1": "0.35", "2": "0.8"}})
     a["filters"] += fa
     b["filters"] += fb
     save(p)
@@ -560,7 +585,7 @@ def flash(project: str, at_s: float, dur_s: float = 0.25, color: str = "#ffffff"
     st = max(0, frames(p, at_s) - d // 2)
     t = _free_track(p, st, d, base=30)
     c = place(p, t, {"asset": aid, "in": 0, "dur": d, "start": st, "filters": [_affine(_rect(W, H, 0, 0, W, H), distort=1),
-                                                                 {"service": "brightness", "kid": "flash_alpha", "params": {"alpha": f"0=0;{max(1, d // 3)}={peak};{d - 1}=0"}}]})
+                                                                 {"service": "brightness", "kid": "brightness", "params": {"alpha": f"0=0;{max(1, d // 3)}={peak};{d - 1}=0"}}]})
     save(p)
     return {"clip": c["id"], "track": t["name"]}
 
@@ -681,7 +706,7 @@ def _light_clip(project: str, aid: str, at_s: float, dur_s: float, rect_kf, alph
     t = _free_track(p, st, d, base=base)
     kf = alpha_kf.replace("{d}", str(d - 1)).replace("{h}", str(max(1, d // 3)))
     c = place(p, t, {"asset": aid, "in": 0, "dur": d, "start": st,
-                     "filters": [_affine(rect_kf(d), distort=1), {"service": "brightness", "kid": "light_alpha", "params": {"alpha": kf}}]})
+                     "filters": [_affine(rect_kf(d), distort=1), {"service": "brightness", "kid": "brightness", "params": {"alpha": kf}}]})
     save(p)
     return c["id"]
 
@@ -696,7 +721,7 @@ def _dim(project: str, start_s: float, dur_s: float, amount: float) -> None:
     d, st = max(6, frames(p, dur_s)), max(0, frames(p, start_s))
     t = _free_track(p, st, d, base=22)
     place(p, t, {"asset": aid, "in": 0, "dur": d, "start": st, "filters": [_affine(_rect(W, H, 0, 0, W, H), distort=1),
-          {"service": "brightness", "kid": "dim_alpha", "params": {"alpha": f"0=0;4={amount};{max(5, d - 6)}={amount};{d - 1}=0"}}]})
+          {"service": "brightness", "kid": "brightness", "params": {"alpha": f"0=0;4={amount};{max(5, d - 6)}={amount};{d - 1}=0"}}]})
     save(p)
 
 
@@ -1688,7 +1713,7 @@ def chroma_key(project: str, clip: str, color: str = "0x00ff00", variance: float
     _, c = find_clip(p, clip)
     # melt's `chroma` and avfilter.colorkey both stay opaque inside a project render; frei0r.bluescreen0r keys correctly (verified)
     hexc = "#" + color.replace("0x", "").replace("#", "").lower()[:6].zfill(6)
-    c["filters"].append({"service": "frei0r.bluescreen0r", "kid": "bluescreen0r", "params": {"0": hexc, "1": variance}})
+    c["filters"].append({"service": "frei0r.bluescreen0r", "kid": "frei0r.bluescreen0r", "params": {"0": hexc, "1": variance}})
     save(p)
     return {"clip": clip}
 
@@ -1752,6 +1777,9 @@ def add_captions(project: str, words: list[dict], style: str = "pop", words_per_
     ws = [w for w in words if w.get("w")]
     if not ws:
         raise ValueError("no words")
+    if track == "V3":   # default: put captions above every video track in use (transitions/overlays also use V2, V3, ...), never collide
+        used = [int(t["name"][1:]) for t in p["tracks"] if t["kind"] == "video" and t["clips"]]
+        track = f"V{max([3] + [u + 1 for u in used])}"
     groups: list[list[dict]] = []
     if style == "word":
         groups = [[w] for w in ws]
@@ -1770,14 +1798,20 @@ def add_captions(project: str, words: list[dict], style: str = "pop", words_per_
         raise ValueError("style: pop | word | line")
     n = 0
     geo = f"5%/{y_pct}%:90%x16%"
+    fps = max(1, frames(p, 1.0))
+    prev_end = 0   # snap to whole frames and never overlap the previous caption (independent rounding made clips overlap by 1 frame)
     for gi, g in enumerate(groups):
         s = offset_s + g[0]["s"]
         e = offset_s + (groups[gi + 1][0]["s"] if gi + 1 < len(groups) and groups[gi + 1][0]["s"] - g[-1]["e"] < 0.4 else g[-1]["e"])
         txt = " ".join(w["w"] for w in g)
         if style != "line":
             txt = txt.upper()
-        if e - s < 0.08:
+        f0 = max(round(s * fps), prev_end)
+        f1 = round(e * fps)
+        if f1 - f0 < 2:
             continue
+        prev_end = f1
+        s, e = f0 / fps, f1 / fps
         add_text(project, txt, s, e - s, track=track, size=size if style != "word" else int(size * 1.25), color=highlight_color if style == "word" else color,
                  geometry=geo, outline_px=max(4, size // 9), outline_color=outline_color, weight=900)
         n += 1
@@ -2219,6 +2253,98 @@ def _ec_preset(project, kind, at_s, dur_s, params, dim=0.0, name=None):
     if dim > 0:
         _dim(project, at_s, dur_s, dim)
     return {"clip": cid, "asset": aid, "file": str(f), "at_s": at_s, "dur_s": dur_s}
+
+
+_EC_TRANS_JSX = r"""
+// Pro transition on a single window clip (the rendered timeline around the cut). Intensity a(t) peaks exactly on the cut so the hard cut is hidden at full motion blur.
+var comp=app.project.items.addComp("G",W,H,1,DUR,FPS);
+var bk=comp.layers.addSolid([0,0,0],"bk",W,H,1);
+var L=comp.layers.add(app.project.importFile(new ImportOptions(new File(P.win))));L.name="win";
+var T=L.property("Transform"),pos=T.property("Position"),sc=T.property("Scale"),rot=T.property("Rotation");
+var B=pos.value,M=DUR/2,N=Math.max(6,Math.round(DUR*FPS)),K=P.intensity,ST=P.style;
+function a(t){var u=t<M?t/M:(DUR-t)/M;return Math.pow(Math.max(0,Math.min(1,u)),2.2);}   // 0 -> 1 on the cut -> 0
+function sg(t){return t<M?-1:1;}
+function rnd(i,k){var x=Math.sin(i*12.9898+k*78.233)*43758.5453;return x-Math.floor(x);}
+function key(prop,fn){for(var i=0;i<=N;i++){var t=DUR*i/N;prop.setValueAtTime(t,fn(t,i));}}
+var dirs={"left":[1,0],"right":[-1,0],"up":[0,1],"down":[0,-1]};
+if(ST.indexOf("whip")==0){
+  var d=dirs[ST.split("_")[1]]||dirs.left,S=(d[0]?W:H)*0.42*K;
+  key(pos,function(t){var o=-sg(t)*S*a(t);return [B[0]+d[0]*o,B[1]+d[1]*o];});
+  key(sc,function(t){var v=100+26*K*a(t);return [v,v];});
+  var mb=ecFx(L,"ADBE Motion Blur");mb.property(1).setValue(d[0]?0:90);key(mb.property(2),function(t){return 220*K*a(t);});
+}else if(ST=="punch"){
+  key(sc,function(t){var v=100+60*K*a(t);return [v,v];});
+  var rb=ecFx(L,"ADBE Radial Blur");rb.property(2).setValue([W/2,H/2]);rb.property(3).setValue(2);key(rb.property(1),function(t){return 55*K*a(t);});
+  var g=ecFx(L,"ADBE Glo2");g.property(2).setValue(55);g.property(3).setValue(30);key(g.property(4),function(t){return 0.2+1.6*K*a(t);});
+}else if(ST=="spin"){
+  key(rot,function(t){return sg(t)*-110*K*a(t);});
+  key(sc,function(t){var v=100+75*K*a(t);return [v,v];});
+  var rb2=ecFx(L,"ADBE Radial Blur");rb2.property(2).setValue([W/2,H/2]);rb2.property(3).setValue(1);key(rb2.property(1),function(t){return 40*K*a(t);});
+}else if(ST=="glitch"){
+  var td=ecFx(L,"ADBE Turbulent Displace");td.property(3).setValue(60);
+  key(td.property(2),function(t,i){return (220*K*a(t))*(0.5+rnd(i,1));});key(td.property(4),function(t,i){return [rnd(i,2)*800,rnd(i,3)*800];});
+  var hs=ecFx(L,"ADBE HUE SATURATION");key(hs.property(2),function(t,i){return a(t)>0.2?(rnd(i,4)-0.5)*220*K:0;});
+  key(pos,function(t,i){var q=a(t)>0.2?1:0;return [B[0]+(rnd(i,5)-0.5)*90*K*q,B[1]+(rnd(i,6)-0.5)*40*K*q];});
+  key(sc,function(t){var v=100+12*K*a(t);return [v,v];});
+  var bc=ecFx(L,"ADBE Brightness & Contrast 2");key(bc.property(1),function(t,i){return a(t)>0.6&&rnd(i,7)>0.5?70*K:0;});
+}else if(ST=="flash"){
+  var bc2=ecFx(L,"ADBE Brightness & Contrast 2");key(bc2.property(1),function(t){return 150*K*a(t);});key(bc2.property(2),function(t){return -60*a(t);});
+  var g2=ecFx(L,"ADBE Glo2");g2.property(2).setValue(40);g2.property(3).setValue(60);key(g2.property(4),function(t){return 3*K*a(t);});
+  key(sc,function(t){var v=100+10*K*a(t);return [v,v];});
+}else if(ST=="shake"){
+  key(pos,function(t,i){var o=a(t)*70*K;return [B[0]+(rnd(i,8)-0.5)*2*o,B[1]+(rnd(i,9)-0.5)*2*o];});
+  key(rot,function(t,i){return (rnd(i,10)-0.5)*14*K*a(t);});
+  key(sc,function(t){var v=100+22*K*a(t);return [v,v];});
+  var mb2=ecFx(L,"ADBE Motion Blur");mb2.property(1).setValue(35);key(mb2.property(2),function(t){return 120*K*a(t);});
+}else if(ST=="blur_pull"){
+  var gb=ecFx(L,"ADBE Gaussian Blur 2");key(gb.property(1),function(t){return 90*K*a(t);});
+  key(sc,function(t){var v=100+14*K*a(t);return [v,v];});
+  var bc3=ecFx(L,"ADBE Brightness & Contrast 2");key(bc3.property(1),function(t){return 35*K*a(t);});
+}else{throw "unknown style "+ST;}
+ecSave();
+"""
+_EC_TRANS_STYLES = ["whip_left", "whip_right", "whip_up", "whip_down", "punch", "spin", "glitch", "flash", "shake", "blur_pull"]
+
+
+def _ec_transitions(project: str, items: list[dict]) -> list[dict]:
+    """items: [{at_s, style, dur_s, intensity}]. Renders the timeline once, cuts a window around each cut, runs EffectCraft on it, places the result over the cut."""
+    p = load(project)
+    for it in items:
+        if it.get("style", "whip_left") not in _EC_TRANS_STYLES:
+            raise ValueError(f"style must be one of {_EC_TRANS_STYLES}")
+    base = render(project)["file"]
+    total = probe(base)["dur"]
+    d = pdir(project) / "ec"
+    d.mkdir(exist_ok=True)
+    out = []
+    for i, it in enumerate(items):
+        du = max(0.2, min(float(it.get("dur_s", 0.4)), 1.5))
+        at = float(it["at_s"])
+        st = min(max(0.0, at - du / 2), max(0.0, total - du))
+        win = d / f"win_{uuid.uuid4().hex[:6]}.mp4"
+        r = run([exe("ffmpeg"), "-y", "-v", "error", "-ss", f"{st:.3f}", "-t", f"{du:.3f}", "-i", base, "-an", "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", str(win)], 120)
+        if r.returncode != 0 or not win.exists():
+            raise RuntimeError("window cut failed: " + r.stderr[-300:])
+        aid, f = _ec_render(project, _EC_TRANS_JSX, {"win": str(win), "style": it.get("style", "whip_left"), "intensity": float(it.get("intensity", 1.0))}, du, name="tr_" + it.get("style", "whip_left"))
+        cid = _ec_place(project, aid, st, du)
+        out.append({"clip": cid, "style": it.get("style", "whip_left"), "at_s": round(st + du / 2, 3), "dur_s": du})
+    return out
+
+
+@mcp.tool()
+def ec_transition(project: str, at_s: float, style: str = "whip_left", dur_s: float = 0.4, intensity: float = 1.0) -> dict:
+    """Pro transition ON A CUT at at_s (the cut time on the timeline). The picture around the cut is run through After-Effects-style
+    motion: style = whip_left|whip_right|whip_up|whip_down (slide + heavy motion blur) | punch (zoom + radial blur + glow) | spin | glitch (displace + hue flicker + shake)
+    | flash (white-hot burn) | shake (camera hit) | blur_pull (defocus). The effect peaks exactly on the cut so the cut is hidden at full blur.
+    Everything is real footage (no frozen frames). Hard cuts first, then transitions on story turns only, a different style each time. intensity 0.5-1.5."""
+    return _ec_transitions(project, [{"at_s": at_s, "style": style, "dur_s": dur_s, "intensity": intensity}])[0]
+
+
+@mcp.tool()
+def ec_transitions(project: str, cuts: list[dict]) -> list[dict]:
+    """Many transitions in one pass (renders the timeline once). cuts = [{at_s, style, dur_s?, intensity?}, ...]. See ec_transition for the styles."""
+    return _ec_transitions(project, cuts)
+
 
 
 _MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".mp3", ".wav", ".m4a", ".aac", ".flac", ".jpg", ".jpeg", ".png", ".webp", ".heic"}
