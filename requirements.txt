@@ -1,3 +1,4 @@
 mcp>=1.2,<2
 numpy
 yt-dlp
+gdown>=6

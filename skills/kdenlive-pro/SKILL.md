@@ -41,6 +41,9 @@ Tracks: V1,V2.. video; A1,A2.. audio (A1 = clip audio, A2 = music, A3 = sfx). A 
 - Keys live in `~/.kdenlive-pro/keys.env` (persistent). Never ask for keys in chat; if one is missing tell the user to run `10x key NAME=value` in a terminal and restart the session.
 - Don't use copyrighted music from the user's samples without telling them it may trigger claims on upload.
 
+### Google Drive (public links only)
+`drive_download(project, url)` pulls a file or whole folder from a PUBLIC `drive.google.com` link ("Anyone with the link") into the project and adds every video/audio/image to the media bin; then edit as usual (`recreate_edit`, `add_clip`, ...). There is no sign-in: if it fails, tell the user to set sharing to "Anyone with the link: Viewer" or download the files themselves. Drive's own daily quota can also block very popular files. Never ask for credentials.
+
 ## D. Effects and animations
 Read `~/.claude/skills/kdenlive-pro/effects.md` for verified MLT effects (glitch, RGB split, shake, vignette, chroma key, speed, transitions...) and how to use them.
 Animated B-roll/inserts: the animation skills (/graph, /ps2, /sims, /roblox, /vox, /kurzgesagt, /minecraft, /low-poly, /map-route, /breakdown, /dan-koe, /minimalistic-graphics; voiced explainers: /stick-figure, /zach-3d-films) each output a silent 1080x1920 mp4. `ingest` it, then `add_clip` it as a V1 shot or V2 overlay and add music/voice/sfx in this editor.

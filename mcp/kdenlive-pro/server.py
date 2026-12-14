@@ -2222,6 +2222,42 @@ def _ec_preset(project, kind, at_s, dur_s, params, dim=0.0, name=None):
 
 
 @mcp.tool()
+def drive_download(project: str, url: str, ingest_media: bool = True, max_files: int = 50) -> dict:
+    """Download from a PUBLIC Google Drive link ("anyone with the link") - a single file or a whole folder - into the project's media folder and add
+    every video/audio/image to the media bin, ready for add_clip / recreate_edit. Private files are not supported (no sign-in): if the link asks for
+    access, tell the user to set sharing to "Anyone with the link" or to download it themselves. Folders are capped at max_files."""
+    import gdown
+    if not re.match(r"^https://(drive|docs)\.google\.com/", url):
+        raise ValueError("only https://drive.google.com/... links are accepted")
+    p = load(project)
+    out = pdir(project) / "drive" / uuid.uuid4().hex[:6]
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        if "/folders/" in url:
+            got = gdown.download_folder(url=url, output=str(out), quiet=True, use_cookies=False, timeout=60)
+            files = [Path(g) for g in (got or [])][:max_files]
+        else:
+            f = gdown.download(url=url, output=str(out) + "/", quiet=True, use_cookies=False, timeout=60)
+            files = [Path(f)] if f else []
+    except Exception as e:
+        raise RuntimeError("Drive download failed. The link must be public (Anyone with the link: Viewer). " + str(e)[:300])
+    if not files:
+        raise RuntimeError("Nothing downloaded: the link is private, deleted, or over Drive's download quota. Ask the user to make it public.")
+    ok = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".jpg", ".jpeg", ".png", ".webp", ".heic"}
+    res, skipped = [], []
+    for f in files:
+        if ingest_media and f.suffix.lower() in ok:
+            try:
+                res.append({"asset": _ingest(p, str(f)), "file": str(f)})
+            except Exception as e:
+                skipped.append({"file": str(f), "why": str(e)[:100]})
+        else:
+            skipped.append({"file": str(f), "why": "not a media file" if ingest_media else "ingest off"})
+    save(p)
+    return {"downloaded": len(files), "assets": res, "skipped": skipped, "folder": str(out)}
+
+
+@mcp.tool()
 def ec_doctor() -> dict:
     """Check the EffectCraft engine (the After-Effects-style compositor used for lights/flares/motion graphics): path, version, and a tiny test render."""
     ec = _ec_bin()
