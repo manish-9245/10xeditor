@@ -1,0 +1,118 @@
+"""Measurements behind docs/dubbing-design.md. Not part of 10xeditor and not installed by it.
+
+Makes a 20 s English clip (Kokoro voice, so it is free to share), then times each candidate step on this machine:
+speech to text (Whisper), translation to Hindi and Punjabi (NLLB-200 distilled 600M, M2M100 418M), and text to speech
+(Kokoro Hindi voices, MMS-TTS Hindi and Punjabi). Each Hindi or Punjabi voice is transcribed back with Whisper and compared
+with the text it was given (character error rate), as a rough check that the speech is understandable.
+
+  python -m venv v && v/bin/pip install -r requirements.txt && v/bin/python bench.py OUTDIR
+"""
+import json
+import platform
+import sys
+import time
+import unicodedata
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+import torch
+
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "bench-out")
+OUT.mkdir(parents=True, exist_ok=True)
+DEV = "mps" if torch.backends.mps.is_available() else "cpu"
+R = {"machine": f"{platform.platform()} {platform.machine()}", "torch_device": DEV, "steps": []}
+
+SCRIPT = ("Welcome back to the channel. Today I am cooking a simple lentil curry that takes about thirty minutes. "
+          "First, rinse one cup of red lentils and soak them while you chop an onion, two tomatoes and some ginger. "
+          "Heat a spoon of oil, add cumin seeds, and fry the onion until it turns golden brown.")
+
+
+def step(name, fn, **meta):
+    t0 = time.time()
+    out = fn()
+    took = round(time.time() - t0, 2)
+    R["steps"].append({"step": name, "seconds": took, **meta})
+    print(f"{name}: {took}s {meta}", flush=True)
+    return out
+
+
+def cer(ref, hyp):
+    norm = lambda s: "".join(c for c in unicodedata.normalize("NFC", s) if c.isalnum())  # noqa: E731
+    a, b = norm(ref), norm(hyp)
+    d = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        p, d[0] = d[0], i
+        for j, y in enumerate(b, 1):
+            p, d[j] = d[j], min(d[j] + 1, d[j - 1] + 1, p + (x != y))
+    return round(d[-1] / max(len(a), 1), 3)
+
+
+# ---- source clip: English speech from Kokoro
+from kokoro_onnx import Kokoro  # noqa: E402
+kok = Kokoro("kokoro-v1.0.onnx", "voices-v1.0.bin")
+wav, sr = step("tts en kokoro af_heart (make the source clip)", lambda: kok.create(SCRIPT, voice="af_heart", speed=1.0, lang="en-us"))
+sf.write(OUT / "source_en.wav", wav, sr)
+R["source_seconds"] = round(len(wav) / sr, 2)
+
+# ---- speech to text
+import whisper  # noqa: E402
+wm = step("load whisper large-v3-turbo", lambda: whisper.load_model("turbo", device="cpu"))
+src_text = step("asr en whisper turbo", lambda: wm.transcribe(str(OUT / "source_en.wav"), language="en", fp16=False)["text"].strip())
+R["asr_en_text"] = src_text
+R["asr_en_wer_chars"] = cer(SCRIPT.lower(), src_text.lower())
+
+# ---- translation
+from transformers import AutoModelForSeq2SeqLM, AutoTokenizer, M2M100ForConditionalGeneration, M2M100Tokenizer  # noqa: E402
+trans = {}
+nt = AutoTokenizer.from_pretrained("facebook/nllb-200-distilled-600M", src_lang="eng_Latn")
+nm = step("load nllb-200-distilled-600M", lambda: AutoModelForSeq2SeqLM.from_pretrained("facebook/nllb-200-distilled-600M").to(DEV))
+for code, lang in (("hin_Deva", "hi"), ("pan_Guru", "pa")):
+    def go(code=code):
+        x = nt(src_text, return_tensors="pt").to(DEV)
+        y = nm.generate(**x, forced_bos_token_id=nt.convert_tokens_to_ids(code), max_new_tokens=400)
+        return nt.batch_decode(y, skip_special_tokens=True)[0]
+    trans[f"nllb_{lang}"] = step(f"mt en->{lang} nllb-600M", go)
+mt = M2M100Tokenizer.from_pretrained("facebook/m2m100_418M")
+mm = step("load m2m100_418M", lambda: M2M100ForConditionalGeneration.from_pretrained("facebook/m2m100_418M").to(DEV))
+mt.src_lang = "en"
+for lang in ("hi", "pa"):
+    def go(lang=lang):
+        x = mt(src_text, return_tensors="pt").to(DEV)
+        return mt.batch_decode(mm.generate(**x, forced_bos_token_id=mt.get_lang_id(lang), max_new_tokens=400), skip_special_tokens=True)[0]
+    trans[f"m2m_{lang}"] = step(f"mt en->{lang} m2m100-418M", go)
+R["translations"] = trans
+
+# ---- text to speech, then Whisper back to text to check it is understandable
+from transformers import VitsModel  # noqa: E402
+
+
+def back(path, lang, ref):
+    return cer(ref, wm.transcribe(str(path), language=lang, fp16=False)["text"])
+
+
+for voice in ("hf_alpha", "hm_omega"):
+    w, s_ = step(f"tts hi kokoro {voice}", lambda voice=voice: kok.create(trans["nllb_hi"], voice=voice, speed=1.0, lang="hi"))
+    p = OUT / f"hi_kokoro_{voice}.wav"
+    sf.write(p, w, s_)
+    R["steps"][-1].update(audio_seconds=round(len(w) / s_, 2), whisper_back_cer=back(p, "hi", trans["nllb_hi"]))
+for lang, mid in (("hi", "facebook/mms-tts-hin"), ("pa", "facebook/mms-tts-pan")):
+    tok = AutoTokenizer.from_pretrained(mid)
+    vm = VitsModel.from_pretrained(mid)
+    text = trans[f"nllb_{lang}"]
+    if getattr(tok, "is_uroman", False):
+        import uroman as ur
+        text_in = ur.Uroman().romanize_string(text)
+    else:
+        text_in = text
+
+    def go(vm=vm, tok=tok, text_in=text_in):
+        with torch.no_grad():
+            return vm(**tok(text_in, return_tensors="pt")).waveform[0].numpy()
+    w = step(f"tts {lang} {mid}", go)
+    p = OUT / f"{lang}_mms.wav"
+    sf.write(p, w, vm.config.sampling_rate)
+    R["steps"][-1].update(audio_seconds=round(len(w) / vm.config.sampling_rate, 2), whisper_back_cer=back(p, lang, text))
+
+(OUT / "results.json").write_text(json.dumps(R, ensure_ascii=False, indent=1))
+print("RESULTS " + json.dumps(R, ensure_ascii=False))
