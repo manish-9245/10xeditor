@@ -1,0 +1,26 @@
+name: Commercial license request
+description: Ask for a paid license to use 10xeditor for business, client work or anything that earns money
+title: "Commercial license: "
+labels: ["license"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        10xeditor is free for personal and noncommercial use (PolyForm Noncommercial 1.0.0). Business, client work or any use that earns money needs a paid license. Do not post private contact details here; describe the use and I will reply on this issue.
+  - type: input
+    id: org
+    attributes:
+      label: Company or project
+    validations:
+      required: true
+  - type: textarea
+    id: use
+    attributes:
+      label: How you plan to use it
+      description: Videos per month, who the clients are, whether you redistribute it
+    validations:
+      required: true
+  - type: input
+    id: team
+    attributes:
+      label: Team size

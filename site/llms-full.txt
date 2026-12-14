@@ -1,0 +1,195 @@
+# 10xeditor: full reference
+
+Last updated: 2026-12-14. Source: https://github.com/manish-9245/10xeditor. Website: https://10xeditor.buildwithmanish.com/
+
+## What it is
+10xeditor is a toolkit that lets Claude Code edit video and make music on a Mac. It installs two MCP servers and two skills:
+- `kdenlive-pro` MCP server (74 tools) and skill: edits video in a real Kdenlive project and renders with Kdenlive's own melt engine.
+- `garageband-pro` MCP server (50 tools) and skill: composes, mixes and masters music, and opens it in GarageBand.
+- EffectCraft integration (`ec_*` tools): After-Effects-style custom motion graphics, light traces, flares, masked effects and cut transitions, previewed on the user's footage.
+
+## Install
+`curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | bash`
+Discovers Python 3.10-3.13, Kdenlive, fluidsynth, GarageBand and Claude Code; asks before any Homebrew install; verifies a SHA-256 of the downloaded kit. Afterwards `10x doctor` reports what is healthy. Skills only: `npx skills add manish-9245/10xeditor`.
+
+## Workflows
+1. Clone a reel: give a sample video and your clips. `analyze_video` and `reverse_engineer` read cuts, grade and loudness; `recreate_edit` rebuilds it with the same cut points. Tested end to end.
+2. Beat reel from your clips: `detect_beats`, `beat_montage`, `portrait_fit`, hit-cut transitions and EffectCraft light effects. Tested.
+3. Idea to video: script, free stock clips, voiceover, composed music, ducking, captions, render. Run once as a chain.
+4. Explainer: script to voiceover with word-timed captions and motion graphics.
+5. Edit raw footage: `remove_silence`, `trim_clip`, `stabilize`, `grade`, captions, loudness target.
+6. Music first: compose, mix and master a song to the video's length, then `score_for_video`.
+Modes: Autopilot (Claude states a plan and builds) or Directed (Claude asks a few short questions based on `survey_media`, then builds from the answers).
+
+## Media sources (no key needed unless noted)
+YouTube (official API key optional, yt-dlp download), NASA, Wikimedia Commons, Internet Archive, Openverse, ccMixter, Soundza, Imgflip, Reddit memes, Klipy (free key), public Google Drive links. Every download's source and license is logged to `credits.json`.
+
+## kdenlive-pro tools
+- `doctor`: Check that Kdenlive's melt, ffmpeg, ffprobe are found and which stock-media API keys are set.
+- `new_project`: Create an empty project. fps like '30/1' or '30000/1001'. Vertical shorts: width=1080,height=1920.
+- `project_info`: Show assets, tracks and clips (times in seconds).
+- `ingest`: Register a media file (video/audio/image) in the project bin. Returns asset id + probe info.
+- `add_clip`: Place a clip. start_s defaults to end of the track (append). Video clips get linked audio on audio_track
+- `add_text`: Overlay a text title (MLT dynamictext), or with titler=True a real Kdenlive Titler clip (editable by double-click in the Kdenlive window). geometry is x/y:WxH in %; default = lower third, centered.
+- `add_title`: Designed titles (not just plain text). style: lower_third (name plate + accent subtitle bar, slides in/out) | card (centred accent-colour band with
+- `stabilize`: Steady a shaky handheld clip (vidstab, two passes: analyses the clip first, then applies). smoothing = frames of low-pass (bigger = smoother
+- `portrait_fit`: Make landscape (or any-shaped) video/photo fit a vertical frame WITHOUT cropping anyone out: the whole picture sits at full width over a blurred,
+- `cut_fx`: Hit-cut transition between two clips that touch on the same track (A ends exactly where B starts, so the cut stays ON the beat). Effects run on
+- `flash`: White (or coloured) flash frame centred on at_s: opacity ramps up to the hit and falls away. Lay it on a cut for impact.
+- `progress_bar`: Thin line that grows across the bottom of the frame over dur_s (the short-form 'progress' look, a quiet motion graphic that ties the whole reel together).
+- `kinetic_title`: Big stacked title whose lines pop in one after another (scale overshoot + fade), with an accent underline that wipes in and out. Each line is its own
+- `lens_flare`: Cinematic lens flare at a spot on the frame (x_pct/y_pct = % of frame): a hot glow that blooms and fades, a long anamorphic streak that
+- `light_sweep`: A bright slanted band of light that sweeps across the whole frame (the 'shine passes over the paint/logo' hit). direction: right | left.
+- `light_leak`: Warm film light-leak: a huge soft glow that drifts in from a frame edge (left | right | top | bottom | corner) and burns out. Lay on cuts for a filmic feel.
+- `light_trace`: After-Effects-style light trace on a car's light bar / DRL / headlights: a glowing neon line DRAWS ON from x0 to x1 (hot white core + coloured bloom),
+- `add_filter`: Attach any MLT filter to a clip (e.g. service='avfilter.eq', params={'av.brightness':0.05}; 'volume' {'gain':0.5};
+- `grade`: Color-adjust one clip or all video clips. brightness -1..1 (0 = none), contrast/saturation multipliers (1 = none).
+- `fade`: Fade a clip in/out (video to black via brightness, audio via volume).
+- `split_clip`: Split a clip (and its linked audio/video) at a timeline time.
+- `remove_clip`: Delete a clip and its linked partner; ripple closes the gap on every track.
+- `set_target_loudness`: Integrated loudness (LUFS) the render will be normalised to, e.g. -14 for social, -16 podcasts. None disables.
+- `export_kdenlive`: Write <project>.kdenlive (editable in the Kdenlive GUI). open_app=True launches Kdenlive on it (macOS).
+- `render`: Render to MP4 (H.264/AAC) with melt. Honors set_target_loudness. Optional start_s/end_s render a section. draft=True = fast half-size preview (use while iterating, final render without it).
+- `extract_frame`: Save one PNG frame from any video (use it to eyeball a render, then Read the PNG).
+- `analyze_video`: Study a (sample) video: duration, size, fps, shot cut times, pacing (cuts/min), average brightness & saturation,
+- `recreate_edit`: Make a NEW project that edits `footage` the way `sample` is edited: same frame size/fps, same cut rhythm (every shot of
+- `sfx_on_cuts`: Drop a sound effect (asset id or file path) on every Nth cut of the V1 video track (whoosh/hit on cuts).
+- `search_media`: Search free media. kind: video | music | sfx | image | meme (templates, GIFs/mp4 reaction clips; for memeapi the query is a subreddit). Providers (no key): openverse, wikimedia, internetarchive.
+- `download_media`: Download a search_media result into the project's assets folder, record license/credit in credits.json, and ingest it.
+- `undo`: Undo the last N edits (the project keeps its last 40 versions).
+- `set_speed`: Change a clip's speed (linked audio follows). 0.5 = slow-mo, 2 = fast, negative = reverse (-1 = reverse at normal speed). Range 0.05-20.
+- `animate`: Keyframed camera move on a video clip. kind: zoom_in | zoom_out (Ken Burns), pan_left | pan_right | pan_up | pan_down,
+- `transform`: Position/scale a clip on the frame in percent of the frame (picture-in-picture, stickers, memes in a corner).
+- `transition`: Transition INTO a clip from the previous clip on its track: kind = dissolve | slide_left | slide_right | slide_up | zoom.
+- `fill_frame`: Center-crop clip(s) to fill the project frame (e.g. landscape footage in a vertical 9:16 project) instead of letterboxing.
+- `remove_silence`: Jump-cut a talking clip: cut out the silent gaps (and linked audio), then close the gaps (ripple). Works on speed-1 clips.
+- `detect_beats`: Find the tempo (BPM) and beat times (seconds) of a song/audio file. Use for cutting to the beat.
+- `beat_montage`: Auto-build a beat-synced montage: cuts between the footage files (video or images, round-robin, progressing through each) on every
+- `duck_music`: Auto-duck: lower a music clip's volume by `db` whenever the voice clip is speaking (keyframed volume).
+- `effect`: One-call look/FX presets on a clip:
+- `chroma_key`: Green-screen: make `color` transparent on a clip (put the clip on a track above the background).
+- `storyboard`: Contact sheet (JPG grid of evenly spaced frames) of any video: look at the whole edit in one image (then Read the file).
+- `transcribe`: Speech to text with per-word timings (local Parakeet, no key). Works on any audio/video. Returns words=[{w,s,e}] in seconds
+- `add_captions`: Burn-in captions from word timings (output of `transcribe`, or any list of {w,s,e} seconds). offset_s = where the speech starts on the timeline.
+- `voiceover`: Generate a studio-quality narration (local Kokoro TTS, free, no key) and place it on the timeline. voices:
+- `move_clip`: Move a clip (and its linked partner) to a new start time and/or another track of the same kind. Fails if it would overlap something.
+- `trim_clip`: Change which part of the source a clip uses: new source in-point (in_s) and/or new length (dur_s). Linked audio follows. ripple closes/opens the gap after.
+- `duplicate_clip`: Copy a clip (with its filters) to start_s (default: right after the original) on the same or another track.
+- `set_volume`: Set an audio clip's volume (1 = unchanged, 0.5 = -6 dB, 0 = mute, up to ~4). On a video clip it sets its linked audio.
+- `overlay`: One call: place a video/image/meme/GIF asset as a picture-in-picture overlay. position: top_left|top_right|bottom_left|bottom_right|center|top|bottom.
+- `sfx_at`: Drop a sound effect (asset id or file path) at specific timeline times (hits on text pops, jokes, beats).
+- `audio_fx`: Audio presets on a clip:
+- `apply_lut`: Apply a .cube colour LUT (film looks) to a video clip.
+- `freeze_frame`: Freeze the picture at a timeline time for hold_s seconds (splits the clip there, inserts a still, ripples everything after).
+- `caption_timeline`: Transcribe the speech on an audio track (default A1 = clip audio) and burn in captions at the right timeline times. Needs the voice models.
+- `reverse_engineer`: Deep shot-by-shot breakdown of a reference video with rea-video (live/AI/3D/code per shot, subtitles + styled text timing, stickers,
+- `ec_transition`: Pro transition ON A CUT at at_s (the cut time on the timeline). The picture around the cut is run through After-Effects-style
+- `ec_transitions`: Many transitions in one pass (renders the timeline once). cuts = [{at_s, style, dur_s?, intensity?}, ...]. See ec_transition for the styles.
+- `ec_region_fx`: Apply an effect to PART of the picture (a feathered mask), the way editors isolate a subject. effect = color_pop (everything outside stays B&W)
+- `import_subtitles`: Burn in an existing .srt subtitle file (any language, multi-line cues). offset_s shifts every cue. Cues are placed on one track above all video tracks
+- `export_srt`: Transcribe speech in any audio/video file (local Parakeet) and write a .srt next to it (or to `output`). Lines break on sentence ends or after max_words.
+- `export_media`: Deliver the project in a ready-to-share format. preset = youtube_1080 | youtube_4k | reels_9x16 | square_1x1 | whatsapp_small (small file) | gif | prores (editing master)
+- `survey_media`: FIRST STEP of any edit. Survey the user's inputs (files and/or folders, plus an optional reference/sample video) and return facts, the
+- `drive_download`: Download from a PUBLIC Google Drive link ("anyone with the link") - a single file or a whole folder - into the project's media folder and add
+- `ec_doctor`: Check the EffectCraft engine (the After-Effects-style compositor used for lights/flares/motion graphics): path, version, and a tiny test render.
+- `ec_light_signature`: Signature light effect (EffectCraft, After-Effects quality). A neon bar ignites at `center` (e.g. the badge) and draws OUTWARD to `left` and `right`
+- `ec_flare`: A proper cinematic lens flare at a point (logo, headlight, sun, reveal moment): glow bloom + hot core + EffectCraft lens flare (star rays, ghosts) + anamorphic streak.
+- `ec_shockwave`: Beat-drop impact: three glowing rings expand from a point with a white flash. Good on the drop or a hit-cut.
+- `ec_sweep`: A glossy light band sweeping diagonally across the frame (the 'shine across the paint' look).
+- `ec_leak`: Warm drifting light leaks (big soft blobs of colour that float and fade) for transitions and mood.
+- `ec_preview`: DESIGN LOOP for bespoke motion graphics: run your JSX over a real frame of the shot and get a contact sheet of the result at several times,
+- `ec_script`: Run ANY After-Effects-style ExtendScript (JSX) in EffectCraft and drop the result on the timeline with transparency. Full AE object model
+
+## garageband-pro tools
+- `new_song`: Start a song. key: C, F#, Bb ... scale: major minor dorian phrygian lydian mixolydian harmonic_minor melodic_minor pentatonic_major pentatonic_minor blues locrian.
+- `song_info`: Summary: tempo, key, length in bars/seconds, tracks (instrument, note counts), chord per bar, markers.
+- `set_song`: Change tempo / key / scale (notes already written are not transposed; use transpose).
+- `add_track`: Add a track. instrument = General MIDI name/alias ('rhodes', 'warm pad', 'fingered bass', 'strings', 'synth lead', ...) or program 0-127; drums=True makes a drum kit.
+- `set_track`: Change a track's instrument / mix settings.
+- `delete_track`: 
+- `clear_track`: Remove notes from a track (all, or only bars from_bar..to_bar inclusive, 1-based).
+- `add_notes`: Write notes by hand. Each note: {pitch: 60 or 'C4' (or a list for a chord), bar: 1-based bar, beat: position inside the bar (0-based, in quarter notes, default 0),
+- `add_chords`: Write a chord progression on a track and remember it as the song's harmony (bass/melody follow it).
+- `add_drums`: Write a drum groove on a drum track. patterns:
+- `add_bassline`: Bass that follows the chords written with add_chords (falls back to the key's tonic). style: root_8th | root_pulse (quarter notes) | octave (bouncing) |
+- `add_melody`: Generate a singable melody in the song's key. It lands on chord tones of the written harmony on strong beats, steps mostly stepwise, repeats a motif
+- `copy_bars`: Copy bars of a track to another place (repeat a verse as a chorus, loop a groove). times=3 pastes 3 consecutive copies.
+- `transpose`: Transpose a track (or the whole song, drums excluded) by semitones and (for the whole song) update the key.
+- `humanize`: Make it feel played: random timing (± timing_ms) and velocity (± velocity) on a track or all tracks.
+- `quantize`: Snap note starts to a grid in beats (0.25 = 16th, 0.5 = 8th, 1 = quarter).
+- `mark`: Name a section (Intro, Verse, Chorus, Drop...) at a bar; markers are saved into the MIDI and shown in GarageBand.
+- `undo`: Undo the last N edits of a song (last 40 versions kept).
+- `list_instruments`: General MIDI instruments (program numbers) + friendly aliases, filtered by `query`.
+- `export_midi`: Write a .mid file (tracks, instruments, volume/pan/reverb, tempo, key, section markers). Drag it into GarageBand or use gb_import.
+- `render_audio`: Render the song to audio with FluidSynth (local, free). format: wav | mp3 | m4a | flac. lufs = loudness target (None = leave as is). tail_s keeps the reverb ringing out.
+- `render_stems`: Render every track to its own audio file (for remixing, ducking, or importing as separate tracks in GarageBand/Kdenlive).
+- `master`: Master any audio file: loudness-normalise to `lufs` (-14 streaming/social, -16 podcast, -9 club), true-peak limit, optional eq: none | warm | bright | bass_boost | vocal_presence.
+- `mix_audio`: Mix audio files (stems, voiceover + music, samples) into one file. gains_db per file (e.g. [0, -12] puts the second 12 dB under the first).
+- `convert_audio`: Convert / trim / fade / change speed or pitch of an audio file (wav mp3 m4a flac). Pitch shifts keep the tempo.
+- `analyze_audio`: Listen to any audio file: loudness (LUFS), peak, tempo (BPM) and beat times, musical key, brightness (spectral centroid), dynamics. Works on renders and on reference songs.
+- `spectrogram`: Render a spectrogram PNG of an audio file (then Read it to 'see' the mix: kicks, bass, hats, noise).
+- `play_preview`: Play a file through the speakers (afplay); stop=True stops all previews.
+- `generate_song`: One call: a full arrangement (drums, bass, chords, pad, lead melody, section markers, dynamics) in a genre. genres:
+- `score_for_video`: Compose background music of EXACTLY the video's length (ends on a resolved final chord with a fade), in the mood you name, and render it. Returns the file for the editor.
+- `gb_status`: Is GarageBand installed/running, its version, whether macOS Accessibility (needed for menus/keys) is granted, and what the engine can do.
+- `gb_launch`: Start GarageBand (and bring it to the front).
+- `gb_quit`: Quit GarageBand. Unsaved work prompts a dialog; save_first presses Cmd+S first.
+- `gb_open`: Open a file in GarageBand: a .band project, a .mid MIDI file (becomes software-instrument tracks), or an audio file (.wav .mp3 .aif .m4a).
+- `gb_import`: Send a composed song to GarageBand: writes the .mid (instruments, mix, tempo, key, markers) and opens it. In GarageBand each MIDI track becomes an editable
+- `gb_key`: Press a key in GarageBand (needs Accessibility). key: a character or return/space/tab/escape/delete/left/right/up/down/home/end. modifiers: command shift option control.
+- `gb_type`: Type text into the focused GarageBand field/dialog (track names, file names).
+- `gb_transport`: Transport: play (toggle play/stop) | start (go to beginning) | record | cycle (loop on/off) | metronome | countin | goto_end.
+- `gb_menu`: Click a GarageBand menu item by path, e.g. ['Track','New Track...'], ['Share','Export Song to Disk...'], ['File','Save'], ['Edit','Undo'].
+- `gb_menus`: List GarageBand's menu bar (or the items of one menu) with enabled state, so you can find the command you need.
+- `gb_ui`: Find on-screen GarageBand controls (buttons, sliders, checkboxes, text fields) whose name/description contains `search`. Returns role + name + value so you can
+- `gb_ui_action`: Operate a control found with gb_ui. action: click | increment | decrement | set (sets `value`, for sliders/text fields e.g. tempo, volume).
+- `gb_export`: Bounce the open GarageBand project to an audio file via Share > Export Song to Disk (best effort UI automation; needs Accessibility). Returns when the file appears.
+- `gb_screenshot`: Screenshot of the screen (Read the PNG to see GarageBand). Needs Screen Recording permission for the host app.
+- `gb_apple_script`: Run raw AppleScript (advanced). GarageBand's own scripting dictionary is tiny (it has `renderPreview`), so most control goes through System Events.
+- `gb_band_info`: Read a GarageBand .band project package: tempo, key, sample rate, track count (from its metadata) and the audio/media files inside (usable as stems).
+- `find_loops`: Search installed Apple Loops (GarageBand content) and your own sample folders (~/Music) for audio loops by filename; returns paths you can mix or import.
+- `gb_sound_library`: List GarageBand's installed instrument patches / sound packs on disk (what you can pick in the Library pane).
+- `send_to_video`: Copy a rendered song/audio file into a Kdenlive project's assets folder (~/KdenliveProjects/<project>/assets) so the video editor can `ingest` it.
+- `doctor`: Check the whole music rig: ffmpeg, FluidSynth, soundfont, GarageBand, Accessibility.
+
+## Limits (stated plainly)
+- macOS only. Needs Kdenlive; GarageBand menu control needs Accessibility permission.
+- Source clips that are low resolution stay soft; AI upscaling is not built.
+- Music quality is measured (tempo, key, loudness), not judged by ear.
+- Some of the ten EffectCraft transition styles and masked effects have not been checked frame by frame.
+- Multi-camera sync is not built. Google Images search returns nothing because Google blocks scripted queries.
+- Downloaded copyrighted music and memes can be muted or flagged if posted publicly; built for personal projects.
+
+## License
+PolyForm Noncommercial 1.0.0 (https://polyformproject.org/licenses/noncommercial/1.0.0/). Free for personal, hobby, educational and other noncommercial use. Commercial use (business, client work, anything that earns money) requires a paid license from the author: open an issue using the commercial-license template at https://github.com/manish-9245/10xeditor/issues/new?template=commercial-license.yml. Third-party components (Kdenlive, FFmpeg, yt-dlp, EffectCraft and others) keep their own licenses.
+
+## FAQ
+Q: What is 10xeditor?
+A: 10xeditor is an open-source-visible toolkit that lets Claude Code edit video and make music on a Mac. It registers two MCP servers (kdenlive-pro with 74 tools and garageband-pro with 50 tools) and two skills that teach Claude the workflows: cloning a sample reel, cutting to the beat, After-Effects-style lights and motion graphics through EffectCraft, voiceover and captions, free stock media search, and composing and mastering music. It renders with Kdenlive's own melt engine and exports real .kdenlive projects.
+
+Q: Which apps and AI tools does it work with?
+A: It drives Kdenlive (video editing), GarageBand and fluidsynth (music) and EffectCraft (motion graphics), and is controlled by Claude Code through the Model Context Protocol. Skills install into any agent that reads skills.sh style skills with npx skills add manish-9245/10xeditor. It is macOS-only today.
+
+Q: How is it different from other AI video editors?
+A: It is not a hosted generator. Claude edits a real, non-destructive Kdenlive project on your own machine, so you can open the result in Kdenlive and keep editing by hand. Light and motion effects are written per shot and previewed on your footage before they go on the timeline.
+
+Q: Can I install just the skills from skills.sh?
+A: Yes: npx skills add manish-9245/10xeditor installs kdenlive-pro and garageband-pro into your agent. The skills call MCP servers, so run the one-command installer too (it registers them and checks Kdenlive, fluidsynth and the soundfont).
+
+Q: What do I need?
+A: A Mac, Claude Code, and about 2 GB of space (Kdenlive is the big one; AI voices add ~1 GB if you opt in). Homebrew is used to install anything missing.
+
+Q: Is the install script safe to pipe to bash?
+A: It's one readable file. It downloads a kit from this site, checks its SHA-256 before extracting, and asks before running any Homebrew install. Prefer to read it first: /install.sh. Use --dry-run to see every step without changing anything.
+
+Q: Do I need API keys?
+A: No. Most media sources are keyless. YouTube search and Klipy memes use optional free keys you add with 10x key NAME=value. Keys live in a private file, never in chat.
+
+Q: Is it free? What about commercial use?
+A: Free for personal, hobby, educational and other noncommercial use under the PolyForm Noncommercial license. If you use it for a business, client work or anything that earns money, you need a paid commercial license: open an issue on GitHub to arrange one.
+
+Q: Where do projects and music go?
+A: ~/KdenliveProjects and ~/GarageBandProjects. Source files are never overwritten. 10x uninstall leaves them alone.
+
+Q: Can I use downloaded music and memes in anything?
+A: Built for personal projects. Licenses are logged per download. Copyrighted songs and memes can get muted or flagged if you upload publicly, so check before posting.

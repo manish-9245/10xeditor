@@ -1,0 +1,26 @@
+# 10xeditor
+
+> 10xeditor connects Claude Code to Kdenlive and GarageBand through two MCP servers (kdenlive-pro, 74 tools; garageband-pro, 50 tools) and two agent skills. It clones a sample reel's edit, cuts to the beat, adds After-Effects-style light effects with EffectCraft, adds voiceover and captions, and composes and masters music. macOS only. Free for personal and noncommercial use (PolyForm Noncommercial 1.0.0); commercial use needs a paid license.
+
+Install on macOS (discovers what you have, asks before installing anything):
+
+`curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | bash`
+
+Install only the skills: `npx skills add manish-9245/10xeditor` (the skills call the MCP servers, so the installer above is also needed).
+
+## Docs
+- [Website with flow diagrams and tested/untested status](https://10xeditor.buildwithmanish.com/): what it does, six workflows, honest limits
+- [Full reference for LLMs](https://10xeditor.buildwithmanish.com/llms-full.txt): every tool, workflow, limit and license term in one file
+- [GitHub repository](https://github.com/manish-9245/10xeditor): source, README, skills, MCP servers
+- [Install script](https://10xeditor.buildwithmanish.com/install.sh): one readable shell file; verifies a SHA-256 before extracting
+
+## Key facts
+- Works with: Claude Code, Kdenlive, GarageBand, fluidsynth, EffectCraft, FFmpeg
+- Output: real non-destructive `.kdenlive` projects plus rendered MP4, MP3, GIF, ProRes
+- Needs: a Mac, Claude Code, Homebrew, about 2 GB free (AI voices add about 1 GB, optional)
+- Keys: none required; YouTube search and Klipy use optional free keys
+- License: PolyForm Noncommercial 1.0.0. Commercial use requires a paid license: open an issue at https://github.com/manish-9245/10xeditor/issues/new?template=commercial-license.yml
+
+## Optional
+- [License text](https://github.com/manish-9245/10xeditor/blob/main/LICENSE)
+- [Skills](https://github.com/manish-9245/10xeditor/tree/main/skills)

@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use 10xeditor in research or a product write-up, please cite it as below."
+title: "10xeditor: AI video and music studio for Claude Code"
+type: software
+authors:
+  - name: "Manish (manish-9245)"
+repository-code: "https://github.com/manish-9245/10xeditor"
+url: "https://10xeditor.buildwithmanish.com"
+license: PolyForm-Noncommercial-1.0.0
+version: 1.0.0
+date-released: "2026-12-14"
+keywords: [claude-code, mcp, kdenlive, garageband, video-editing, motion-graphics, music-production, agent-skills]
+abstract: "Connects Claude Code to Kdenlive and GarageBand through two MCP servers and two skills: clone a sample reel's edit, cut to the beat, add After-Effects-style light effects, voiceover and captions, and compose and master music. macOS."
