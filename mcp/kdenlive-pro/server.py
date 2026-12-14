@@ -4592,7 +4592,7 @@ def _export_edl(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
             lines.append(f"{n:03d}  {reel:<8} {'A' if aud else 'V':<5} C        {_edl_tc(si, base)} {_edl_tc(si + it['dur'], base)} "
                          f"{_edl_tc(ri, base)} {_edl_tc(ri + it['dur'], base)}")
             if it["speed"] != 1:
-                lines.append(f"M2   {reel:<8} {base * it["speed"]:05.1f}                {_edl_tc(si, base)}")
+                lines.append(f"M2   {reel:<8} {base * it['speed']:05.1f}                {_edl_tc(si, base)}")
             lines += [f"* FROM CLIP NAME: {a['name']}", f"* SOURCE FILE: {a['path']}", ""]
             fx = it["fx"]
             lost = [x.get("kid") or x["service"] for x in fx["other"]]
@@ -4618,6 +4618,11 @@ def _fcp_color(c: str) -> str:
     return " ".join(fnum(int(h[i:i + 2], 16) / 255) for i in (0, 2, 4, 6))
 
 
+def _xa(s) -> str:
+    """Escape for an XML attribute value (quotes too, which xml.sax.saxutils.escape leaves alone)."""
+    return escape(str(s), {'"': "&quot;"})
+
+
 def _export_fcpxml(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
     """FCPXML 1.10: V1 is the primary storyline (gaps where V1 is empty), V2+ are connected clips on lanes 1, 2, ..., audio tracks on lanes -1, -2, ...
     Video clips carry their picture only (srcEnable="video"); the sound comes from the audio-track clips, like the Kdenlive timeline."""
@@ -4634,9 +4639,9 @@ def _export_fcpxml(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
         dur = "0s" if img else _fcp_t(p, max(1, round(a["dur"] * p["fps"][0] / p["fps"][1])))
         hv = int(a["kind"] != "audio")
         ha = int(bool(a.get("has_audio")) or a["kind"] == "audio")
-        res.append(f'    <asset id="r_{aid}" name="{escape(a["name"])}" start="0s" duration="{dur}" hasVideo="{hv}" hasAudio="{ha}"'
+        res.append(f'    <asset id="r_{aid}" name="{_xa(a["name"])}" start="0s" duration="{dur}" hasVideo="{hv}" hasAudio="{ha}"'
                    + (' format="r1" videoSources="1"' if hv else "") + (' audioSources="1" audioChannels="2"' if ha else "") + ">\n"
-                   f'      <media-rep kind="original-media" src="{escape(Path(a["path"]).as_uri())}"/>\n    </asset>')
+                   f'      <media-rep kind="original-media" src="{_xa(Path(a["path"]).as_uri())}"/>\n    </asset>')
     if any(c.get("text") for t in tracks for c in t["clips"]):
         res.append('    <effect id="r_title" name="Basic Title" uid=".../Titles.localized/Bumper:Opener.localized/Basic Title.localized/Basic Title.moti"/>')
     ts_n = [0]
@@ -4666,25 +4671,43 @@ def _export_fcpxml(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
         lost = [x.get("kid") or x["service"] for x in fx["other"]]
         if lost:
             notes.append(f"{c['id']}: {', '.join(lost)} (no FCPXML equivalent)")
-        if it["speed"] != 1:
-            notes.append(f"{c['id']}: speed {it['speed']:g}x exported at normal speed (same length, source range from the in-point)")
+        retime = ""
+        if it["speed"] != 1 and not c.get("text"):
+            if it["speed"] > 0 and p["assets"][c["asset"]]["kind"] != "image":
+                s0, s1 = it["in"], it["in"] + it["dur"]
+                retime = (f'{ind}  <timeMap><timept time="{_fcp_t(p, s0)}" value="{_fcp_t(p, s0)}" interp="linear"/>'
+                          f'<timept time="{_fcp_t(p, s1)}" value="{_fcp_t(p, s0 + round(it["dur"] * it["speed"]))}" interp="linear"/></timeMap>\n')
+            else:
+                notes.append(f"{c['id']}: reverse speed {it['speed']:g}x exported forward at normal speed (same length, from the in-point)")
         timing = f'offset="{_fcp_t(p, offset)}" duration="{_fcp_t(p, it["dur"])}"'
         if c.get("text"):
             x = c["text"]
             ts_n[0] += 1
             sid = f"ts{ts_n[0]}"
             st = f' start="{_fcp_t(p, start_attr)}"' if start_attr is not None else ""
-            return (f'{ind}<title ref="r_title"{L} name="{escape(_tl_name(p, c))}" {timing}{st}>\n{adj}'
-                    f'{ind}  <text><text-style ref="{sid}">{escape(x["text"])}</text-style></text>\n'
-                    f'{ind}  <text-style-def id="{sid}"><text-style font="{escape(x.get("family", "Helvetica"))}" fontSize="{x["size"]}" '
+            g = re.fullmatch(r"\s*(-?[\d.]+)%/(-?[\d.]+)%:([\d.]+)%x([\d.]+)%\s*", str(x.get("geometry", "")))
+            if g and not fx["rect"]:
+                gx, gy, gw, gh = map(float, g.groups())
+                px, py = (gx + gw / 2 - 50) * W / H, -(gy + gh / 2 - 50)
+                if abs(px) > 0.01 or abs(py) > 0.01:
+                    adj += f'{ind}  <adjust-transform position="{fnum(px)} {fnum(py)}"/>\n'
+            elif not g:
+                notes.append(f"{c['id']}: text box {x.get('geometry')!r} not understood, title exported centred")
+            extra = [f"background {x['bg']}"] * (str(x.get("bg", "0x00000000")).lower() not in ("", "0x00000000", "#00000000")) + \
+                    [f"{x['outline']}px outline"] * bool(int(x.get("outline") or 0))
+            if extra:
+                notes.append(f"{c['id']}: title {', '.join(extra)} not carried (Basic Title has no such setting here); position and size are")
+            return (f'{ind}<title ref="r_title"{L} name="{_xa(_tl_name(p, c))}" {timing}{st}>\n{adj}'
+                    f'{ind}  <text><text-style ref="{sid}">{_xa(x["text"])}</text-style></text>\n'
+                    f'{ind}  <text-style-def id="{sid}"><text-style font="{_xa(x.get("family", "Helvetica"))}" fontSize="{x["size"]}" '
                     f'fontColor="{_fcp_color(x["color"])}"' + (' bold="1"' if int(x.get("weight", 400)) >= 600 else "") + ' alignment="center"/></text-style-def>\n'
                     f'{children}{ind}</title>\n')
         a = p["assets"][c["asset"]]
         if a["kind"] == "image":
-            return f'{ind}<video ref="r_{c["asset"]}"{L} name="{escape(a["name"])}" {timing}>\n{adj}{children}{ind}</video>\n'
+            return f'{ind}<video ref="r_{c["asset"]}"{L} name="{_xa(a["name"])}" {timing}>\n{adj}{children}{ind}</video>\n'
         src = ' srcEnable="audio"' if kind == "audio" else ' srcEnable="video"' if a.get("has_audio") else ""
-        return (f'{ind}<asset-clip ref="r_{c["asset"]}"{L} name="{escape(a["name"])}" {timing} start="{_fcp_t(p, it["in"])}"{src}>\n'
-                f'{adj}{children}{ind}</asset-clip>\n')
+        return (f'{ind}<asset-clip ref="r_{c["asset"]}"{L} name="{_xa(a["name"])}" {timing} start="{_fcp_t(p, it["in"])}"{src}>\n'
+                f'{retime}{adj}{children}{ind}</asset-clip>\n')
 
     v1 = next((t for t in tracks if t["name"] == "V1"), None)
     spine, cur = [], 0   # (offset, dur, local_start, item or None)
@@ -4715,7 +4738,7 @@ def _export_fcpxml(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
         else:
             body.append(clip_xml(it, None, o, 0 if it["c"].get("text") else None, "video", ch))
     doc = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n<fcpxml version="1.10">\n  <resources>\n' + "\n".join(res) + "\n  </resources>\n"
-           f'  <library>\n    <event name="{escape(p["name"])}">\n      <project name="{escape(p["name"])}">\n'
+           f'  <library>\n    <event name="{_xa(p["name"])}">\n      <project name="{_xa(p["name"])}">\n'
            f'        <sequence format="r1" duration="{_fcp_t(p, total)}" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">\n'
            '          <spine>\n' + "".join("    " + line + "\n" for b in body for line in b.rstrip("\n").split("\n")) +
            '          </spine>\n        </sequence>\n      </project>\n    </event>\n  </library>\n</fcpxml>\n')

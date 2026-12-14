@@ -27,6 +27,13 @@ def ok(cond, msg):
     N += 1
 
 
+def s_fr(v):
+    """FCPXML time "a/bs" or "as" -> seconds."""
+    v = v.rstrip("s")
+    a, _, b = v.partition("/")
+    return float(a) / float(b or 1)
+
+
 def gen(name, *args):
     out = SCRATCH / name
     subprocess.run(["ffmpeg", "-y", "-v", "error", *args, str(out)], check=True)
@@ -100,7 +107,7 @@ ok(sum(1 for c in ac if c.getAttribute("srcEnable") == "audio") == len(clips["A1
 ok(len(doc.getElementsByTagName("gap")) >= 1, "the V1 gap is a <gap>")
 ok({c.getAttribute("lane") for c in ac if c.getAttribute("lane")} == {"1", "-1", "-2"}, "V2 on lane 1, A1 on -1, A2 on -2")
 ok(len(doc.getElementsByTagName("fadeIn")) == 1 and len(doc.getElementsByTagName("fadeOut")) == 1, "video fade-in and music fade-out kept")
-tr = doc.getElementsByTagName("adjust-transform")
+tr = [e for e in doc.getElementsByTagName("adjust-transform") if e.getAttribute("scale")]
 ok(len(tr) == 1 and tr[0].getAttribute("scale") == "0.35 0.35", "the overlay keeps its 35% scale")
 ok(any(b.getAttribute("amount") == "0.8" for b in doc.getElementsByTagName("adjust-blend")), "the overlay keeps 80% opacity")
 srcs = [m.getAttribute("src") for m in doc.getElementsByTagName("media-rep")]
@@ -108,6 +115,31 @@ ok(len(srcs) == 3 and all(u.startswith("file:///") for u in srcs), "three assets
 seq = doc.getElementsByTagName("sequence")[0]
 ok(seq.getAttribute("duration") == "9/2s", "sequence duration 4.5 s")
 ok(any("glitch0r" in d for d in r["dropped"]), "the glitch effect is listed as dropped, not silently skipped")
+
+# FCPXML edge cases: a quote in a name, a 2x clip, an off-centre title
+P2 = "exp2"
+s.new_project(P2, width=640, height=360, fps="30/1")
+q = SCRATCH / 'say "hi".mp4'
+shutil.copy(cam, q)
+a_q = s.ingest(P2, str(q))["asset"]
+fast = s.add_clip(P2, a_q, "V1", start_s=0, in_s=0, dur_s=4)["clips"][0]
+s.set_speed(P2, fast, 2.0)
+s.add_title(P2, "Tag", 0, 1, style="corner_tag", track="V3", animate_in=False)
+f2 = s.export_timeline(P2, "fcpxml")["files"][0]
+if lint:
+    x = subprocess.run([lint, "--noout", f2], capture_output=True, text=True)
+    ok(x.returncode == 0, "xmllint accepts a name with a double quote: " + x.stderr[:300])
+d2 = xml.dom.minidom.parse(f2)
+ok(any(a.getAttribute("name").startswith('say "hi"') for a in d2.getElementsByTagName("asset")), "the quote survives escaping in the asset name")
+tms = d2.getElementsByTagName("timeMap")
+ok(len(tms) == 2, "the 2x clip and its linked audio each get a timeMap")
+for tm in tms:
+    tp = tm.getElementsByTagName("timept")
+    t0, v0, t1, v1_ = (s_fr(e.getAttribute(k)) for e in tp for k in ("time", "value"))
+    ok(len(tp) == 2 and abs((v1_ - v0) / (t1 - t0) - 2.0) < 0.01, f"timeMap rate is 2x ({t0},{v0})->({t1},{v1_})")
+tt = [e for e in d2.getElementsByTagName("title")][0]
+pos = [e.getAttribute("position") for e in tt.getElementsByTagName("adjust-transform")]
+ok(len(pos) == 1 and float(pos[0].split()[0]) < 0 and float(pos[0].split()[1]) > 0, f"the corner tag sits up and to the left: {pos}")
 
 # ---- EDL
 r = s.export_timeline(P, "edl")
