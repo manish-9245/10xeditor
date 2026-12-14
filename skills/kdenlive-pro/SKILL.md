@@ -18,6 +18,7 @@ If the tools are missing, tell the user to run `10x doctor` (or re-run the 10xed
 2. `recreate_edit(project, sample, footage=[...], music=optional)` - clones frame size/fps, cut rhythm (every sample shot -> same-length shot), grade, fades, loudness target.
 3. Add what the sample has that analysis can't see: titles (`add_text`), whoosh/hit on cuts (`sfx_on_cuts(project, sfx=<asset id or file path>)`), music (find with `search_media`).
    Look at 2-3 frames of the **sample** (`extract_frame`, then Read the PNG) to judge text, color look, framing; mirror what you see with `add_text`, `grade`, `add_filter`.
+3b. If the sample has light/motion-graphic moments, recreate them with EffectCraft (section G) after studying the sample frame; do not substitute a generic preset.
 4. `render` -> `analyze_video(render)` and compare with the sample numbers (shot count, cuts/min, LUFS must be close). Look at frames of the render. Fix, re-render.
 5. `export_kdenlive(open_app=true)` so the user can fine-tune in the Kdenlive GUI. Give the .mp4 and .kdenlive paths.
 Tune: if cut count is off, rerun with `scene_threshold` 0.2 (softer cuts) or 0.4 (fewer). Footage shorter than the sample is reused (looped), say so.
@@ -66,8 +67,8 @@ Animated B-roll/inserts: the animation skills (/graph, /ps2, /sims, /roblox, /vo
 Recipe for "make a reel from these clips/photos, to this song":
 1. `analyze_video` the reference, get the song (full track beats the 12 s snippet: find it, locate the snippet inside it by envelope cross-correlation, cut the window you need), `detect_beats`, and snap cut times to real onsets.
 2. `portrait_fit(path, dur_s, in_s, mode="fit"|"cover", focus_x, pan_to)` turns any clip/photo into a 1080x1920 clip: `fit` keeps the whole frame over a blurred copy (use for groups of people), `cover` fills and can pan across a group (`focus_x` -> `pan_to`). `ingest`, `add_clip` on V1 (append so cuts touch exactly), `animate(zoom_in)`.
-3. `cut_fx(a, b, kind, dur_s)` on each cut: whip_left/right/up/down, punch, spin, mosaic, glitch, flash. Shots of 1 beat use dur_s=0.2, longer shots 0.3.
-4. Lights: `lens_flare(at_s, x_pct, y_pct)` on a badge/headlight, `light_trace(start_s, dur_s, x0, x1, y0, y1)` draws a neon trace along a light bar with a star on the tip and pulse rings at the headlights (it dims the picture so it shows on white paint; y0->y1 follows a drifting car), `light_sweep`, `light_leak`, `flash`. Look at a frame first to place them; white-on-white is invisible without dim.
+3. Cuts: hard cuts on the beat by default. `cut_fx(a, b, kind, dur_s)` (whip, punch, flash, ...) only where the story turns (reveal, drop, finale), 8 to 12 per reel, not on every cut. 1-beat shots dur_s=0.2, longer 0.3.
+4. Lights and motion graphics: use EffectCraft (section G), never the old `lens_flare`/`light_trace`. For each hero moment: gridded frame of the exact shot, `ec_preview` until it looks hand-made, then `ec_script`/`ec_light_signature`. Typical moments: badge flare, the drop (flash + shockwave), one signature light on the hero shot. Sparse and restrained.
 5. `kinetic_title` (stacked pop-in lines), `progress_bar`, only when the user wants text/graphics; "no text" means none.
 6. Draft render, storyboard sheet, fix, final render. Quality tip: sources are often 576x1024, so `portrait_fit` upscales and sharpens lightly.
 - Opacity inside the affine filter does not fade; fade overlays with a `brightness` alpha filter (the light/flash tools do this).
