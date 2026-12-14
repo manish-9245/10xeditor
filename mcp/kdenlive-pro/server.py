@@ -2895,15 +2895,193 @@ def apple_ask(prompt: str) -> dict:
     return _apple("ask", prompt, timeout=120)
 
 
+def _speech_levels(src: str, start_s: float, dur_s: float, hop: float = 0.1):
+    """Loudness (dB) of the speech band every `hop` seconds, and the threshold above which it counts as speech (10 dB over the noise floor)."""
+    import numpy as np
+    r = subprocess.run([exe("ffmpeg"), "-v", "error", "-ss", str(start_s), "-t", str(dur_s), "-i", src, "-vn", "-ac", "1", "-ar", "16000",
+                        "-af", "highpass=f=120,lowpass=f=4000", "-f", "s16le", "-"], capture_output=True, timeout=600)
+    a = np.frombuffer(r.stdout, np.int16).astype(float) / 32768
+    n = int(16000 * hop)
+    k = len(a) // n
+    if k == 0:
+        return np.zeros(0), 0.0
+    db = 20 * np.log10(np.sqrt((a[:k * n].reshape(k, n) ** 2).mean(axis=1)) + 1e-6)
+    floor = float(np.percentile(db, 10))
+    return db, max(floor + 10, -50.0)
+
+
+def _diarize(src: str, start_s: float = 0, dur_s: float | None = None, fps: int = 10, min_pause_s: float = 0.5) -> dict:
+    """Who is speaking when, with no key and no download: speech from the audio level, faces from Apple Vision (sampled once a second, people
+    assumed to stay roughly in their seats), and for each face the motion inside its mouth area minus the motion of the whole face (so a nod does
+    not count as talking). During speech the face whose mouth moves most is the speaker. Pauses shorter than min_pause_s never change speaker."""
+    import numpy as np
+    pr = probe(src)
+    if pr["kind"] != "video" or not pr.get("has_audio"):
+        raise ValueError("diarize needs a video with sound")
+    dur = min(dur_s or pr["dur"] - start_s, pr["dur"] - start_s)
+    if dur <= 0:
+        raise ValueError("start_s is past the end of the clip")
+    # faces: one sample a second, clustered by horizontal position into seats
+    times = [round(start_s + i + 0.5, 2) for i in range(max(1, int(dur)))]
+    res = _apple("analyze", *_frames_at(src, times))
+    boxes = [b for r in res for b in (r.get("faces") or [])]
+    if not boxes:
+        return {"speakers": [], "segments": [], "confidence": 0.0, "note": "no faces found"}
+    boxes.sort(key=lambda b: b[0] + b[2] / 2)
+    seats: list[list] = [[boxes[0]]]
+    for b in boxes[1:]:
+        last = seats[-1][-1]
+        if (b[0] + b[2] / 2) - (last[0] + last[2] / 2) > max(0.06, 0.5 * min(b[2], last[2])):
+            seats.append([b])
+        else:
+            seats[-1].append(b)
+    seats = [s for s in seats if len(s) >= max(1, 0.3 * len(res))]
+    if not seats:
+        return {"speakers": [], "segments": [], "confidence": 0.0, "note": "no face stayed in shot"}
+    spk = []
+    for i, s in enumerate(seats):
+        x, y, w, h = (float(np.median([b[k] for b in s])) for k in range(4))
+        spk.append({"id": f"S{i + 1}", "box": [round(x, 3), round(y, 3), round(w, 3), round(h, 3)], "center_x": round(x + w / 2, 3)})
+    db, thr = _speech_levels(src, start_s, dur)
+    talk = db > thr
+    if len(spk) == 1:
+        segs = [{"speaker": "S1", "start_s": round(start_s, 2), "end_s": round(start_s + dur, 2)}]
+        return {"speakers": spk, "segments": segs, "confidence": 1.0, "speech_s": round(float(talk.sum()) * 0.1, 1),
+                "note": "one face: nothing to choose between"}
+    # mouth motion, from frames decoded at `fps`
+    Wd = 480
+    Hd = int(round(Wd * pr["h"] / pr["w"] / 2)) * 2
+    r = subprocess.run([exe("ffmpeg"), "-v", "error", "-ss", str(start_s), "-t", str(dur), "-i", src, "-an", "-vf", f"fps={fps},scale={Wd}:{Hd},format=gray",
+                        "-f", "rawvideo", "-"], capture_output=True, timeout=1800)
+    fr = np.frombuffer(r.stdout, np.uint8)
+    nf = len(fr) // (Wd * Hd)
+    fr = fr[:nf * Wd * Hd].reshape(nf, Hd, Wd).astype(np.int16)
+    def area(b, y0, y1, xs):   # noqa: E306
+        x, y, w, h = b
+        cx = x + w / 2
+        return (slice(int((y + h * y0) * Hd), max(int((y + h * y0) * Hd) + 2, int((y + h * y1) * Hd))),
+                slice(int((cx - w * xs) * Wd), max(int((cx - w * xs) * Wd) + 2, int((cx + w * xs) * Wd))))
+    motion = np.zeros((len(spk), max(0, nf - 1)))
+    for i, s in enumerate(spk):
+        my, mx = area(s["box"], 0.62, 0.98, 0.28)     # mouth: lower third of the face box, middle half
+        fy, fx = area(s["box"], 0.05, 0.55, 0.45)     # rest of the face: eyes and forehead, for head movement
+        if nf > 1:
+            dm = np.abs(np.diff(fr[:, my, mx], axis=0)).mean(axis=(1, 2))
+            df = np.abs(np.diff(fr[:, fy, fx], axis=0)).mean(axis=(1, 2))
+            motion[i] = np.clip(dm - df, 0, None)
+    # put mouth motion on the 0.1 s audio grid and smooth over half a second
+    steps = len(talk)
+    grid = np.zeros((len(spk), steps))
+    if motion.shape[1]:
+        idx = np.clip((np.arange(steps) * 0.1 * fps).astype(int), 0, motion.shape[1] - 1)
+        k = np.ones(5) / 5
+        for i in range(len(spk)):
+            grid[i] = np.convolve(motion[i][idx], k, mode="same")
+    order = np.argsort(-grid, axis=0)
+    top, second = grid[order[0], np.arange(steps)], grid[order[1], np.arange(steps)]
+    win = order[0]
+    margin = np.where(top > 0, (top - second) / np.maximum(top, 1e-6), 0)
+    # speaker per speech step, smoothed over 0.7 s of speech; a change counts only when the new face holds most of the next second of speech.
+    # Cuts land on the first speech of the new speaker, never inside a pause, and a pause on its own never causes a cut.
+    n = len(spk)
+    sidx = np.flatnonzero(talk)
+    hold = max(10, int(round(min_pause_s * 20)))
+    segs = []
+    if len(sidx):
+        lbl = win[sidx]
+        sm = np.array([np.bincount(lbl[max(0, k - 3):k + 4], minlength=n).argmax() for k in range(len(lbl))])
+        cur, cuts = int(sm[0]), [(0, int(sm[0]))]
+        for k in range(1, len(sm)):
+            if sm[k] != cur:
+                nxt = sm[k:k + hold]
+                if len(nxt) >= min(hold, len(sm) - k) and (nxt == sm[k]).mean() >= 0.7 and sidx[k] - cuts[-1][0] >= 10:
+                    cur = int(sm[k])
+                    cuts.append((int(sidx[k]), cur))
+        for k2, (a, who) in enumerate(cuts):
+            b = cuts[k2 + 1][0] if k2 + 1 < len(cuts) else steps
+            segs.append({"speaker": spk[who]["id"], "start_s": round(start_s + a * 0.1, 2), "end_s": round(start_s + b * 0.1, 2)})
+    else:
+        who = int(np.argmax(grid.sum(axis=1))) if steps else 0
+        segs = [{"speaker": spk[who]["id"], "start_s": round(start_s, 2), "end_s": round(start_s + dur, 2)}]
+    sp = talk.astype(bool)
+    conf = float(margin[sp].mean()) if sp.any() else 0.0
+    agree = 0
+    for s in segs:
+        a, b = int(round((s["start_s"] - start_s) * 10)), int(round((s["end_s"] - start_s) * 10))
+        who = [x["id"] for x in spk].index(s["speaker"])
+        agree += int(((win[a:b] == who) & sp[a:b]).sum())
+    agree = agree / max(1, int(sp.sum()))
+    for s in spk:
+        s["talk_s"] = round(sum(x["end_s"] - x["start_s"] for x in segs if x["speaker"] == s["id"]), 1)
+    return {"speakers": spk, "segments": segs, "confidence": round(min(1.0, 0.5 * conf + 0.5 * agree) if segs else 0.0, 3),
+            "speech_s": round(float(sp.sum()) * 0.1, 1)}
+
+
 @mcp.tool()
-def smart_reframe(path: str, output: str | None = None, in_s: float = 0, dur_s: float = 3, width: int = 1080, height: int = 1920) -> dict:
+def diarize(project: str, asset: str, start_s: float = 0, dur_s: float | None = None, min_pause_s: float = 0.5) -> dict:
+    """Who is speaking when in a clip with people on camera, offline and with no key: speakers = the faces in shot (S1, S2, ... left to right, with
+    their box), segments = [{speaker, start_s, end_s}] covering the clip, and a confidence 0..1. Speech comes from the sound, the speaker from which
+    face's mouth moves while there is speech. Pauses shorter than min_pause_s never switch speaker. Below 0.6, treat the answer as a guess.
+    Needs the apple-vision helper. People are assumed to stay roughly where they sit (a podcast, an interview), not walk across the frame."""
+    p = load(project)
+    if asset not in p["assets"]:
+        raise ValueError(f"unknown asset {asset!r}; ingest the clip first")
+    return _diarize(p["assets"][asset]["path"], start_s, dur_s, min_pause_s=min_pause_s)
+
+
+@mcp.tool()
+def smart_reframe(path: str, output: str | None = None, in_s: float = 0, dur_s: float = 3, width: int = 1080, height: int = 1920,
+                  follow: str = "subject") -> dict:
     """Landscape (or any) clip to vertical that FOLLOWS THE SUBJECT: finds the face/person/subject in sampled frames with Apple Vision (free), then crops the
     frame around them and pans as they move. If the subject is too wide to crop (a group, a wide shot) it falls back to the blurred-fill fit instead of
-    cutting people off. Returns the new file; ingest it and add_clip as usual."""
+    cutting people off. follow="speaker" (a conversation with 2+ people on camera) cuts the crop to whoever is talking (see diarize); when the speaker
+    confidence is under 0.6 it falls back to the single-subject crop and says so in `reframe`. Returns the new file; ingest it and add_clip as usual."""
+    if follow not in ("subject", "speaker"):
+        raise ValueError("follow must be subject or speaker")
     src = str(Path(path).expanduser())
     pr = probe(src)
     if pr["kind"] == "image" or pr["w"] <= pr["h"]:
         return portrait_fit(src, output, dur_s, in_s, width, height, "cover" if pr["w"] <= pr["h"] else "fit")
+    fallback = None
+    if follow == "speaker":
+        d = _diarize(src, in_s, dur_s)
+        if len(d["speakers"]) >= 2 and d["confidence"] >= 0.6:
+            return _reframe_speakers(src, d, output, in_s, dur_s, width, height, pr)
+        fallback = (f"speaker confidence {d['confidence']} is under 0.6" if len(d["speakers"]) >= 2
+                    else f"{len(d['speakers'])} face(s) found, so there is no one to switch between") + ": used the single-subject crop"
+    out = _reframe_subject(src, output, in_s, dur_s, width, height, pr)
+    if fallback:
+        out["reframe"] = {"follow": "subject", "why": fallback, "subject": out["reframe"]}
+    return out
+
+
+def _reframe_speakers(src, d, output, in_s, dur_s, width, height, pr) -> dict:
+    """One vertical crop per speaker turn, centred on that speaker's face, joined into one file."""
+    iw = height * pr["w"] / pr["h"]
+    fit = lambda sx: max(0.0, min(1.0, (sx * iw - width / 2) / (iw - width)))  # noqa: E731
+    cx = {s["id"]: s["center_x"] for s in d["speakers"]}
+    out = Path(output).expanduser() if output else ROOT / "_fit" / f"{Path(src).stem}_spk_{int(in_s * 100)}_{int(dur_s * 100)}.mp4"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    parts = []
+    for i, s in enumerate(d["segments"]):
+        a, b = max(in_s, s["start_s"]), min(in_s + dur_s, s["end_s"])
+        if b - a < 0.05:
+            continue
+        part = out.with_name(f"{out.stem}_part{i}.mp4")
+        parts.append(portrait_fit(src, str(part), round(b - a, 3), a, width, height, "cover", focus_x=round(fit(cx[s["speaker"]]), 3))["file"])
+    lst = out.with_suffix(".txt")
+    lst.write_text("".join(f"file '{Path(x).as_posix()}'\n" for x in parts))
+    r = run([exe("ffmpeg"), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(out)], 600)
+    for x in parts:
+        Path(x).unlink(missing_ok=True)
+    lst.unlink(missing_ok=True)
+    if r.returncode or not out.exists():
+        raise RuntimeError("speaker reframe failed: " + r.stderr[-300:])
+    return {"file": str(out), "dur_s": dur_s, "reframe": {"follow": "speaker", "confidence": d["confidence"], "speakers": d["speakers"],
+                                                          "cuts_s": [s["start_s"] for s in d["segments"][1:]], "segments": d["segments"]}}
+
+
+def _reframe_subject(src, output, in_s, dur_s, width, height, pr) -> dict:
     times = [round(in_s + dur_s * (i + 0.5) / 5, 2) for i in range(5)]
     res = _apple("analyze", *_frames_at(src, times))
     xs = [_subject_x(r) for r in res]
@@ -4122,8 +4300,12 @@ _LAYOUTS = {
 @mcp.tool()
 def layout(project: str, assets: list[str], preset: str = "side_by_side", start_s: float = 0, dur_s: float = 5, fit: str = "fill") -> dict:
     """Show several clips at once in a preset layout : side_by_side | stack | three_columns | four_columns | grid_2x2 |
-    hero_left | hero_right | pip_bottom_right | pip_top_right. assets = asset ids in slot order (slot 1 = the big/first one). fit="fill" crops each clip to
-    fill its cell (nobody is stretched), fit="contain" shows the whole clip inside its cell. Each clip goes on its own track (V1, V2, ...), muted except slot 1."""
+    hero_left | hero_right | pip_bottom_right | pip_top_right | speaker_grid. assets = asset ids in slot order (slot 1 = the big/first one). fit="fill" crops each clip to
+    fill its cell (nobody is stretched), fit="contain" shows the whole clip inside its cell. Each clip goes on its own track (V1, V2, ...), muted except slot 1.
+    speaker_grid takes ONE conversation clip: one tile per person on camera (rows on a vertical project, columns otherwise), and the tile of whoever is
+    talking gets a highlight border (see diarize). Below 0.6 speaker confidence the tiles are still made but nobody is highlighted, and it says so."""
+    if preset == "speaker_grid":
+        return _speaker_grid(project, assets, start_s, dur_s)
     cells = _LAYOUTS.get(preset)
     if not cells:
         raise ValueError(f"preset must be one of {sorted(_LAYOUTS)}")
@@ -4155,6 +4337,57 @@ def layout(project: str, assets: list[str], preset: str = "side_by_side", start_
         out.append({"slot": i + 1, "clip": cid, "cell_pct": [x, y, w, h]})
     return {"preset": preset, "slots": out, "fit": fit}
 
+
+
+def _speaker_grid(project: str, assets: list[str], start_s: float, dur_s: float, color: str = "#ffd400") -> dict:
+    if len(assets) != 1:
+        raise ValueError("speaker_grid takes one asset: the clip with everyone in it")
+    P0 = load(project)
+    aid = assets[0]
+    if aid not in P0["assets"]:
+        raise ValueError(f"unknown asset {aid!r}")
+    a = P0["assets"][aid]
+    if a["kind"] != "video":
+        raise ValueError("speaker_grid needs a video")
+    d = _diarize(a["path"], 0, dur_s)
+    spk = d["speakers"]
+    if not spk:
+        raise ValueError("no faces found in the clip, so there is nothing to put in a speaker grid")
+    W, H = P0["width"], P0["height"]
+    n = len(spk)
+    cells = [(0, 100 * i / n, 100, 100 / n) for i in range(n)] if H > W else [(100 * i / n, 0, 100 / n, 100) for i in range(n)]
+    light = d["confidence"] >= 0.6 and n >= 2
+    out = []
+    dd = pdir(project) / "cells"
+    dd.mkdir(exist_ok=True)
+    for i, (s, (x, y, w, h)) in enumerate(zip(spk, cells)):
+        cw, ch = int(W * w / 100) // 2 * 2, int(H * h / 100) // 2 * 2
+        on = "+".join(f"between(t,{g['start_s']:.2f},{g['end_s'] - 0.01:.2f})" for g in d["segments"] if g["speaker"] == s["id"]) if light else ""
+        bw = max(4, min(cw, ch) // 40)
+        vf = (f"crop='min(iw,ih*{cw}/{ch})':'min(ih,iw*{ch}/{cw})':'max(0,min(iw-min(iw,ih*{cw}/{ch}),iw*{s['center_x']}-min(iw,ih*{cw}/{ch})/2))':"
+              f"'max(0,min(ih-min(ih,iw*{ch}/{cw}),ih*{s['box'][1] + s['box'][3] / 2}-min(ih,iw*{ch}/{cw})/2))',scale={cw}:{ch},setsar=1")
+        if on:
+            vf += f",drawbox=x=0:y=0:w=iw:h=ih:color=0x{color.lstrip('#')}:t={bw}:enable='{on}'"
+        vf += f",fps={P0['fps'][0]}/{P0['fps'][1]},format=yuv420p"
+        o = dd / f"{aid}_speaker_grid_{s['id']}.mp4"
+        cmd = [exe("ffmpeg"), "-y", "-v", "error", "-t", str(dur_s), "-i", a["path"], "-vf", vf]
+        cmd += (["-c:a", "aac", "-b:a", "160k"] if i == 0 and a.get("has_audio") else ["-an"]) + ["-c:v", "libx264", "-crf", "18", str(o)]
+        r = run(cmd, 600)
+        if r.returncode or not o.exists():
+            raise RuntimeError("speaker tile failed: " + r.stderr[-300:])
+        use = ingest(project, str(o))["asset"]
+        rr = add_clip(project, use, f"V{i + 1}", start_s=start_s, dur_s=dur_s, with_audio=(i == 0))
+        cid = rr["clips"][0] if isinstance(rr["clips"][0], str) else rr["clips"][0]["id"]
+        p = load(project)
+        _, c = find_clip(p, cid)
+        c["filters"].append(_affine(f"0={_rect(W, H, W * x / 100, H * y / 100, W * w / 100, H * h / 100, 1.0)}"))
+        save(p)
+        out.append({"slot": i + 1, "clip": cid, "speaker": s["id"], "cell_pct": [x, y, w, h]})
+    res = {"preset": "speaker_grid", "slots": out, "confidence": d["confidence"], "segments": d["segments"]}
+    if not light:
+        res["note"] = ("only one person on camera: no highlight" if n < 2 else
+                       f"speaker confidence {d['confidence']} is under 0.6: tiles made, no speaker highlighted")
+    return res
 
 SKILLS_DIR = TENX / "skills"
 
