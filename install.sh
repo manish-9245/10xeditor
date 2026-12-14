@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # 10xeditor installer: discovers what you already have, installs only what is missing.
 #   curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | bash
-#   flags: --yes  --voice  --animation  --all  --no-claude  --dry-run  --help
+#   flags: --yes  --voice  --animation  --all  --judge  --no-claude  --dry-run  --help
 set -euo pipefail
 
 SITE="${TENX_SITE:-https://10xeditor.buildwithmanish.com}"
 TENX_HOME="${TENX_HOME:-$HOME/.10xeditor}"
 SF2_URL="https://github.com/mrbumpy409/GeneralUser-GS/raw/main/GeneralUser-GS.sf2"
-YES=0; VOICE=0; ANIM=0; NOCLAUDE=0; DRY=0; ASKED_EXTRAS=1
+YES=0; VOICE=0; ANIM=0; JUDGE=0; NOCLAUDE=0; DRY=0; ASKED_EXTRAS=1
 
 usage() { sed -n '2,5p' "$0" 2>/dev/null || echo "see https://10xeditor.buildwithmanish.com"; }
 for a in "$@"; do case "$a" in
   --yes|-y) YES=1;; --voice) VOICE=1; ASKED_EXTRAS=0;; --animation) ANIM=1; ASKED_EXTRAS=0;; --all) VOICE=1; ANIM=1; ASKED_EXTRAS=0;;
-  --no-claude) NOCLAUDE=1;; --dry-run) DRY=1;; --help|-h) usage; exit 0;;
+  --judge) JUDGE=1; ASKED_EXTRAS=0;; --no-claude) NOCLAUDE=1;; --dry-run) DRY=1;; --help|-h) usage; exit 0;;
   *) echo "unknown flag: $a"; exit 2;; esac; done
 
 if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; C=$'\033[36m'; D=$'\033[2m'; N=$'\033[0m'; else B=; G=; Y=; R=; C=; D=; N=; fi
@@ -163,7 +163,7 @@ if [ -n "$CLAUDE" ]; then
   }
   KENV=(); [ -n "$KD_APP" ] && KENV=(-e "KDENLIVE_BIN=$KD_APP"); [ -x "${EC_BIN:-}" ] && KENV+=(-e "EFFECTCRAFT_BIN=$EC_BIN")
   reg kdenlive-pro "$KIT/mcp/kdenlive-pro/server.py" ${KENV[@]+"${KENV[@]}"}
-  reg garageband-pro "$KIT/mcp/garageband-pro/server.py" -e "GBPRO_SOUNDFONT=$SF2"
+  reg garageband-pro "$KIT/mcp/garageband-pro/server.py" -e "GBPRO_SOUNDFONT=$SF2" -e "TENX_HOME=$TENX_HOME"
   if [ -x "$EC_BIN" ]; then
     if true; then   # always refresh: the allowed folders may have changed
       "$CLAUDE" mcp get effectcraft >/dev/null 2>&1 && run "$CLAUDE" mcp remove effectcraft -s user >/dev/null 2>&1 || true
@@ -195,6 +195,25 @@ if [ "$ANIM" = 1 ]; then
   RD="$HOME/rea-video"
   [ -d "$RD" ] || run git clone --depth 1 https://github.com/JuneYaooo/rea-video "$RD"
   if [ "$DRY" != 1 ] && [ -d "$RD" ]; then ( cd "$RD" && PYTHON_BIN="$PY" bash scripts/install_skill.sh ) >/dev/null 2>&1 && ok "rea-video ready" || warn "rea-video install failed; the editor works without it"; fi
+fi
+
+if [ "$JUDGE" = 1 ]; then
+  step "Music judge (Meta Audiobox Aesthetics, CC-BY-4.0 weights; PyTorch in its own venv, about 2 GB)"
+  JV="$TENX_HOME/judge-venv"; JM="$TENX_HOME/models/audiobox-aesthetics.pt"
+  JM_URL="https://dl.fbaipublicfiles.com/audiobox-aesthetics/checkpoint.pt"
+  JM_SHA="__JM_SHA__"
+  if [ "$OS" = Darwin ] && [ "$ARCH" != arm64 ]; then warn "the music judge needs an Apple Silicon Mac (PyTorch has no Intel Mac build for this version); skipped"
+  elif [ ! -f "$KIT/requirements-judge.txt" ] || [ ! -f "$KIT/mcp/garageband-pro/judge.py" ]; then warn "this kit does not include the music judge yet; skipped (install from a checkout, or wait for the next kit release)"
+  elif [ -x "$JV/bin/python" ] && "$JV/bin/python" -c "import audiobox_aesthetics" >/dev/null 2>&1 && [ -s "$JM" ]; then ok "music judge already installed"
+  else
+    { [ -x "$JV/bin/python" ] || run "$PY" -m venv "$JV"; } \
+      && run "$JV/bin/python" -m pip install -q --upgrade pip \
+      && run "$JV/bin/python" -m pip install -q -r "$KIT/requirements-judge.txt" \
+      && run mkdir -p "$TENX_HOME/models" \
+      && { [ -s "$JM" ] || { run curl -fsSL "$JM_URL" -o "$JM.part" && { [ "$DRY" = 1 ] || [ "$(shasum -a 256 "$JM.part" | awk '{print $1}')" = "$JM_SHA" ]; } && run mv "$JM.part" "$JM"; }; } \
+      && ok "music judge installed" \
+      || { rm -f "$JM.part"; warn "music judge not installed (music still renders without it); retry with: 10x repair --judge"; }
+  fi
 fi
 
 # ------------------------------------------------------------------ 9. the 10x command

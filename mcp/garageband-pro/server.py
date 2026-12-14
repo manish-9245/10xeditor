@@ -1025,10 +1025,52 @@ def generate_song(name: str, genre: str = "lofi", key: str = "A", bpm: float | N
             "next": "render_audio to hear it, gb_import to open it in GarageBand"}
 
 
+# ------------------------------------------------------------------ learned quality score (optional, Audiobox Aesthetics)
+TENX_HOME = Path(os.environ.get("TENX_HOME", Path.home() / ".10xeditor")).expanduser()
+JUDGE_VENV = TENX_HOME / "judge-venv"
+JUDGE_MODEL = TENX_HOME / "models" / "audiobox-aesthetics.pt"
+JUDGE_AXES = {"PQ": "production_quality", "PC": "production_complexity", "CE": "content_enjoyment", "CU": "content_usefulness"}
+
+
+def _judge_ready() -> str | None:
+    """None when the scorer is installed, otherwise why not."""
+    if not (JUDGE_VENV / "bin" / "python").exists():
+        return "the music judge is not installed: run 10x repair --judge (Apple Silicon, about 2 GB)"
+    if not JUDGE_MODEL.exists() or JUDGE_MODEL.stat().st_size == 0:
+        return f"the music judge model is missing ({JUDGE_MODEL}): run 10x repair --judge"
+    return None
+
+
+def _judge(paths: list) -> list:
+    why = _judge_ready()
+    if why:
+        raise RuntimeError(why)
+    r = run([str(JUDGE_VENV / "bin" / "python"), str(HERE / "judge.py"), tool("ffmpeg"), str(JUDGE_MODEL)] + [str(x) for x in paths], 1800)
+    if r.returncode:
+        raise RuntimeError("music judge failed: " + r.stderr.strip()[-400:])
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    return [{JUDGE_AXES[k]: v for k, v in s.items() if k in JUDGE_AXES} | {"device": out["device"]} for s in out["scores"]]
+
+
 @mcp.tool()
-def score_for_video(name: str, duration_s: float, mood: str = "upbeat", genre: str | None = None, key: str = "C", render: bool = True, lufs: float = -16) -> dict:
+def judge_music(path: str) -> dict:
+    """Score a rendered track with Meta's Audiobox Aesthetics model (local, CC-BY-4.0 weights), each on a 1-10 scale:
+    production_quality (clean, clear, no clipping or mud), production_complexity (how much is going on), content_enjoyment, content_usefulness.
+    These are a learned proxy for taste, not taste: use them to compare versions of the same piece and to catch a muddy or clipped mix, then listen.
+    Needs the optional judge: 10x repair --judge."""
+    src = Path(path).expanduser()
+    if not src.is_file():
+        raise ValueError(f"no such file: {src}")
+    s = _judge([src])[0]
+    return {"file": str(src), **s, "note": "a learned proxy for taste, not taste; compare versions of the same piece and listen before you choose"}
+
+
+@mcp.tool()
+def score_for_video(name: str, duration_s: float, mood: str = "upbeat", genre: str | None = None, key: str = "C", render: bool = True, lufs: float = -16, variants: int = 3) -> dict:
     """Compose background music of EXACTLY the video's length (ends on a resolved final chord with a fade), in the mood you name, and render it. Returns the file for the editor.
-    mood: upbeat | chill | epic | sad | tense | happy | dreamy | funny | dark | romantic (or pass genre explicitly)."""
+    mood: upbeat | chill | epic | sad | tense | happy | dreamy | funny | dark | romantic (or pass genre explicitly).
+    With the optional music judge installed (10x repair --judge), it renders `variants` versions (1-6, different seeds), scores each with judge_music
+    and keeps the one with the best production quality plus enjoyment; all scores are returned. Without the judge it makes one version."""
     M = {"upbeat": ("pop", "major"), "chill": ("lofi", None), "epic": ("cinematic", None), "sad": ("cinematic", None), "tense": ("techno", None), "happy": ("pop", "major"),
          "dreamy": ("ambient", None), "funny": ("jazz", None), "dark": ("trap", None), "romantic": ("rnb", None)}
     gen = genre or M.get(mood, ("pop", None))[0]
@@ -1038,10 +1080,36 @@ def score_for_video(name: str, duration_s: float, mood: str = "upbeat", genre: s
     while (sdir(s_name) / "song.json").exists():   # re-scoring the same video: never fail on a used name
         k += 1
         s_name = safe(f"{name}_{k}")
-    generate_song(s_name, gen, key, bpm, "short", duration_s=duration_s - 1.5)
+    if not 1 <= int(variants) <= 6:
+        raise ValueError("variants must be 1-6")
+    why = _judge_ready() if render else "render is off"
+    n = int(variants) if why is None else 1
+    names = [s_name]
+    for i in range(1, n):
+        v, j = safe(f"{s_name}_v{i + 1}"), 1
+        while (sdir(v) / "song.json").exists():
+            j += 1
+            v = safe(f"{s_name}_v{i + 1}_{j}")
+        names.append(v)
+    for i, nm in enumerate(names):
+        generate_song(nm, gen, key, bpm, "short", seed=7 + 101 * i, duration_s=duration_s - 1.5)
     res = {"song": s_name, "genre": gen}
-    if render:
-        res.update(render_audio(s_name, "mp3", lufs, fade_out_s=1.5, tail_s=1.5))
+    if not render:
+        return res
+    files = [render_audio(nm, "mp3", lufs, fade_out_s=1.5, tail_s=1.5) for nm in names]
+    if n == 1:
+        res.update(files[0])
+        if why and int(variants) > 1:
+            res["judge"] = why + "; made one version"
+        return res
+    scores = _judge([f["file"] for f in files])
+    rank = [s["production_quality"] + s["content_enjoyment"] for s in scores]
+    best = max(range(n), key=lambda i: rank[i])
+    res.update(files[best])
+    res["song"] = names[best]
+    res["variants"] = [{"song": nm, "file": f["file"], **{k: v for k, v in s.items() if k != "device"}, "kept": i == best}
+                       for i, (nm, f, s) in enumerate(zip(names, files, scores))]
+    res["judge"] = "kept the highest production_quality + content_enjoyment; the scores are a learned proxy for taste, not taste"
     return res
 
 
