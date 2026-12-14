@@ -233,9 +233,87 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
 #bolt{animation:bolt 2.2s ease-in-out infinite}
 @keyframes bolt{50%{filter:drop-shadow(0 0 14px #d4ff3a)}0%,100%{filter:drop-shadow(0 0 4px #d4ff3a)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}}
+
+html{overflow-x:clip}
+/* ===== polish: icons, flow direction, micro-interactions, responsive ===== */
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:-.125em}
+#prog{position:fixed;left:0;top:0;height:3px;width:100%;transform-origin:0 50%;transform:scaleX(0);background:linear-gradient(90deg,var(--lime),var(--cy),var(--mag));z-index:80;box-shadow:0 0 12px rgba(212,255,58,.6)}
+nav .links a{position:relative;padding:4px 0}
+nav .links a:not(.btn):after{content:"";position:absolute;left:0;right:0;bottom:-2px;height:2px;border-radius:2px;background:var(--lime);transform:scaleX(0);transform-origin:left;transition:transform .3s}
+nav .links a.act:after,nav .links a:not(.btn):hover:after{transform:scaleX(1)}
+nav .links a.act{color:var(--tx)}
+:focus-visible{outline:2px solid var(--lime);outline-offset:3px;border-radius:8px}
+/* install flow: icons + vertical timeline on small screens */
+.node .ic{font-size:27px;color:var(--lime)}
+.node .ic .i{width:28px;height:28px;stroke-width:1.75;transition:transform .35s}
+.node:hover .ic .i{transform:scale(1.14) rotate(-6deg)}
+.flow.reveal .node{opacity:0;transform:translateY(14px);transition:opacity .5s,transform .5s}
+.flow.reveal.in .node{opacity:1;transform:none}
+.flow.in .node:nth-child(2){transition-delay:.08s}.flow.in .node:nth-child(3){transition-delay:.16s}.flow.in .node:nth-child(4){transition-delay:.24s}.flow.in .node:nth-child(5){transition-delay:.32s}.flow.in .node:nth-child(6){transition-delay:.4s}
+@media(max-width:900px){
+ .flow{grid-template-columns:1fr!important;gap:0!important;max-width:520px;margin-left:auto;margin-right:auto}
+ .node{display:grid!important;grid-template-columns:64px 1fr;column-gap:16px;text-align:left;padding:0 0 28px!important}
+ .node .ic{grid-row:span 2;margin:0}
+ .node h4{align-self:end}.node p{align-self:start}
+ .node .n{left:46px;top:-8px}
+ .node:not(:last-child):after{display:block!important;content:""!important;left:31px!important;right:auto!important;top:66px!important;bottom:2px;width:2px;height:auto!important;background:repeating-linear-gradient(180deg,var(--lime) 0 6px,transparent 6px 12px)!important;background-size:2px 24px!important;animation:dashv 1s linear infinite!important}
+ @keyframes dashv{to{background-position:0 24px}}
+}
+/* routes: tabs with sliding pill */
+.tabs{position:relative;flex-wrap:wrap}
+.tabs .ind{position:absolute;border-radius:999px;background:var(--lime);box-shadow:0 0 26px rgba(212,255,58,.35);transition:left .35s cubic-bezier(.4,0,.2,1),top .35s cubic-bezier(.4,0,.2,1),width .35s cubic-bezier(.4,0,.2,1),height .35s;z-index:0;pointer-events:none}
+.tab{position:relative;z-index:1;background:transparent}
+.tab:hover:not(.on){background:rgba(255,255,255,.04)}
+.tab.on{background:transparent!important;box-shadow:none!important;color:#0b0b10}
+.tabs.noind .tab.on{background:var(--lime)!important}
+@media(max-width:760px){.tabs{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;padding-bottom:6px;margin-right:-18px;padding-right:18px;scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}.tab{flex:none;scroll-snap-align:start;white-space:nowrap}.route{padding:20px!important}}
+/* chain: numbered steps in a rail, arrows show the direction */
+.chain{display:grid!important;grid-template-columns:repeat(var(--n,6),minmax(0,1fr));gap:26px;align-items:stretch;counter-reset:none}
+.st{--cc:var(--lime);margin:0!important;min-width:0!important;flex:none!important;padding:15px 14px 14px!important;cursor:pointer;transition:transform .25s,border-color .25s,box-shadow .25s,background .25s;overflow:visible}
+.st.a{--cc:var(--mag)}.st.l{--cc:var(--cy)}.st.d{--cc:var(--am)}
+.st .sti{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;font-size:17px;margin-bottom:10px;color:var(--cc);background:color-mix(in srgb,var(--cc) 11%,transparent);border:1px solid color-mix(in srgb,var(--cc) 30%,transparent);transition:transform .3s}
+.st .sn{position:absolute;top:13px;right:12px;font:700 11px var(--mono);color:#5d5d77;font-style:normal;letter-spacing:.06em}
+.st:hover{transform:translateY(-5px);border-color:color-mix(in srgb,var(--cc) 55%,var(--line));box-shadow:0 18px 40px -22px var(--cc);background:#0e0e16}
+.st:hover .sti{transform:scale(1.1) rotate(-5deg)}
+.st:active{transform:scale(.97)}
+.st.lit{border-color:var(--cc);box-shadow:0 0 0 1px var(--cc),0 0 34px -8px var(--cc);background:#10101a}
+.st.lit .sn{color:var(--cc)}
+.st.done{border-color:color-mix(in srgb,var(--cc) 35%,var(--line))}
+.route.on .st{animation:stIn .5s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--i)*70ms)}
+@keyframes stIn{from{opacity:0;transform:translateY(14px) scale(.97)}}
+/* direction arrows (desktop: pulse left to right, in order) */
+.st:not(:last-child):after{right:-21px!important;width:13px!important;height:13px!important;opacity:.4;animation:hop 2.8s ease-in-out infinite;animation-delay:calc(var(--i)*.28s)}
+@keyframes hop{0%,55%,100%{opacity:.35;transform:translateY(-50%) rotate(45deg) scale(.8)}18%{opacity:1;transform:translateY(-50%) translateX(3px) rotate(45deg) scale(1)}}
+.replay{display:inline-flex;align-items:center;gap:6px;margin-left:auto;margin-right:10px;border:1px solid var(--line);background:var(--s1);color:#c9c9da;border-radius:999px;padding:6px 12px;font:700 12px var(--mono);cursor:pointer;transition:.2s}
+.replay:hover{border-color:var(--lime);color:var(--lime)}
+.replay:hover .i{transform:rotate(-180deg)}.replay .i{transition:transform .4s}
+@media(max-width:1000px){
+ .chain{grid-template-columns:1fr!important;gap:24px;max-width:560px}
+ .st{padding:15px 16px 14px 62px!important}
+ .st .sti{position:absolute;left:14px;top:14px;margin:0}
+ .st:not(:last-child):after{right:auto!important;left:26px!important;top:auto!important;bottom:-19px!important;width:12px!important;height:12px!important;transform:rotate(135deg)!important;animation:hopv 2.8s ease-in-out infinite!important;animation-delay:calc(var(--i)*.28s)!important}
+ .st:not(:last-child):before{content:"";position:absolute;left:30px;top:100%;height:12px;border-left:2px dashed color-mix(in srgb,var(--cc) 50%,transparent)}
+ @keyframes hopv{0%,55%,100%{opacity:.35;transform:translateY(0) rotate(135deg) scale(.8)}18%{opacity:1;transform:translateY(3px) rotate(135deg) scale(1)}}
+}
+/* media + toolbox icons */
+.mc .em{display:grid;place-items:center;width:46px;height:46px;border-radius:14px;font-size:23px;color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);border:1px solid color-mix(in srgb,var(--c) 32%,transparent);transition:transform .3s}
+.mc:hover .em,.bt:hover .bi{transform:scale(1.1) rotate(-6deg)}
+.mc{transition:transform .25s,border-color .25s}.mc:hover{transform:translateY(-4px);border-color:#3a3a58}
+.bt .bi{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;font-size:19px;margin-bottom:12px;color:var(--c,var(--lime));background:color-mix(in srgb,var(--c,var(--lime)) 12%,transparent);border:1px solid color-mix(in srgb,var(--c,var(--lime)) 32%,transparent);transition:transform .3s;position:relative;z-index:1}
+.btn .i{font-size:16px}
+/* architecture: direction on small screens too */
+@media(max-width:980px){.arch{gap:34px!important;max-width:560px;margin-left:auto;margin-right:auto}.col:not(:last-child):after{display:block!important;top:auto!important;bottom:-28px;right:auto!important;left:50%;width:2px!important;height:20px!important;background:linear-gradient(180deg,var(--lime),transparent)!important;transform:translateX(-50%)}}
+.box{cursor:default}
+/* general responsive tidy */
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)!important;padding-top:44px;gap:10px}.hero>*{min-width:0}.mascot-wrap{max-width:260px;margin:0 auto;order:2}.wrap{padding:0 18px}section{padding-left:0;padding-right:0}.stage{max-width:330px}}
+@media(max-width:560px){h1{font-size:clamp(40px,12.5vw,58px)}.stats{grid-template-columns:1fr 1fr}.stat{padding:16px}.cmd{padding:14px}.cp{padding:8px 10px}.btn{padding:11px 16px}.lede{font-size:16.5px}.route h3{font-size:20px}.eyebrow{font-size:11px}h2{font-size:clamp(28px,8.5vw,36px)}.term{border-radius:14px}.bt,.mc,.card{padding:18px}}
+@media(hover:none){.st:hover,.mc:hover,.bt:hover,.node:hover .ic{transform:none;box-shadow:none}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}.flow.reveal .node{opacity:1;transform:none}}
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><!-- icons: Lucide (ISC license) --><symbol id="i-aperture" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="m14.31 8 5.74 9.94" /> <path d="M9.69 8h11.48" /> <path d="m7.38 12 5.74-9.94" /> <path d="M9.69 16 3.95 6.06" /> <path d="M14.31 16H2.83" /> <path d="m16.62 12-5.74 9.94" /></symbol><symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="m12 5 7 7-7 7" /></symbol><symbol id="i-audio-lines" viewBox="0 0 24 24"><path d="M2 10v3" /> <path d="M6 6v11" /> <path d="M10 3v18" /> <path d="M14 8v7" /> <path d="M18 5v13" /> <path d="M22 10v3" /></symbol><symbol id="i-blend" viewBox="0 0 24 24"><circle cx="15" cy="9" r="7" /> <circle cx="9" cy="15" r="7" /></symbol><symbol id="i-brain-circuit" viewBox="0 0 24 24"><path d="M12 13h4" /> <path d="M12 18h6a2 2 0 0 1 2 2v1" /> <path d="M12 8h8" /> <path d="M12 9a4.17 4.17 0 0 1-3 4" /> <path d="M16 8V5a2 2 0 0 1 2-2" /> <path d="M6 18a4 4 0 0 1-2-7.465" /> <path d="M6.004 5.125a4 4 0 0 0-2.526 5.77" /> <path d="M6.294 6.294A3 3 0 1 1 12 5v13a4 4 0 1 1-7.967-.518" /> <circle cx="16" cy="13" r=".5" fill="currentColor" /> <circle cx="18" cy="3" r=".5" fill="currentColor" /> <circle cx="20" cy="21" r=".5" fill="currentColor" /> <circle cx="20" cy="8" r=".5" fill="currentColor" /></symbol><symbol id="i-captions" viewBox="0 0 24 24"><rect width="18" height="14" x="3" y="5" rx="2" ry="2" /> <path d="M7 15h4m4 0h2M7 11h2m4 0h4" /></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol><symbol id="i-clapperboard" viewBox="0 0 24 24"><path d="m12.296 3.464 3.02 3.956" /> <path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z" /> <path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /> <path d="m6.18 5.276 3.1 3.899" /></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M12 6v6l4 2" /></symbol><symbol id="i-crop" viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14" /> <path d="M18 22V8a2 2 0 0 0-2-2H2" /></symbol><symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <path d="m7 10 5 5 5-5" /></symbol><symbol id="i-drum" viewBox="0 0 24 24"><path d="m2 2 8 8" /> <path d="m22 2-8 8" /> <ellipse cx="12" cy="9" rx="10" ry="5" /> <path d="M7 13.4v7.9" /> <path d="M12 14v8" /> <path d="M17 13.4v7.9" /> <path d="M2 9v8a10 5 0 0 0 20 0V9" /></symbol><symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></symbol><symbol id="i-film" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M7 3v18" /> <path d="M3 7.5h4" /> <path d="M3 12h18" /> <path d="M3 16.5h4" /> <path d="M17 3v18" /> <path d="M17 7.5h4" /> <path d="M17 16.5h4" /></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4" /></symbol><symbol id="i-flask-conical" viewBox="0 0 24 24"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2" /> <path d="M6.453 15h11.094" /> <path d="M8.5 2h7" /></symbol><symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" /></symbol><symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4" /> <path d="M3.34 19a10 10 0 1 1 17.32 0" /></symbol><symbol id="i-git-compare" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3" /> <circle cx="6" cy="6" r="3" /> <path d="M13 6h3a2 2 0 0 1 2 2v7" /> <path d="M11 18H8a2 2 0 0 1-2-2V9" /></symbol><symbol id="i-hammer" viewBox="0 0 24 24"><path d="m15 12-9.373 9.373a1 1 0 0 1-3.001-3L12 9" /> <path d="m18 15 4-4" /> <path d="m21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172v-.344a2 2 0 0 0-.586-1.414l-1.657-1.657A6 6 0 0 0 12.516 3H9l1.243 1.243A6 6 0 0 1 12 8.485V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5" /></symbol><symbol id="i-headphones" viewBox="0 0 24 24"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" /></symbol><symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2" /> <circle cx="9" cy="9" r="2" /> <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" /></symbol><symbol id="i-laugh" viewBox="0 0 24 24"><path d="M15 10V9" /> <path d="M7.084 14.302a5.12 5.12 0 0 0 9.833 0 .24.24 0 0 0-.235-.302H7.32a.24.24 0 0 0-.235.302" /> <path d="M9 10V9" /> <circle cx="12" cy="12" r="10" /></symbol><symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /> <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /> <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol><symbol id="i-lightbulb" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" /> <path d="M9 18h6" /> <path d="M10 22h4" /></symbol><symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8" /> <path d="M13 12h8" /> <path d="M13 19h8" /> <path d="m3 17 2 2 4-4" /> <path d="m3 7 2 2 4-4" /></symbol><symbol id="i-message-square-text" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /> <path d="M7 11h10" /> <path d="M7 15h6" /> <path d="M7 7h8" /></symbol><symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <rect x="9" y="2" width="6" height="13" rx="3" /></symbol><symbol id="i-mouse-pointer-click" viewBox="0 0 24 24"><path d="M14 4.1 12 6" /> <path d="m5.1 8-2.9-.8" /> <path d="m6 12-1.9 2" /> <path d="M7.2 2.2 8 5.1" /> <path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z" /></symbol><symbol id="i-music" viewBox="0 0 24 24"><path d="M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19" /> <circle cx="18" cy="16" r="3" /> <circle cx="6" cy="19" r="3" /></symbol><symbol id="i-package" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" /> <path d="M12 22V12" /> <polyline points="3.29 7 12 12 20.71 7" /> <path d="m7.5 4.27 9 5.15" /></symbol><symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" /> <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" /> <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" /> <circle cx="6.5" cy="12.5" r=".5" fill="currentColor" /> <circle cx="8.5" cy="7.5" r=".5" fill="currentColor" /></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol><symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4" /> <path d="M3 11v-1a4 4 0 0 1 4-4h14" /> <path d="m7 22-4-4 4-4" /> <path d="M21 13v1a4 4 0 0 1-4 4H3" /></symbol><symbol id="i-scan-search" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2" /> <path d="M17 3h2a2 2 0 0 1 2 2v2" /> <path d="M21 17v2a2 2 0 0 1-2 2h-2" /> <path d="M7 21H5a2 2 0 0 1-2-2v-2" /> <circle cx="12" cy="12" r="3" /> <path d="m16 16-1.9-1.9" /></symbol><symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3" /> <path d="M8.12 8.12 12 12" /> <path d="M20 4 8.12 15.88" /> <circle cx="6" cy="18" r="3" /> <path d="M14.8 14.8 20 20" /></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z" /> <path d="M20.7 3.3 9.34 14.66" /></symbol><symbol id="i-share-2" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3" /> <circle cx="6" cy="12" r="3" /> <circle cx="18" cy="19" r="3" /> <line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /> <line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></symbol><symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /> <path d="m9 12 2 2 4-4" /></symbol><symbol id="i-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></symbol><symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /> <path d="M20 2v4" /> <path d="M22 4h-4" /> <circle cx="4" cy="20" r="2" /></symbol><symbol id="i-split" viewBox="0 0 24 24"><path d="M16 3h5v5" /> <path d="M8 3H3v5" /> <path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3" /> <path d="m15 9 6-6" /></symbol><symbol id="i-stethoscope" viewBox="0 0 24 24"><path d="M11 2v2" /> <path d="M5 2v2" /> <path d="M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1" /> <path d="M8 15a6 6 0 0 0 12 0v-3" /> <circle cx="20" cy="10" r="2" /></symbol><symbol id="i-terminal" viewBox="0 0 24 24"><path d="M12 19h8" /> <path d="m4 17 6-6-6-6" /></symbol><symbol id="i-type" viewBox="0 0 24 24"><path d="M12 4v16" /> <path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /> <path d="M9 20h6" /></symbol><symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /> <path d="M16 3.128a4 4 0 0 1 0 7.744" /> <path d="M22 21v-2a4 4 0 0 0-3-3.87" /> <circle cx="9" cy="7" r="4" /></symbol><symbol id="i-volume-2" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" /> <path d="M16 9a5 5 0 0 1 0 6" /> <path d="M19.364 18.364a9 9 0 0 0 0-12.728" /></symbol><symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /> <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /></symbol><symbol id="i-wand-sparkles" viewBox="0 0 24 24"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72" /> <path d="m14 7 3 3" /> <path d="M5 6v4" /> <path d="M19 14v4" /> <path d="M10 2v2" /> <path d="M7 8H3" /> <path d="M21 16h-4" /> <path d="M11 3H9" /></symbol><symbol id="i-waves" viewBox="0 0 24 24"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0" /> <path d="M2 19q2.5 2 5 0t5 0 5 0 5 0" /> <path d="M2 5q2.5 2 5 0t5 0 5 0 5 0" /></symbol><symbol id="i-zap" viewBox="0 0 24 24"><path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z" /></symbol></svg>
+<div id="prog"></div>
 <div id="spot"></div>
 
 <nav><div class="wrap">
@@ -287,10 +365,10 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
 <main>
 <section style="padding-top:60px"><div class="wrap">
  <div class="stats reveal">
-  <div class="stat"><b>58</b><span>video tools (Kdenlive / MLT)</span></div>
-  <div class="stat"><b>50</b><span>music tools (GarageBand)</span></div>
-  <div class="stat"><b>10</b><span>free media sources</span></div>
-  <div class="stat"><b>16</b><span>music genres</span></div>
+  <div class="stat"><b data-count="74">74</b><span>video tools (Kdenlive / MLT)</span></div>
+  <div class="stat"><b data-count="50">50</b><span>music tools (GarageBand)</span></div>
+  <div class="stat"><b data-count="10">10</b><span>free media sources</span></div>
+  <div class="stat"><b data-count="16">16</b><span>music genres</span></div>
   <div class="stat"><b>1</b><span>command to install</span></div>
  </div>
 </div></section>
@@ -301,12 +379,12 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
  <p class="sec-lede reveal">The installer looks at your Mac first, installs only what's missing (with your OK), then registers the skills and MCP servers with Claude Code. A built-in <code style="font-family:var(--mono);color:var(--cy)">10x doctor</code> tells you what's healthy any time.</p>
 
  <div class="flow reveal">
-  <div class="node"><div class="ic">⌨️</div><span class="n">1</span><h4>Run one command</h4><p>curl | bash. Checksum-verified kit download.</p></div>
-  <div class="node"><div class="ic">🔎</div><span class="n">2</span><h4>Discover</h4><p>Python, Kdenlive, fluidsynth, GarageBand, Claude Code.</p></div>
-  <div class="node"><div class="ic">📦</div><span class="n">3</span><h4>Install the gaps</h4><p>Homebrew formulas and the Kdenlive cask, with consent.</p></div>
-  <div class="node"><div class="ic">🧪</div><span class="n">4</span><h4>Build the env</h4><p>Private venv, MCP libs, yt-dlp, studio soundfont, EffectCraft engine.</p></div>
-  <div class="node"><div class="ic">🧠</div><span class="n">5</span><h4>Teach Claude</h4><p>Skills copied, 2 MCP servers registered.</p></div>
-  <div class="node"><div class="ic">🩺</div><span class="n">6</span><h4>Doctor</h4><p>Green checks, or the exact fix for each red one.</p></div>
+  <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-terminal"/></svg></div><span class="n">1</span><h4>Run one command</h4><p>curl | bash. Checksum-verified kit download.</p></div>
+  <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></div><span class="n">2</span><h4>Discover</h4><p>Python, Kdenlive, fluidsynth, GarageBand, Claude Code.</p></div>
+  <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-package"/></svg></div><span class="n">3</span><h4>Install the gaps</h4><p>Homebrew formulas and the Kdenlive cask, with consent.</p></div>
+  <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-flask-conical"/></svg></div><span class="n">4</span><h4>Build the env</h4><p>Private venv, MCP libs, yt-dlp, studio soundfont, EffectCraft engine.</p></div>
+  <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-brain-circuit"/></svg></div><span class="n">5</span><h4>Teach Claude</h4><p>Skills copied, 2 MCP servers registered.</p></div>
+  <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-stethoscope"/></svg></div><span class="n">6</span><h4>Doctor</h4><p>Green checks, or the exact fix for each red one.</p></div>
  </div>
 
  <div class="disc">
@@ -385,63 +463,63 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
   <button class="tab on" data-r="r1">Clone a reel</button><button class="tab" data-r="r2">Your clips → beat reel</button><button class="tab" data-r="r3">Idea → video</button><button class="tab" data-r="r4">Explainer</button><button class="tab" data-r="r5">Edit raw footage</button><button class="tab" data-r="r6">Music first</button>
  </div>
 
- <div class="route on" id="r1"><div class="top"><h3>Clone a sample video's edit</h3><span class="badge t">TESTED END TO END</span></div><p class="you">You give: a sample video + your footage.</p>
-  <div class="chain">
-   <div class="st v"><b>Analyze</b>cuts, grade, loudness<code>analyze_video<br>reverse_engineer</code></div>
-   <div class="st l"><b>Fetch</b>sound + extras<code>search_media<br>download_media</code></div>
-   <div class="st v"><b>Recreate</b>same cut points<code>recreate_edit</code></div><div class="st l"><b>Motion + lights</b>per-shot, EffectCraft<code>ec_preview · ec_script</code></div>
-   <div class="st v"><b>Polish</b>grade, fades, loudness<code>grade · fade<br>set_target_loudness</code></div>
-   <div class="st d"><b>Check</b>compare to sample<code>render · storyboard</code></div>
+ <div class="route on" id="r1"><div class="top"><h3>Clone a sample video's edit</h3><button class="replay" type="button"><svg class="i" aria-hidden="true"><use href="#i-repeat"/></svg>Replay</button><span class="badge t">TESTED END TO END</span></div><p class="you">You give: a sample video + your footage.</p>
+  <div class="chain" style="--n:6">
+   <div class="st v" style="--i:0"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-scan-search"/></svg></span><em class="sn">01</em><b>Analyze</b>cuts, grade, loudness<code>analyze_video<br>reverse_engineer</code></div>
+   <div class="st l" style="--i:1"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg></span><em class="sn">02</em><b>Fetch</b>sound + extras<code>search_media<br>download_media</code></div>
+   <div class="st v" style="--i:2"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-git-compare"/></svg></span><em class="sn">03</em><b>Recreate</b>same cut points<code>recreate_edit</code></div><div class="st l" style="--i:3"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-sparkles"/></svg></span><em class="sn">04</em><b>Motion + lights</b>per-shot, EffectCraft<code>ec_preview · ec_script</code></div>
+   <div class="st v" style="--i:4"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg></span><em class="sn">05</em><b>Polish</b>grade, fades, loudness<code>grade · fade<br>set_target_loudness</code></div>
+   <div class="st d" style="--i:5"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-list-checks"/></svg></span><em class="sn">06</em><b>Check</b>compare to sample<code>render · storyboard</code></div>
   </div></div>
 
- <div class="route" id="r2"><div class="top"><h3>Your photos & clips → beat-synced reel</h3><span class="badge t">TESTED: 2 REELS FROM PHONE FOOTAGE</span></div><p class="you">You give: a folder of media + a song (or its link).</p>
-  <div class="chain">
-   <div class="st a"><b>Find the song</b>full track, exact section<code>yt-dlp · envelope match</code></div>
-   <div class="st a"><b>Beat grid</b>snap cuts to onsets<code>detect_beats</code></div>
-   <div class="st v"><b>Fit to 9:16</b>whole group or full crop + pan<code>portrait_fit</code></div>
-   <div class="st v"><b>Cut + hit-cuts</b>whip, punch, spin, glitch<code>add_clip · cut_fx</code></div>
-   <div class="st l"><b>Design the light</b>read the frame, write custom JSX, preview on your footage<code>ec_preview<br>ec_script</code></div>
-   <div class="st d"><b>Render</b>draft then final<code>render</code></div>
+ <div class="route" id="r2"><div class="top"><h3>Your photos & clips → beat-synced reel</h3><button class="replay" type="button"><svg class="i" aria-hidden="true"><use href="#i-repeat"/></svg>Replay</button><span class="badge t">TESTED: 2 REELS FROM PHONE FOOTAGE</span></div><p class="you">You give: a folder of media + a song (or its link).</p>
+  <div class="chain" style="--n:6">
+   <div class="st a" style="--i:0"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-headphones"/></svg></span><em class="sn">01</em><b>Find the song</b>full track, exact section<code>yt-dlp · envelope match</code></div>
+   <div class="st a" style="--i:1"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-drum"/></svg></span><em class="sn">02</em><b>Beat grid</b>snap cuts to onsets<code>detect_beats</code></div>
+   <div class="st v" style="--i:2"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-crop"/></svg></span><em class="sn">03</em><b>Fit to 9:16</b>whole group or full crop + pan<code>portrait_fit</code></div>
+   <div class="st v" style="--i:3"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-scissors"/></svg></span><em class="sn">04</em><b>Cut + hit-cuts</b>whip, punch, spin, glitch<code>add_clip · cut_fx</code></div>
+   <div class="st l" style="--i:4"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-wand-sparkles"/></svg></span><em class="sn">05</em><b>Design the light</b>read the frame, write custom JSX, preview on your footage<code>ec_preview<br>ec_script</code></div>
+   <div class="st d" style="--i:5"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></span><em class="sn">06</em><b>Render</b>draft then final<code>render</code></div>
   </div></div>
 
- <div class="route" id="r3"><div class="top"><h3>Idea → finished video</h3><span class="badge p">PARTS TESTED, NOT RUN AS ONE CHAIN</span></div><p class="you">You give: one sentence.</p>
-  <div class="chain">
-   <div class="st d"><b>Script + shots</b>Claude plans<code>skill playbook</code></div>
-   <div class="st l"><b>Footage</b>free stock<code>search_media<br>NASA · Wikimedia · Archive</code></div>
-   <div class="st a"><b>Voice</b>local TTS<code>voiceover</code></div>
-   <div class="st a"><b>Music</b>composed to length<code>score_for_video</code></div>
-   <div class="st v"><b>Assemble</b>captions, sfx, ducking<code>add_captions · sfx_on_cuts<br>duck_music</code></div>
-   <div class="st d"><b>Render</b><code>render</code></div>
+ <div class="route" id="r3"><div class="top"><h3>Idea → finished video</h3><button class="replay" type="button"><svg class="i" aria-hidden="true"><use href="#i-repeat"/></svg>Replay</button><span class="badge p">PARTS TESTED, NOT RUN AS ONE CHAIN</span></div><p class="you">You give: one sentence.</p>
+  <div class="chain" style="--n:6">
+   <div class="st d" style="--i:0"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-lightbulb"/></svg></span><em class="sn">01</em><b>Script + shots</b>Claude plans<code>skill playbook</code></div>
+   <div class="st l" style="--i:1"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-film"/></svg></span><em class="sn">02</em><b>Footage</b>free stock<code>search_media<br>NASA · Wikimedia · Archive</code></div>
+   <div class="st a" style="--i:2"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></span><em class="sn">03</em><b>Voice</b>local TTS<code>voiceover</code></div>
+   <div class="st a" style="--i:3"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-music"/></svg></span><em class="sn">04</em><b>Music</b>composed to length<code>score_for_video</code></div>
+   <div class="st v" style="--i:4"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg></span><em class="sn">05</em><b>Assemble</b>captions, sfx, ducking<code>add_captions · sfx_on_cuts<br>duck_music</code></div>
+   <div class="st d" style="--i:5"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></span><em class="sn">06</em><b>Render</b><code>render</code></div>
   </div></div>
 
- <div class="route" id="r4"><div class="top"><h3>Explainer video</h3><span class="badge p">PARTS TESTED, ANIMATION PACK SMOKE-TESTED</span></div><p class="you">You give: a topic or script.</p>
-  <div class="chain">
-   <div class="st d"><b>Script</b>scene by scene</div>
-   <div class="st a"><b>Voice</b>Kokoro + Parakeet timings<code>voiceover</code></div>
-   <div class="st l"><b>Scenes</b>animated graphs, 3D, vox style<code>animation skills (optional)</code></div>
-   <div class="st v"><b>Edit</b>captions on the words<code>add_captions</code></div>
-   <div class="st a"><b>Score</b><code>garageband-pro</code></div>
-   <div class="st d"><b>Render</b><code>render</code></div>
+ <div class="route" id="r4"><div class="top"><h3>Explainer video</h3><button class="replay" type="button"><svg class="i" aria-hidden="true"><use href="#i-repeat"/></svg>Replay</button><span class="badge p">PARTS TESTED, ANIMATION PACK SMOKE-TESTED</span></div><p class="you">You give: a topic or script.</p>
+  <div class="chain" style="--n:6">
+   <div class="st d" style="--i:0"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg></span><em class="sn">01</em><b>Script</b>scene by scene</div>
+   <div class="st a" style="--i:1"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></span><em class="sn">02</em><b>Voice</b>Kokoro + Parakeet timings<code>voiceover</code></div>
+   <div class="st l" style="--i:2"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-clapperboard"/></svg></span><em class="sn">03</em><b>Scenes</b>animated graphs, 3D, vox style<code>animation skills (optional)</code></div>
+   <div class="st v" style="--i:3"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-scissors"/></svg></span><em class="sn">04</em><b>Edit</b>captions on the words<code>add_captions</code></div>
+   <div class="st a" style="--i:4"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-music"/></svg></span><em class="sn">05</em><b>Score</b><code>garageband-pro</code></div>
+   <div class="st d" style="--i:5"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></span><em class="sn">06</em><b>Render</b><code>render</code></div>
   </div></div>
 
- <div class="route" id="r5"><div class="top"><h3>Edit raw footage</h3><span class="badge p">PARTS TESTED</span></div><p class="you">You give: talking head, trip clips, screen recording.</p>
-  <div class="chain">
-   <div class="st v"><b>Tighten</b>cut silences<code>remove_silence</code></div>
-   <div class="st v"><b>Steady</b><code>stabilize</code></div>
-   <div class="st a"><b>Clean audio</b><code>audio_fx · duck_music</code></div>
-   <div class="st v"><b>Look</b><code>grade · apply_lut · effect</code></div>
-   <div class="st v"><b>Captions</b><code>transcribe · add_captions</code></div>
-   <div class="st d"><b>Render</b><code>render</code></div>
+ <div class="route" id="r5"><div class="top"><h3>Edit raw footage</h3><button class="replay" type="button"><svg class="i" aria-hidden="true"><use href="#i-repeat"/></svg>Replay</button><span class="badge p">PARTS TESTED</span></div><p class="you">You give: talking head, trip clips, screen recording.</p>
+  <div class="chain" style="--n:6">
+   <div class="st v" style="--i:0"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-split"/></svg></span><em class="sn">01</em><b>Tighten</b>cut silences<code>remove_silence</code></div>
+   <div class="st v" style="--i:1"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-aperture"/></svg></span><em class="sn">02</em><b>Steady</b><code>stabilize</code></div>
+   <div class="st a" style="--i:2"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-audio-lines"/></svg></span><em class="sn">03</em><b>Clean audio</b><code>audio_fx · duck_music</code></div>
+   <div class="st v" style="--i:3"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-palette"/></svg></span><em class="sn">04</em><b>Look</b><code>grade · apply_lut · effect</code></div>
+   <div class="st v" style="--i:4"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-captions"/></svg></span><em class="sn">05</em><b>Captions</b><code>transcribe · add_captions</code></div>
+   <div class="st d" style="--i:5"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></span><em class="sn">06</em><b>Render</b><code>render</code></div>
   </div></div>
 
- <div class="route" id="r6"><div class="top"><h3>Music first</h3><span class="badge t">TESTED END TO END</span></div><p class="you">You give: a mood, genre or video length.</p>
-  <div class="chain">
-   <div class="st a"><b>Compose</b>16 genres, to length<code>generate_song</code></div>
-   <div class="st a"><b>Shape</b>chords, drums, melody<code>add_chords · add_drums<br>add_melody</code></div>
-   <div class="st a"><b>Render</b>FluidSynth + GM sounds<code>render_audio</code></div>
-   <div class="st a"><b>Master</b>loudness, polish<code>master</code></div>
-   <div class="st l"><b>Open</b>in GarageBand<code>gb_import</code></div>
-   <div class="st v"><b>Use</b>score a video<code>score_for_video</code></div>
+ <div class="route" id="r6"><div class="top"><h3>Music first</h3><button class="replay" type="button"><svg class="i" aria-hidden="true"><use href="#i-repeat"/></svg>Replay</button><span class="badge t">TESTED END TO END</span></div><p class="you">You give: a mood, genre or video length.</p>
+  <div class="chain" style="--n:6">
+   <div class="st a" style="--i:0"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-music"/></svg></span><em class="sn">01</em><b>Compose</b>16 genres, to length<code>generate_song</code></div>
+   <div class="st a" style="--i:1"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg></span><em class="sn">02</em><b>Shape</b>chords, drums, melody<code>add_chords · add_drums<br>add_melody</code></div>
+   <div class="st a" style="--i:2"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></span><em class="sn">03</em><b>Render</b>FluidSynth + GM sounds<code>render_audio</code></div>
+   <div class="st a" style="--i:3"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg></span><em class="sn">04</em><b>Master</b>loudness, polish<code>master</code></div>
+   <div class="st l" style="--i:4"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-folder-open"/></svg></span><em class="sn">05</em><b>Open</b>in GarageBand<code>gb_import</code></div>
+   <div class="st v" style="--i:5"><span class="sti"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg></span><em class="sn">06</em><b>Use</b>score a video<code>score_for_video</code></div>
   </div></div>
 
  <div class="legend reveal"><span><i style="background:var(--lime)"></i>video edit</span><span><i style="background:var(--mag)"></i>audio / music / voice</span><span><i style="background:var(--cy)"></i>assets, lights, scenes</span><span><i style="background:var(--am)"></i>plan / check / deliver</span></div>
@@ -487,13 +565,13 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
  <h2 class="reveal">Songs, clips and memes, found and dropped in</h2>
  <p class="sec-lede reveal">Ask in plain English. Claude searches, downloads into your project and logs the source of every file.</p>
  <div class="med reveal">
-  <div class="mc" style="--c:var(--mag)"><span class="em">▶</span><h3>YouTube songs & videos</h3><p>Search with the official API (or keyless fallback), then download the audio as mp3 or the video up to 1080p with <b>yt-dlp</b>. Find a reference reel's original song, grab a track, pull a clip. Placed straight on the timeline.</p>
+  <div class="mc" style="--c:var(--mag)"><span class="em"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></span><h3>YouTube songs & videos</h3><p>Search with the official API (or keyless fallback), then download the audio as mp3 or the video up to 1080p with <b>yt-dlp</b>. Find a reference reel's original song, grab a track, pull a clip. Placed straight on the timeline.</p>
    <div class="tags"><span>search</span><span>mp3 audio</span><span>mp4 up to 1080p</span><span>exact-section match</span></div><code class="q">"Find the full song from this reel and cut my clips to its beat"</code></div>
-  <div class="mc" style="--c:var(--lime)"><span class="em">😂</span><h3>Memes & reaction clips</h3><p><b>Klipy</b> for GIFs, memes and short clips (saved as mp4), <b>Imgflip</b> blank templates to caption, and fresh <b>Reddit</b> memes by subreddit. Dropped in as overlays or cut-aways.</p>
+  <div class="mc" style="--c:var(--lime)"><span class="em"><svg class="i" aria-hidden="true"><use href="#i-laugh"/></svg></span><h3>Memes & reaction clips</h3><p><b>Klipy</b> for GIFs, memes and short clips (saved as mp4), <b>Imgflip</b> blank templates to caption, and fresh <b>Reddit</b> memes by subreddit. Dropped in as overlays or cut-aways.</p>
    <div class="tags"><span>Klipy</span><span>Imgflip templates</span><span>Reddit memes</span><span>overlay</span></div><code class="q">"Add a funny cat reaction at 0:12 and a Drake meme at the punchline"</code></div>
-  <div class="mc" style="--c:var(--mag)"><span class="em">🎛</span><h3>Autopilot or Directed</h3><p>Claude first surveys your files: orientation, length, resolution, and whether anyone is really speaking. <b>Autopilot</b> decides everything and tells you the plan in one line. <b>Directed</b> asks a few short questions built from what it found, then edits from your answers.</p><code>survey_media</code></div>
-  <div class="mc" style="--c:var(--lime)"><span class="em">☁</span><h3>Google Drive links</h3><p>Paste a public Drive link, a file or a whole folder, and the clips land in your project, ready to edit. Public links only: no sign-in, nothing private is touched.</p><code>drive_download</code></div>
-  <div class="mc" style="--c:var(--cy)"><span class="em">🎞</span><h3>Free stock, music & sound effects</h3><p>No key needed: <b>NASA</b>, <b>Wikimedia</b>, <b>Internet Archive</b>, <b>Openverse</b>, <b>ccMixter</b> and <b>Soundza</b>. Whooshes on the cuts, ambient beds, real space footage.</p>
+  <div class="mc" style="--c:var(--mag)"><span class="em"><svg class="i" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg></span><h3>Autopilot or Directed</h3><p>Claude first surveys your files: orientation, length, resolution, and whether anyone is really speaking. <b>Autopilot</b> decides everything and tells you the plan in one line. <b>Directed</b> asks a few short questions built from what it found, then edits from your answers.</p><code>survey_media</code></div>
+  <div class="mc" style="--c:var(--lime)"><span class="em"><svg class="i" aria-hidden="true"><use href="#i-folder-open"/></svg></span><h3>Google Drive links</h3><p>Paste a public Drive link, a file or a whole folder, and the clips land in your project, ready to edit. Public links only: no sign-in, nothing private is touched.</p><code>drive_download</code></div>
+  <div class="mc" style="--c:var(--cy)"><span class="em"><svg class="i" aria-hidden="true"><use href="#i-film"/></svg></span><h3>Free stock, music & sound effects</h3><p>No key needed: <b>NASA</b>, <b>Wikimedia</b>, <b>Internet Archive</b>, <b>Openverse</b>, <b>ccMixter</b> and <b>Soundza</b>. Whooshes on the cuts, ambient beds, real space footage.</p>
    <div class="tags"><span>NASA</span><span>Wikimedia</span><span>Internet Archive</span><span>Openverse</span><span>ccMixter</span><span>Soundza</span></div><code class="q">"Drop a whoosh on every cut and add NASA moon footage as b-roll"</code></div>
  </div>
  <p class="sec-lede reveal" style="margin-top:16px;font-size:13px">YouTube and Klipy use optional free keys (<code style="font-family:var(--mono)">10x key NAME=value</code>); YouTube search falls back to keyless. Downloading from YouTube is against its terms, and copyrighted songs and memes can be muted or flagged if you post publicly. Built for personal videos; every download's source and license is logged to <code style="font-family:var(--mono)">credits.json</code>.</p>
@@ -503,13 +581,13 @@ footer a{color:#c9c9da}footer a:hover{color:var(--lime)}
  <div class="eyebrow reveal">Toolbox</div>
  <h2 class="reveal">Everything an editor reaches for</h2>
  <div class="bento reveal">
-  <div class="bt w3" style="--c:var(--lime)"><h3>Cut & shape</h3><p>Non-destructive project, undo history, exact frame math.</p><div class="tags"><span>add_clip</span><span>split_clip</span><span>trim_clip</span><span>move_clip</span><span>set_speed</span><span>freeze_frame</span><span>remove_silence</span><span>undo</span></div></div>
-  <div class="bt w3" style="--c:var(--mag)"><h3>Motion & transitions</h3><p>Hit-cuts built for short-form.</p><div class="tags"><span>cut_fx ×9</span><span>transition</span><span>animate</span><span>effect ×17</span><span>stabilize</span><span>chroma_key</span></div></div>
-  <div class="bt w2" style="--c:var(--cy)"><h3>Free media</h3><p>10 sources, licenses logged.</p><div class="tags"><span>NASA</span><span>Wikimedia</span><span>Internet Archive</span><span>Openverse</span><span>ccMixter</span><span>Soundza</span><span>Imgflip</span><span>Reddit memes</span><span>Klipy*</span><span>YouTube*</span></div></div>
-  <div class="bt w2" style="--c:var(--am)"><h3>Sound & voice</h3><p>Local, no API bill.</p><div class="tags"><span>Kokoro TTS</span><span>Parakeet timings</span><span>duck_music</span><span>audio_fx ×6</span><span>sfx_on_cuts</span></div></div>
-  <div class="bt w2" style="--c:var(--lime)"><h3>Music studio</h3><p>Compose, mix, master, open in GarageBand.</p><div class="tags"><span>16 genres</span><span>22 drum patterns</span><span>chords</span><span>melody</span><span>render_stems</span><span>master</span></div></div>
-  <div class="bt w3" style="--c:var(--cy)"><h3>Understand any video</h3><p>Sample cloning that reads the original.</p><div class="tags"><span>analyze_video</span><span>reverse_engineer</span><span>detect_beats</span><span>storyboard</span><span>transcribe</span></div></div>
-  <div class="bt w3" style="--c:var(--mag)"><h3>Lights & graphics</h3><p>EffectCraft engine: custom per shot, previewed on your footage.</p><div class="tags"><span>ec_script</span><span>ec_preview</span><span>ec_light_signature</span><span>ec_flare</span><span>ec_shockwave</span><span>ec_sweep</span><span>ec_leak</span><span>add_title</span></div></div>
+  <div class="bt w3" style="--c:var(--lime)"><span class="bi"><svg class="i" aria-hidden="true"><use href="#i-scissors"/></svg></span><h3>Cut & shape</h3><p>Non-destructive project, undo history, exact frame math.</p><div class="tags"><span>add_clip</span><span>split_clip</span><span>trim_clip</span><span>move_clip</span><span>set_speed</span><span>freeze_frame</span><span>remove_silence</span><span>undo</span></div></div>
+  <div class="bt w3" style="--c:var(--mag)"><span class="bi"><svg class="i" aria-hidden="true"><use href="#i-zap"/></svg></span><h3>Motion & transitions</h3><p>Hit-cuts built for short-form.</p><div class="tags"><span>cut_fx ×9</span><span>transition</span><span>animate</span><span>effect ×17</span><span>stabilize</span><span>chroma_key</span></div></div>
+  <div class="bt w2" style="--c:var(--cy)"><span class="bi"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg></span><h3>Free media</h3><p>10 sources, licenses logged.</p><div class="tags"><span>NASA</span><span>Wikimedia</span><span>Internet Archive</span><span>Openverse</span><span>ccMixter</span><span>Soundza</span><span>Imgflip</span><span>Reddit memes</span><span>Klipy*</span><span>YouTube*</span></div></div>
+  <div class="bt w2" style="--c:var(--am)"><span class="bi"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></span><h3>Sound & voice</h3><p>Local, no API bill.</p><div class="tags"><span>Kokoro TTS</span><span>Parakeet timings</span><span>duck_music</span><span>audio_fx ×6</span><span>sfx_on_cuts</span></div></div>
+  <div class="bt w2" style="--c:var(--lime)"><span class="bi"><svg class="i" aria-hidden="true"><use href="#i-music"/></svg></span><h3>Music studio</h3><p>Compose, mix, master, open in GarageBand.</p><div class="tags"><span>16 genres</span><span>22 drum patterns</span><span>chords</span><span>melody</span><span>render_stems</span><span>master</span></div></div>
+  <div class="bt w3" style="--c:var(--cy)"><span class="bi"><svg class="i" aria-hidden="true"><use href="#i-scan-search"/></svg></span><h3>Understand any video</h3><p>Sample cloning that reads the original.</p><div class="tags"><span>analyze_video</span><span>reverse_engineer</span><span>detect_beats</span><span>storyboard</span><span>transcribe</span></div></div>
+  <div class="bt w3" style="--c:var(--mag)"><span class="bi"><svg class="i" aria-hidden="true"><use href="#i-wand-sparkles"/></svg></span><h3>Lights & graphics</h3><p>EffectCraft engine: custom per shot, previewed on your footage.</p><div class="tags"><span>ec_script</span><span>ec_preview</span><span>ec_light_signature</span><span>ec_flare</span><span>ec_shockwave</span><span>ec_sweep</span><span>ec_leak</span><span>add_title</span></div></div>
  </div>
  <p class="sec-lede reveal" style="margin-top:14px;font-size:13px">* optional free key; YouTube search also works without one.</p>
 </div></section>
@@ -583,6 +661,30 @@ const m=document.getElementById('mascot'),pupils=[...m.querySelectorAll('.pupil'
 addEventListener('pointermove',e=>{const r=m.getBoundingClientRect(),s=r.width/260;pupils.forEach(p=>{const cx=r.left+(+p.dataset.cx)*s,cy=r.top+(+p.dataset.cy)*s,dx=e.clientX-cx,dy=e.clientY-cy,d=Math.hypot(dx,dy)||1,k=Math.min(8,d/18);p.style.transform=`translate(${dx/d*k}px,${dy/d*k}px)`})});
 const lines=["Ready when you are.","Drop the beat.","More flares?","Cut. Print. Ship.","Whip pan incoming.","I never blink. Okay, a little."];let li=0;
 const b=document.getElementById('bubble');m.addEventListener('click',()=>{li=(li+1)%lines.length;b.textContent=lines[li]});setInterval(()=>{li=(li+1)%lines.length;b.textContent=lines[li]},4200);
+
+// ===== polish: progress, nav spy, tab pill, route walkthrough, step copy, count-up, magnetic buttons
+const prog=document.getElementById('prog');
+addEventListener('scroll',()=>{const h=document.documentElement;prog.style.transform=`scaleX(${Math.min(1,scrollY/Math.max(1,h.scrollHeight-innerHeight))})`},{passive:true});
+const spyLinks=[...document.querySelectorAll('nav .links a[href^="#"]')];
+const spy=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){spyLinks.forEach(a=>a.classList.toggle('act',a.getAttribute('href')==='#'+e.target.id))}}),{rootMargin:'-45% 0px -50% 0px'});
+spyLinks.forEach(a=>{const t=document.querySelector(a.getAttribute('href'));if(t)spy.observe(t)});
+// sliding pill behind the active tab
+const tabsEl=document.getElementById('tabs');const ind=document.createElement('i');ind.className='ind';tabsEl.prepend(ind);
+function movePill(){const on=tabsEl.querySelector('.tab.on');if(!on){return}ind.style.left=on.offsetLeft+'px';ind.style.top=on.offsetTop+'px';ind.style.width=on.offsetWidth+'px';ind.style.height=on.offsetHeight+'px'}
+addEventListener('resize',movePill);setTimeout(movePill,50);document.fonts&&document.fonts.ready.then(movePill);
+// walk a route in order: each step lights up, then stays softly marked
+function walk(route){const steps=[...route.querySelectorAll('.st')];steps.forEach(s=>s.classList.remove('lit','done'));
+  steps.forEach((s,i)=>setTimeout(()=>{if(i)steps[i-1].classList.replace('lit','done');s.classList.add('lit');if(i===steps.length-1)setTimeout(()=>{s.classList.replace('lit','done')},700)},500+i*420))}
+document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{setTimeout(movePill,0);const r=document.getElementById(t.dataset.r);if(r)walk(r)}));
+document.querySelectorAll('.replay').forEach(b=>b.addEventListener('click',()=>walk(b.closest('.route'))));
+const firstRoute=document.querySelector('.route.on');if(firstRoute)new IntersectionObserver((es,o)=>{if(es[0].isIntersecting){walk(firstRoute);o.disconnect()}},{threshold:.4}).observe(firstRoute);
+// click a step to copy its first tool name
+document.querySelectorAll('.st').forEach(st=>st.addEventListener('click',()=>{const c=st.querySelector('code');if(!c)return;const tool=c.textContent.trim().split(/[\s·]+/)[0];if(!/^[a-z_]+$/.test(tool))return;navigator.clipboard&&navigator.clipboard.writeText(tool);toast.textContent='Copied '+tool;toast.classList.add('on');setTimeout(()=>{toast.classList.remove('on');toast.textContent='Copied'},1400)}));
+// count-up numbers
+const cio=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;cio.unobserve(e.target);const el=e.target,to=+el.dataset.count,t0=performance.now();(function f(t){const k=Math.min(1,(t-t0)/900);el.textContent=Math.round(to*(1-Math.pow(1-k,3)));if(k<1)requestAnimationFrame(f)})(t0)}),{threshold:.6});
+document.querySelectorAll('[data-count]').forEach(el=>cio.observe(el));
+// magnetic primary buttons (pointer devices only)
+if(matchMedia('(hover:hover)').matches)document.querySelectorAll('.btn.pri,.cp').forEach(b=>{b.addEventListener('pointermove',e=>{const r=b.getBoundingClientRect();b.style.transform=`translate(${(e.clientX-r.left-r.width/2)*.12}px,${(e.clientY-r.top-r.height/2)*.18}px)`});b.addEventListener('pointerleave',()=>{b.style.transform=''})});
 </script>
 </body>
 </html>
