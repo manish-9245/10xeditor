@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# 10x: doctor | update | repair | key NAME=value | uninstall | version
+set -uo pipefail
+TENX_HOME="${TENX_HOME:-$HOME/.10xeditor}"
+SITE="${TENX_SITE:-https://10xeditor.buildwithmanish.com}"
+KIT="$TENX_HOME/kit"; VENV="$TENX_HOME/venv"
+if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; D=$'\033[2m'; N=$'\033[0m'; else B=; G=; Y=; R=; D=; N=; fi
+ok()   { printf "  ${G}✓${N} %-26s %s\n" "$1" "${2:-}"; }
+miss() { printf "  ${R}✗${N} %-26s %s\n" "$1" "${2:-}"; FAIL=$((FAIL+1)); }
+opt()  { printf "  ${Y}○${N} %-26s ${D}%s${N}\n" "$1" "${2:-}"; }
+
+doctor() {
+  FAIL=0
+  printf "\n${B}10xeditor doctor${N}\n\n${B}Core${N}\n"
+  [ -x "$VENV/bin/python" ] && ok "python env" "$("$VENV/bin/python" --version 2>&1)" || miss "python env" "run: 10x repair"
+  "$VENV/bin/python" -c "import mcp, numpy, yt_dlp" 2>/dev/null && ok "mcp · numpy · yt-dlp" || miss "python packages" "run: 10x repair"
+  KD=""; for d in /Applications "$HOME/Applications"; do [ -x "$d/kdenlive.app/Contents/MacOS/melt" ] && KD="$d/kdenlive.app/Contents/MacOS"; done
+  [ -n "$KD" ] && ok "Kdenlive (melt, ffmpeg)" "$KD" || miss "Kdenlive" "brew install --cask kdenlive"
+  command -v fluidsynth >/dev/null && ok "fluidsynth" "$(command -v fluidsynth)" || miss "fluidsynth" "brew install fluid-synth"
+  [ -s "$TENX_HOME/soundfonts/GeneralUser-GS.sf2" ] && ok "soundfont" "GeneralUser GS" || miss "soundfont" "run: 10x repair"
+  printf "\n${B}Claude Code${N}\n"
+  if command -v claude >/dev/null; then
+    ok "claude CLI" "$(claude --version 2>/dev/null | head -1)"
+    for m in kdenlive-pro garageband-pro; do
+      claude mcp get "$m" 2>/dev/null | grep -q "$KIT/mcp" && ok "mcp $m" "registered" || miss "mcp $m" "run: 10x repair"
+    done
+  else miss "claude CLI" "install Claude Code, then: 10x repair"; fi
+  for s in kdenlive-pro garageband-pro; do [ -f "$HOME/.claude/skills/$s/SKILL.md" ] && ok "skill $s" || miss "skill $s" "run: 10x repair"; done
+  printf "\n${B}Optional${N}\n"
+  [ -d /Applications/GarageBand.app ] && ok "GarageBand" "opens the MIDI we write" || opt "GarageBand" "not installed: music still renders to wav/mp3"
+  [ -d "$HOME/claude-animation-skills" ] && ok "animation skill pack" "15 styles" || opt "animation skill pack" "10x repair --animation"
+  [ -f "$HOME/claude-animation-skills/kit/models/kokoro-v1.0.onnx" ] && ok "AI voices (Kokoro)" || opt "AI voices (Kokoro)" "10x repair --voice  (~1 GB)"
+  [ -d "$HOME/rea-video" ] && ok "rea-video" "shot-by-shot breakdown" || opt "rea-video" "10x repair --animation"
+  KF="$HOME/.kdenlive-pro/keys.env"
+  for k in YOUTUBE_API_KEY KLIPY_API_KEY; do grep -q "^$k=" "$KF" 2>/dev/null && ok "key $k" "set" || opt "key $k" "optional: 10x key $k=..."; done
+  echo
+  if [ "$FAIL" = 0 ]; then printf "${G}${B}All good.${N} Restart Claude Code after any change.\n\n"; else printf "${R}${B}$FAIL problem(s).${N} Most are fixed by: 10x repair\n\n"; fi
+  return "$FAIL"
+}
+
+case "${1:-doctor}" in
+  doctor) doctor;;
+  update|repair) shift; exec bash -c "curl -fsSL '$SITE/install.sh' | bash -s -- --yes $*";;
+  key)
+    [ -n "${2:-}" ] || { echo "usage: 10x key NAME=value   (YOUTUBE_API_KEY, KLIPY_API_KEY)"; exit 2; }
+    "$VENV/bin/python" "$KIT/mcp/kdenlive-pro/server.py" --set-key "$2" && echo "Restart Claude Code to load it.";;
+  uninstall)
+    printf "Remove 10xeditor (MCP servers, skills, %s)? Your projects stay. [y/N] " "$TENX_HOME"; read -r a
+    [ "$a" = y ] || exit 0
+    command -v claude >/dev/null && for m in kdenlive-pro garageband-pro; do claude mcp remove "$m" -s user >/dev/null 2>&1; done
+    rm -rf "$HOME/.claude/skills/kdenlive-pro" "$HOME/.claude/skills/garageband-pro" "$TENX_HOME" "$HOME/.local/bin/10x"
+    echo "Removed. Projects in ~/KdenliveProjects and ~/GarageBandProjects were kept.";;
+  version) cat "$KIT/VERSION" 2>/dev/null || echo dev;;
+  *) echo "10x: doctor | update | repair | key NAME=value | uninstall | version"; exit 2;;
+esac

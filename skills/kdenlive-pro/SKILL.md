@@ -1,0 +1,73 @@
+---
+name: kdenlive-pro
+description: Edit video with Kdenlive through the kdenlive-pro MCP. Use when the user wants to edit, cut, assemble, color-grade, caption or render a video, wants a video edited "like this sample/reference video", or wants free stock footage, music, sound effects or images added. Triggers - kdenlive, edit this video, make a reel/short/montage, copy this style, add music/sfx, stock footage.
+---
+
+> **Requires the `kdenlive-pro` MCP server** (plus Kdenlive / FluidSynth). One command sets up everything: `curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | bash`. Check with `10x doctor`.
+
+# kdenlive-pro workflow
+
+Tools come from the `kdenlive-pro` MCP server (mcp__kdenlive-pro__*). Times are seconds. Projects live in `~/KdenliveProjects/<name>/`.
+If the tools are missing, tell the user to run `10x doctor` (or re-run the 10xeditor installer) and restart the Claude session.
+
+## 0. Always first
+`doctor` once per session. If melt/ffmpeg show MISSING, stop and report. Note which API keys are unset (providers needing keys are skipped, not fatal).
+
+## A. "Edit my footage like this sample video"  (main path)
+1. `analyze_video(sample)` - read it back to the user in one line: length, shots, cuts/min, brightness/saturation, loudness, fades.
+2. `recreate_edit(project, sample, footage=[...], music=optional)` - clones frame size/fps, cut rhythm (every sample shot -> same-length shot), grade, fades, loudness target.
+3. Add what the sample has that analysis can't see: titles (`add_text`), whoosh/hit on cuts (`sfx_on_cuts(project, sfx=<asset id or file path>)`), music (find with `search_media`).
+   Look at 2-3 frames of the **sample** (`extract_frame`, then Read the PNG) to judge text, color look, framing; mirror what you see with `add_text`, `grade`, `add_filter`.
+4. `render` -> `analyze_video(render)` and compare with the sample numbers (shot count, cuts/min, LUFS must be close). Look at frames of the render. Fix, re-render.
+5. `export_kdenlive(open_app=true)` so the user can fine-tune in the Kdenlive GUI. Give the .mp4 and .kdenlive paths.
+Tune: if cut count is off, rerun with `scene_threshold` 0.2 (softer cuts) or 0.4 (fewer). Footage shorter than the sample is reused (looped), say so.
+
+## B. Build from scratch
+`new_project` (vertical = 1080x1920) -> `ingest` -> `add_clip` (V1 append; audio is linked automatically) -> `split_clip` / `remove_clip` (ripple) -> `grade`, `fade`, `add_text`, `add_filter(service=...)` (service names are validated against melt) -> `set_target_loudness(-14)` for social -> `render`.
+Tracks: V1,V2.. video; A1,A2.. audio (A1 = clip audio, A2 = music, A3 = sfx). A clip can't overlap another on the same track.
+
+## C. Media: stock, music, sfx, memes, YouTube
+`search_media(query, kind=video|music|sfx|image|meme)` -> show the user title + license -> `download_media(project, result)` (also ingests it) -> `add_clip`. Overlay memes/GIFs on V2 with `add_clip(track="V2", start_s, dur_s)`; they fit the frame.
+- The user makes **personal, non-monetized videos for friends and family**: do NOT pass `commercial_ok`, do not lecture about meme/GIF licenses. Still keep `credits.json`; mention only if they say they will upload publicly (copyrighted music/memes can get muted or flagged).
+- Sources by kind (first = tried first; if one fails it appears under `skipped` in the result):
+  - video: youtube, nasa, wikimedia, internetarchive
+  - music: youtube, ccmixter, openverse, internetarchive, wikimedia (or compose it with garageband-pro)
+  - sfx: soundza (20 CC0 samples downloadable keyless), openverse, wikimedia
+  - meme: imgflip (blank templates -> add the joke with `add_text`), klipy (GIF/meme/clip mp4; needs its saved key), memeapi (Reddit, query = ONE subreddit name, no spaces)
+  - image: nasa, openverse, wikimedia
+  - Only klipy and youtube use keys, both already saved. Other keyed services were removed on purpose; don't suggest or re-add them unless the user supplies a key.
+- YouTube: search works with or without the API key (falls back to yt-dlp search); download uses yt-dlp (mp4 <=1080p for video, mp3 for music/sfx). Long mixes are huge: pass the chosen `in_s`/`dur_s` to `add_clip` to use only a slice. Prefer an exact short result over a 2-hour mix.
+- Keys live in `~/.kdenlive-pro/keys.env` (persistent). Never ask for keys in chat; if one is missing tell the user to run `10x key NAME=value` in a terminal and restart the session.
+- Don't use copyrighted music from the user's samples without telling them it may trigger claims on upload.
+
+## D. Effects and animations
+Read `~/.claude/skills/kdenlive-pro/effects.md` for verified MLT effects (glitch, RGB split, shake, vignette, chroma key, speed, transitions...) and how to use them.
+Animated B-roll/inserts: the animation skills (/graph, /ps2, /sims, /roblox, /vox, /kurzgesagt, /minecraft, /low-poly, /map-route, /breakdown, /dan-koe, /minimalistic-graphics; voiced explainers: /stick-figure, /zach-3d-films) each output a silent 1080x1920 mp4. `ingest` it, then `add_clip` it as a V1 shot or V2 overlay and add music/voice/sfx in this editor.
+
+## Rules
+- Never overwrite the user's source files; outputs stay in the project folder.
+- Verify before claiming done: render, probe, and look at frames.
+- Raw MLT filters via `add_filter` need a valid service name (`melt -query filters` from `/Applications/kdenlive.app/Contents/MacOS`); a typo renders silently as a no-op.
+
+## E. Power tools (all tested)
+- **Draft first**: `render(project, draft=True)` = 3-4 s half-size preview; `storyboard(video)` -> contact sheet PNG, Read it. Final render without draft. `undo(project, steps)` reverts edits.
+- **Framing**: `fill_frame` (crop-to-fill, do it BEFORE animate/transform/overlay), `transform` (x/y/w/h/opacity), `overlay(asset, start_s, dur_s, position, size_pct)` for PiP / meme stickers.
+- **Motion**: `animate(clip, kind=zoom_in|zoom_out|pan_*|punch|shake|drift)`, `set_speed` (also negative = reverse), `freeze_frame`, `transition(clip, dissolve|slide_*|zoom, dur_s)`, `effect(clip, preset)` (glitch, vhs, shake, glow... see effects.md).
+- **Editing**: `split_clip`, `trim_clip`, `move_clip` (refuses overlaps), `duplicate_clip`, `remove_clip`, `remove_silence` (talking-head tightening), `set_volume`, `audio_fx(voice_clean|telephone|bass_boost|echo|deep_voice|chipmunk)`, `apply_lut`, `chroma_key`.
+- **Audio/beat**: `detect_beats` (BPM may read half/double time, e.g. 150 -> 75: judge by feel), `beat_montage(footage, music, beats_per_cut)`, `sfx_at`, `sfx_on_cuts`, `duck_music` under speech.
+- **Voice + captions**: `voiceover(text, voice, captions=True, caption_style=pop|word|line)` (Kokoro, local; Parakeet word timings drive the captions), `transcribe(path)` for existing speech, `add_captions`, `caption_timeline`.
+- **Reverse-engineering**: `analyze_video` (cuts/grade/loudness), `recreate_edit`, and `reverse_engineer(path)` (rea-video: shot-by-shot breakdown + VIDEO.md) for deep sample cloning.
+- **Music**: don't search for it, compose it: garageband-pro `score_for_video(duration_s=<video length>, mood=...)` then `ingest` + `add_clip` on A2 + `duck_music`.
+- Known limits: melt's consumer width/height options hang (use draft=True); titles are dynamictext, not the Titler; open the exported .kdenlive in the app once to eyeball it.
+- **Motion graphics from other tools**: render them as a transparent .mov (ffmpeg `-c:v qtrle`, rgba/argb) or .webm, `ingest`, `add_clip` on V2+ - alpha composites correctly over footage (verified). `chroma_key` uses frei0r.bluescreen0r (verified; melt's `chroma`/colorkey stay opaque in project renders).
+- Effect presets glitch/rgb_split needed explicit params (defaults are no-ops); all 17 video presets and 6 audio presets were measured to change the output.
+
+## F. Reels: hit-cuts, lights, motion graphics (all tested)
+Recipe for "make a reel from these clips/photos, to this song":
+1. `analyze_video` the reference, get the song (full track beats the 12 s snippet: find it, locate the snippet inside it by envelope cross-correlation, cut the window you need), `detect_beats`, and snap cut times to real onsets.
+2. `portrait_fit(path, dur_s, in_s, mode="fit"|"cover", focus_x, pan_to)` turns any clip/photo into a 1080x1920 clip: `fit` keeps the whole frame over a blurred copy (use for groups of people), `cover` fills and can pan across a group (`focus_x` -> `pan_to`). `ingest`, `add_clip` on V1 (append so cuts touch exactly), `animate(zoom_in)`.
+3. `cut_fx(a, b, kind, dur_s)` on each cut: whip_left/right/up/down, punch, spin, mosaic, glitch, flash. Shots of 1 beat use dur_s=0.2, longer shots 0.3.
+4. Lights: `lens_flare(at_s, x_pct, y_pct)` on a badge/headlight, `light_trace(start_s, dur_s, x0, x1, y0, y1)` draws a neon trace along a light bar with a star on the tip and pulse rings at the headlights (it dims the picture so it shows on white paint; y0->y1 follows a drifting car), `light_sweep`, `light_leak`, `flash`. Look at a frame first to place them; white-on-white is invisible without dim.
+5. `kinetic_title` (stacked pop-in lines), `progress_bar`, only when the user wants text/graphics; "no text" means none.
+6. Draft render, storyboard sheet, fix, final render. Quality tip: sources are often 576x1024, so `portrait_fit` upscales and sharpens lightly.
+- Opacity inside the affine filter does not fade; fade overlays with a `brightness` alpha filter (the light/flash tools do this).

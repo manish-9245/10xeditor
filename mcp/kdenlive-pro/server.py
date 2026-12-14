@@ -1,0 +1,2049 @@
+#!/usr/bin/env python3
+"""kdenlive-mcp-pro: edit video with Kdenlive/MLT over MCP.
+
+Idea borrowed from felixkarevo/kdenlive-mcp (JSON project -> Kdenlive doc + melt render),
+rebuilt small in Python, plus two things it lacks: cloning the edit style of a sample
+video, and fetching free stock video/music/SFX/images.
+"""
+import hashlib, ipaddress, json, os, re, shutil, socket, subprocess, sys, urllib.parse, urllib.request, uuid
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from mcp.server.fastmcp import FastMCP
+
+ROOT = Path(os.environ.get("KDENLIVE_PRO_ROOT", "~/KdenliveProjects")).expanduser()
+APP_BIN = Path(os.environ.get("KDENLIVE_BIN", "/Applications/kdenlive.app/Contents/MacOS"))
+UA = "kdenlive-mcp-pro/0.1"
+MAX_DOWNLOAD = 500 * 1024 * 1024
+KEYS_FILE = Path.home() / ".kdenlive-pro" / "keys.env"  # persistent keys: NAME=value per line; real env vars win
+if KEYS_FILE.exists():
+    for _l in KEYS_FILE.read_text().splitlines():
+        if "=" in _l and not _l.lstrip().startswith("#"):
+            _k, _v = _l.split("=", 1)
+            os.environ.setdefault(_k.strip(), _v.strip())
+
+mcp = FastMCP("kdenlive-pro")
+
+
+# ---------------------------------------------------------------- helpers
+def exe(name: str) -> str:
+    for c in (APP_BIN / name, shutil.which(name)):
+        if c and Path(c).exists():
+            return str(c)
+    raise RuntimeError(f"{name} not found; install Kdenlive/MLT/ffmpeg or set KDENLIVE_BIN")
+
+
+def run(cmd: list[str], timeout: int = 3600) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)  # no shell
+
+
+def safe(name: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name) or name.startswith("."):
+        raise ValueError("project name must match [A-Za-z0-9_.-], max 64 chars")
+    return name
+
+
+def pdir(name: str) -> Path:
+    return ROOT / safe(name)
+
+
+def load(name: str) -> dict:
+    f = pdir(name) / "project.json"
+    if not f.exists():
+        raise ValueError(f"no project '{name}'; call new_project first")
+    return json.loads(f.read_text())
+
+
+def save(p: dict) -> None:
+    f = pdir(p["name"]) / "project.json"
+    if f.exists():  # keep the last 40 versions for undo
+        h = f.parent / "_history"
+        h.mkdir(exist_ok=True)
+        (h / f"{p['rev']:06d}.json").write_text(f.read_text())
+        for old in sorted(h.glob("*.json"))[:-40]:
+            old.unlink()
+    p["rev"] += 1
+    f.write_text(json.dumps(p, indent=1))
+
+
+def frames(p: dict, secs: float) -> int:
+    return max(0, round(secs * p["fps"][0] / p["fps"][1]))
+
+
+def secs(p: dict, fr: int) -> float:
+    return round(fr * p["fps"][1] / p["fps"][0], 3)
+
+
+def rate(s: str) -> list[int]:
+    n, _, d = s.partition("/")
+    return [int(n), int(d or 1)] if int(d or 1) else [30, 1]
+
+
+def probe(path: str) -> dict:
+    r = run([exe("ffprobe"), "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path], 60)
+    if r.returncode:
+        raise ValueError(f"ffprobe failed: {r.stderr.strip()[:300]}")
+    j = json.loads(r.stdout)
+    v = next((s for s in j["streams"] if s["codec_type"] == "video"), None)
+    a = next((s for s in j["streams"] if s["codec_type"] == "audio"), None)
+    fmt = j["format"]
+    img = bool(v) and ("image2" in fmt.get("format_name", "") or fmt.get("format_name", "").endswith("_pipe")
+                       or float(fmt.get("duration", 0) or 0) == 0)
+    kind = "image" if img else "video" if v else "audio"
+    return {"kind": kind, "dur": float(fmt.get("duration") or 0), "has_audio": bool(a),
+            "w": v["width"] if v else 0, "h": v["height"] if v else 0,
+            "fps": rate(v.get("avg_frame_rate", "0/1") if v and v.get("avg_frame_rate") != "0/0" else "30/1") if v else None}
+
+
+def ensure_track(p: dict, name: str) -> dict:
+    t = next((t for t in p["tracks"] if t["name"] == name), None)
+    if t:
+        return t
+    if not re.fullmatch(r"[AV][1-9]\d?", name):
+        raise ValueError("track must look like V1, V2, A1, A2")
+    t = {"name": name, "kind": "audio" if name[0] == "A" else "video", "clips": []}
+    p["tracks"].append(t)
+    p["tracks"].sort(key=lambda t: (t["kind"] != "audio", int(t["name"][1:])))  # audio first, like Kdenlive
+    return t
+
+
+def end_of(p: dict, t: dict) -> int:
+    return max((c["start"] + c["dur"] for c in t["clips"]), default=0)
+
+
+def place(p: dict, t: dict, clip: dict) -> dict:
+    for c in t["clips"]:
+        if clip["start"] < c["start"] + c["dur"] and c["start"] < clip["start"] + clip["dur"]:
+            raise ValueError(f"overlaps {c['id']} on {t['name']} ({secs(p, c['start'])}s-{secs(p, c['start'] + c['dur'])}s); use another track")
+    clip["id"] = f"c{p['next']}"
+    p["next"] += 1
+    t["clips"].append(clip)
+    return clip
+
+
+def find_clip(p: dict, cid: str):
+    for t in p["tracks"]:
+        for c in t["clips"]:
+            if c["id"] == cid:
+                return t, c
+    raise ValueError(f"no clip {cid}")
+
+
+def fnum(x) -> str:
+    return f"{x:.4g}"
+
+
+# ---------------------------------------------------------------- MLT / Kdenlive document
+def _gain_to_db(g) -> str:
+    """'0=0;30=1' or '1.4' (linear) -> '0=-70;30=0' or '2.92' (dB) for melt's volume `level`"""
+    def one(x):
+        x = float(x)
+        return f"{20 * __import__('math').log10(x):.2f}" if x > 0.0003 else "-70"
+    return ";".join(k + "=" + one(v) for k, v in (kv.split("=", 1) for kv in str(g).split(";"))) if "=" in str(g) else one(g)
+
+
+def filt_xml(f: dict, i: int, ind: str, a: int, b: int) -> str:
+    prm = dict(f["params"])
+    if f["service"] == "volume" and "gain" in prm:  # melt's `gain` is deprecated and not animated; `level` (dB) is
+        prm["level"] = _gain_to_db(prm.pop("gain"))
+    props = {"mlt_service": f["service"], "kdenlive_id": f.get("kid") or f["service"], "kdenlive:collapsed": 0, **prm}
+    body = "".join(f'{ind}  <property name="{escape(k)}">{escape(str(v))}</property>\n' for k, v in props.items())
+    return f'{ind}<filter id="f{i}" in="{a}" out="{b}">\n{body}{ind}</filter>\n'
+
+
+def build_xml(p: dict, render: bool = False) -> str:
+    fps = p["fps"]
+    dur = max([1] + [c["start"] + c["dur"] for t in p["tracks"] for c in t["clips"]])
+    seq = f"{{{p['uuid']}}}"
+    tracks = p["tracks"] or [{"name": "V1", "kind": "video", "clips": []}]
+    out, tl = [], []
+    used = {c["asset"] for t in tracks for c in t["clips"] if c.get("asset")}
+    for aid, a in p["assets"].items():
+        if aid not in used and not render:
+            pass
+        n = max(1, round(a["dur"] * fps[0] / fps[1])) if a["kind"] != "image" else 99999
+        out.append(f'  <producer id="p_{aid}" in="0" out="{n - 1}">\n'
+                   f'    <property name="mlt_service">avformat-novalidate</property>\n'
+                   f'    <property name="resource">{escape(a["path"])}</property>\n'
+                   f'    <property name="length">{n}</property>\n'
+                   f'    <property name="kdenlive:clipname">{escape(a["name"])}</property>\n'
+                   f'    <property name="kdenlive:id">{a["bin"]}</property>\n'
+                   + ('    <property name="ttl">1</property>\n    <property name="eof">pause</property>\n' if a["kind"] == "image" else "")
+                   + '  </producer>\n')
+    fid = 0
+    for ti, t in enumerate(tracks):
+        aud = t["kind"] == "audio"
+        tl.append(f'  <playlist id="pl{ti}a">\n' + ('    <property name="kdenlive:audio_track">1</property>\n' if aud else ""))
+        cur = 0
+        for c in sorted(t["clips"], key=lambda c: c["start"]):
+            if c["start"] > cur:
+                tl.append(f'    <blank length="{c["start"] - cur}"/>\n')
+            if c.get("text"):
+                pid = f"txt_{c['id']}"
+                out.append(f'  <producer id="{pid}" in="0" out="{c["dur"] - 1}">\n'
+                           f'    <property name="mlt_service">color</property>\n    <property name="resource">0x00000000</property>\n'
+                           f'    <property name="length">{c["dur"]}</property>\n    <property name="kdenlive:clipname">{escape(c["text"]["text"][:40])}</property>\n'
+                           f'    <property name="kdenlive:id">{900 + int(c["id"][1:])}</property>\n  </producer>\n')
+                src_in = 0
+            else:
+                pid, src_in = f"p_{c['asset']}", c["in"]
+                sp = c.get("speed") or 1
+                if sp != 1:  # timewarp producer; entry in/out are in warped (output) frames
+                    a = p["assets"][c["asset"]]
+                    n = max(1, round(a["dur"] * fps[0] / fps[1]))
+                    wl = max(1, round(n / abs(sp)))
+                    pid = f"w_{c['id']}"
+                    src_in = round(c["in"] / abs(sp)) if sp > 0 else max(0, round((n - c["in"] - c["dur"] * abs(sp)) / abs(sp)))
+                    out.append(f'  <producer id="{pid}" in="0" out="{wl - 1}">\n    <property name="mlt_service">timewarp</property>\n'
+                               f'    <property name="resource">{sp:g}:{escape(a["path"])}</property>\n    <property name="warp_speed">{abs(sp):g}</property>\n'
+                               f'    <property name="warp_resource">{escape(a["path"])}</property>\n    <property name="length">{wl}</property>\n'
+                               f'    <property name="kdenlive:clipname">{escape(a["name"])}</property>\n  </producer>\n')
+            tl.append(f'    <entry producer="{pid}" in="{src_in}" out="{src_in + c["dur"] - 1}">\n')
+            if c.get("text"):
+                x = c["text"]
+                tl.append(filt_xml({"service": "dynamictext", "kid": "dynamictext", "params": {
+                    "argument": x["text"], "family": x.get("family", "Sans"), "size": x["size"], "fgcolour": x["color"], "bgcolour": x.get("bg", "0x00000000"),
+                    "halign": "center", "valign": "middle", "geometry": x["geometry"], "weight": x.get("weight", 400), "outline": x.get("outline", 0),
+                    "olcolour": x.get("olcolour", "#000000")}}, fid, "      ", 0, c["dur"] - 1))
+                fid += 1
+            for f in c["filters"]:
+                tl.append(filt_xml(f, fid, "      ", src_in, src_in + c["dur"] - 1))
+                fid += 1
+            tl.append("    </entry>\n")
+            cur = c["start"] + c["dur"]
+        tl.append("  </playlist>\n")
+        tl.append(f'  <playlist id="pl{ti}b">' + ('<property name="kdenlive:audio_track">1</property></playlist>\n' if aud else "</playlist>\n"))
+        hide = "video" if aud else "audio"
+        tl.append(f'  <tractor id="tr{ti}" in="0" out="{dur - 1}">\n    <property name="kdenlive:track_name">{t["name"]}</property>\n'
+                  + ('    <property name="kdenlive:audio_track">1</property>\n' if aud else "")
+                  + '    <property name="kdenlive:trackheight">67</property>\n    <property name="kdenlive:timeline_active">1</property>\n'
+                  f'    <track hide="{hide}" producer="pl{ti}a"/>\n    <track hide="{hide}" producer="pl{ti}b"/>\n  </tractor>\n')
+    seqx = [f'  <tractor id="{seq}" in="0" out="{dur - 1}">\n    <property name="kdenlive:uuid">{seq}</property>\n'
+            f'    <property name="kdenlive:clipname">{escape(p["name"])}</property>\n'
+            f'    <property name="kdenlive:sequenceproperties.hasAudio">{int(any(t["kind"] == "audio" for t in tracks))}</property>\n'
+            f'    <property name="kdenlive:sequenceproperties.hasVideo">1</property>\n'
+            f'    <property name="kdenlive:sequenceproperties.activeTrack">0</property>\n'
+            f'    <property name="kdenlive:sequenceproperties.tracksCount">{len(tracks)}</property>\n'
+            f'    <property name="kdenlive:sequenceproperties.documentuuid">{seq}</property>\n'
+            f'    <property name="kdenlive:duration">{dur}</property>\n    <property name="kdenlive:maxduration">{dur}</property>\n'
+            f'    <property name="kdenlive:producer_type">17</property>\n    <property name="kdenlive:id">1</property>\n'
+            f'    <property name="kdenlive:clip_type">0</property>\n'
+            f'    <property name="kdenlive:file_hash">{hashlib.md5(p["uuid"].encode()).hexdigest()}</property>\n'
+            f'    <property name="kdenlive:folderid">1</property>\n    <property name="kdenlive:sequenceproperties.groups">[]</property>\n'
+            '    <track producer="black_track"/>\n']
+    seqx += [f'    <track producer="tr{i}"/>\n' for i in range(len(tracks))]
+    for i, t in enumerate(tracks):
+        aud = t["kind"] == "audio"
+        seqx.append(f'    <transition id="tt{i}">\n      <property name="a_track">0</property>\n      <property name="b_track">{i + 1}</property>\n'
+                    f'      <property name="mlt_service">{"mix" if aud else "qtblend"}</property>\n'
+                    + ('      <property name="sum">1</property>\n      <property name="accepts_blanks">1</property>\n' if aud else "")
+                    + '      <property name="internal_added">237</property>\n      <property name="always_active">1</property>\n    </transition>\n')
+    seqx.append("  </tractor>\n")
+    W, H = p["width"], p["height"]
+    head = ('<?xml version="1.0" encoding="utf-8"?>\n'
+            f'<mlt LC_NUMERIC="C" version="7.40.0" producer="{"project_tractor" if render else "main_bin"}">\n'
+            f'  <profile description="{escape(p["name"])}" width="{W}" height="{H}" progressive="1" sample_aspect_num="1" sample_aspect_den="1" '
+            f'display_aspect_num="{W}" display_aspect_den="{H}" frame_rate_num="{fps[0]}" frame_rate_den="{fps[1]}" colorspace="709"/>\n')
+    black = (f'  <producer id="black_track" in="0" out="{dur - 1}">\n    <property name="length">2147483647</property>\n'
+             '    <property name="eof">continue</property>\n    <property name="resource">black</property>\n'
+             '    <property name="mlt_service">color</property>\n    <property name="mlt_image_format">rgba</property>\n  </producer>\n')
+    binx = ['  <playlist id="main_bin">\n    <property name="kdenlive:folder.-1.1">Sequences</property>\n    <property name="kdenlive:sequenceFolder">1</property>\n'
+            '    <property name="kdenlive:docproperties.audioChannels">2</property>\n    <property name="kdenlive:docproperties.compositing">1</property>\n'
+            f'    <property name="kdenlive:docproperties.documentid">{int(hashlib.md5(p["uuid"].encode()).hexdigest()[:13], 16)}</property>\n'
+            '    <property name="kdenlive:docproperties.enableTimelineZone">0</property>\n    <property name="kdenlive:docproperties.enableproxy">0</property>\n'
+            '    <property name="kdenlive:docproperties.generateproxy">0</property>\n    <property name="kdenlive:docproperties.kdenliveversion">26.04.2</property>\n'
+            f'    <property name="kdenlive:docproperties.uuid">{seq}</property>\n    <property name="kdenlive:docproperties.version">1.1</property>\n'
+            '    <property name="kdenlive:docproperties.patchversion">1</property>\n'
+            f'    <property name="kdenlive:docproperties.opensequences">{seq}</property>\n    <property name="kdenlive:docproperties.activetimeline">{seq}</property>\n'
+            '    <property name="xml_retain">1</property>\n']
+    for aid, a in p["assets"].items():
+        n = max(1, round(a["dur"] * fps[0] / fps[1])) if a["kind"] != "image" else 99999
+        binx.append(f'    <entry producer="p_{aid}" in="0" out="{n - 1}"/>\n')
+    binx.append(f'    <entry producer="{seq}" in="0" out="{dur - 1}"/>\n  </playlist>\n')
+    tail = (f'  <tractor id="project_tractor" in="0" out="{dur - 1}">\n    <property name="kdenlive:projectTractor">1</property>\n'
+            f'    <track producer="{seq}" in="0" out="{dur - 1}"/>\n  </tractor>\n</mlt>\n')
+    return head + "".join(out) + black + "".join(tl) + "".join(seqx) + "".join(binx) + tail
+
+
+# ---------------------------------------------------------------- project tools
+@mcp.tool()
+def doctor() -> dict:
+    """Check that Kdenlive's melt, ffmpeg, ffprobe are found and which stock-media API keys are set."""
+    res = {}
+    for n in ("melt", "ffmpeg", "ffprobe"):
+        try:
+            res[n] = exe(n)
+        except RuntimeError as e:
+            res[n] = f"MISSING: {e}"
+    res["workspace"] = str(ROOT)
+    res["api_keys"] = {k: bool(os.environ.get(k)) for k in ("KLIPY_API_KEY", "YOUTUBE_API_KEY")}
+    res["no_key_providers"] = ["openverse", "wikimedia", "internetarchive", "nasa", "ccmixter", "imgflip", "memeapi"]
+    return res
+
+
+@mcp.tool()
+def new_project(name: str, width: int = 1920, height: int = 1080, fps: str | float = "30/1") -> dict:
+    """Create an empty project. fps like '30/1' or '30000/1001'. Vertical shorts: width=1080,height=1920."""
+    d = pdir(name)
+    if (d / "project.json").exists():
+        raise ValueError(f"project '{name}' exists")
+    for s in ("assets", "renders"):
+        (d / s).mkdir(parents=True, exist_ok=True)
+    p = {"name": name, "uuid": str(uuid.uuid4()), "rev": 0, "next": 1, "width": width, "height": height, "fps": rate(str(fps) if "/" in str(fps) else f"{round(float(fps) * 1001)}/1001" if abs(float(fps) - round(float(fps))) > 0.001 else f"{round(float(fps))}/1"),
+         "assets": {}, "tracks": [], "target_lufs": None}
+    save(p)
+    return {"project": name, "dir": str(d)}
+
+
+@mcp.tool()
+def project_info(project: str) -> dict:
+    """Show assets, tracks and clips (times in seconds)."""
+    p = load(project)
+    return {"size": f"{p['width']}x{p['height']}", "fps": p["fps"], "target_lufs": p["target_lufs"], "assets": p["assets"],
+            "tracks": [{"track": t["name"], "clips": [{"id": c["id"], "asset": c.get("asset") or "text", "start_s": secs(p, c["start"]),
+                        "dur_s": secs(p, c["dur"]), "in_s": secs(p, c.get("in", 0)), "filters": [f["service"] for f in c["filters"]]}
+                        for c in sorted(t["clips"], key=lambda c: c["start"])]} for t in p["tracks"]]}
+
+
+def _ingest(p: dict, path: str, name: str | None = None) -> str:
+    path = str(Path(path).expanduser().resolve())
+    if not Path(path).is_file():
+        raise ValueError(f"not a file: {path}")
+    for aid, a in p["assets"].items():
+        if a["path"] == path:
+            return aid
+    pr = probe(path)
+    aid = f"a{len(p['assets']) + 1}"
+    p["assets"][aid] = {"path": path, "name": name or Path(path).name, "bin": len(p["assets"]) + 2, **pr}
+    return aid
+
+
+@mcp.tool()
+def ingest(project: str, path: str, name: str | None = None) -> dict:
+    """Register a media file (video/audio/image) in the project bin. Returns asset id + probe info."""
+    p = load(project)
+    aid = _ingest(p, path, name)
+    save(p)
+    return {"asset": aid, **p["assets"][aid]}
+
+
+@mcp.tool()
+def add_clip(project: str, asset: str, track: str = "V1", start_s: float | None = None, in_s: float = 0, dur_s: float | None = None,
+             with_audio: bool = True, audio_track: str = "A1") -> dict:
+    """Place a clip. start_s defaults to end of the track (append). Video clips get linked audio on audio_track
+    when the file has audio. Images need dur_s (default 5)."""
+    p = load(project)
+    a = p["assets"].get(asset) or (_ for _ in ()).throw(ValueError(f"unknown asset {asset}"))
+    t = ensure_track(p, track)
+    if (a["kind"] == "audio") != (t["kind"] == "audio"):
+        raise ValueError(f"{a['kind']} asset can't go on {t['kind']} track {track}")
+    d = frames(p, dur_s if dur_s is not None else (5 if a["kind"] == "image" else a["dur"] - in_s))
+    if d < 1:
+        raise ValueError("clip would be empty")
+    st = end_of(p, t) if start_s is None else frames(p, start_s)
+    base = {"asset": asset, "in": frames(p, in_s), "dur": d, "start": st, "filters": []}
+    grp = f"g{p['next']}"
+    ids = [place(p, t, {**base, "group": grp})["id"]]
+    if a["kind"] == "video" and a["has_audio"] and with_audio:
+        ids.append(place(p, ensure_track(p, audio_track), {**base, "group": grp, "filters": []})["id"])
+    save(p)
+    return {"clips": ids, "start_s": secs(p, st), "dur_s": secs(p, d)}
+
+
+@mcp.tool()
+def add_text(project: str, text: str, start_s: float, dur_s: float, track: str = "V2", size: int = 72, color: str = "#ffffff",
+             geometry: str = "0%/70%:100%x20%", outline_px: int = 0, outline_color: str = "#000000", weight: int = 700, font: str = "Helvetica Neue",
+             bg: str = "0x00000000") -> dict:
+    """Overlay a text title (MLT dynamictext). geometry is x/y:WxH in %; default = lower third, centered.
+    outline_px (e.g. 4) + outline_color make captions readable on any footage; weight 100-1000; font = any installed font family."""
+    p = load(project)
+    c = place(p, ensure_track(p, track), {"text": {"text": text, "size": size, "color": color, "geometry": geometry, "outline": outline_px,
+                                                    "olcolour": outline_color, "weight": weight, "family": font, "bg": bg},
+                                           "start": frames(p, start_s), "dur": max(1, frames(p, dur_s)), "filters": []})
+    save(p)
+    return {"clip": c["id"]}
+
+
+@mcp.tool()
+def add_title(project: str, text: str, start_s: float, dur_s: float, style: str = "lower_third", subtitle: str = "", color: str = "#ffffff",
+              accent: str = "#ff3b30", track: str = "V3", animate_in: bool = True, font: str = "Helvetica Neue") -> dict:
+    """Designed titles (not just plain text). style: lower_third (name plate + accent subtitle bar, slides in/out) | card (centred accent-colour band with
+    the title: chapter/intro card, fades in/out) | big (huge centred statement, pops in) | corner_tag (small tag top-left).
+    color = text colour, accent = bar/card colour (hex #rrggbb). Returns the clip ids."""
+    p = load(project)
+    W, H = p["width"], p["height"]
+    ac = "0x" + accent.lstrip("#") + "ff"
+    dk = "0x000000b8"
+    ids = []
+    def txt(t, geom, size, bg, col, wt=700):
+        n = int(track[1:])
+        while True:  # first free V track from `track` upwards (a title + its subtitle can't share one)
+            try:
+                return add_text(project, t, start_s, dur_s, f"V{n}", size, col, geom, 0, "#000000", wt, font, bg)["clip"]
+            except ValueError as e:
+                if "overlaps" not in str(e) or n > 30:
+                    raise
+                n += 1
+    if style == "lower_third":
+        ids.append(txt(text, "4%/72%:70%x7%", max(28, H // 28), dk, color))
+        if subtitle:
+            ids.append(txt(subtitle, "4%/79%:55%x4.5%", max(20, H // 44), ac, "#ffffff", 500))
+    elif style == "card":
+        ids.append(txt(text, "0%/42%:100%x14%", max(28, min(H // 16, int(W * 1.5 / max(1, len(text))))), ac, color, 800))
+        if subtitle:
+            ids.append(txt(subtitle, "0%/58%:100%x10%", max(22, H // 40), "0x00000000", color, 400))
+    elif style == "big":
+        ids.append(txt(text, "0%/35%:100%x30%", max(28, min(H // 10, int(W * 1.5 / max(1, len(text))))), "0x00000000", color, 900))
+    elif style == "corner_tag":
+        ids.append(txt(text, "3%/3%:40%x4.5%", max(20, H // 46), ac, "#ffffff", 700))
+    else:
+        raise ValueError("style: lower_third card big corner_tag")
+    if animate_in:
+        p = load(project)
+        d, n = min(frames(p, 0.4), max(1, frames(p, dur_s) // 3)), 0
+        for cid in ids:
+            _, c = find_clip(p, cid)
+            full = f"0 0 {W} {H}"
+            if style == "lower_third":
+                kf = f"0=-{W} 0 {W} {H} 1;{d}={full} 1;{c['dur'] - d}={full} 1;{c['dur'] - 1}=-{W} 0 {W} {H} 1"
+            elif style == "big":
+                kf = f"0={W // 4} {H // 4} {W // 2} {H // 2} 0;{d}={full} 1;{c['dur'] - 1}={full} 1"
+            else:
+                kf = f"0={full} 0;{d}={full} 1;{c['dur'] - d}={full} 1;{c['dur'] - 1}={full} 0"
+            c["filters"].append(_affine(kf))
+        save(p)
+    return {"clips": ids, "style": style}
+
+
+@mcp.tool()
+def stabilize(project: str, clip: str, smoothing: int = 15, shakiness: int = 5, zoom_pct: float = 0) -> dict:
+    """Steady a shaky handheld clip (vidstab, two passes: analyses the clip first, then applies). smoothing = frames of low-pass (bigger = smoother
+    but floatier), shakiness 1-10. The edges get slightly cropped/black; zoom_pct (e.g. 5) scales in to hide them."""
+    p = load(project)
+    t, c = find_clip(p, clip)
+    if t["kind"] != "video" or not c.get("asset"):
+        raise ValueError("stabilize works on a video clip")
+    a = p["assets"][c["asset"]]
+    trf = pdir(project) / "stab" / f"{clip}.trf"
+    trf.parent.mkdir(exist_ok=True)
+    trf.unlink(missing_ok=True)
+    r = run([exe("melt"), a["path"], f"in={c['in']}", f"out={c['in'] + c['dur'] - 1}", "-filter", "vidstab", f"filename={trf}", f"shakiness={shakiness}",
+             "-consumer", "null", "real_time=-1"], 900)
+    if not trf.exists():
+        raise RuntimeError("stabilize analysis failed: " + (r.stderr or r.stdout)[-300:])
+    c["filters"].append({"service": "vidstab", "kid": "vidstab", "params": {"results": str(trf), "smoothing": smoothing}})
+    if zoom_pct:
+        W, H = p["width"], p["height"]
+        z = 1 + zoom_pct / 100
+        c["filters"].append(_affine(_rect(W, H, -W * (z - 1) / 2, -H * (z - 1) / 2, W * z, H * z)))
+    save(p)
+    return {"clip": clip, "analysis": str(trf)}
+
+
+# ---------------------------------------------------------------- reel toolkit: hit-cut transitions, flashes, kinetic titles, fitting
+def _plate(project: str, color: str) -> str:
+    """Solid-colour image asset (cached) for bars, wipes and flashes; stretch it with an affine rect (distort=1)."""
+    hexc = color.lstrip("#").lower()[:6]
+    f = pdir(project) / "assets" / f"plate_{hexc}.png"
+    if not f.exists():
+        f.parent.mkdir(exist_ok=True)
+        r = run([exe("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=0x{hexc}:s=64x64", "-frames:v", "1", str(f)], 60)
+        if r.returncode:
+            raise RuntimeError(r.stderr[-200:])
+    p = load(project)
+    aid = _ingest(p, str(f), f"plate #{hexc}")
+    save(p)
+    return aid
+
+
+def _free_track(p: dict, start: int, dur: int, base: int = 2, top: bool = False) -> dict:
+    """First video track (from V<base> up) with nothing between start and start+dur; top=True always goes above every existing video track."""
+    n = base
+    if top:
+        n = max([int(t["name"][1:]) for t in p["tracks"] if t["kind"] == "video"] + [base - 1]) + 1
+    while True:
+        t = next((x for x in p["tracks"] if x["name"] == f"V{n}"), None)
+        if t is None or all(not (start < o["start"] + o["dur"] and o["start"] < start + dur) for o in t["clips"]):
+            return ensure_track(p, f"V{n}")
+        n += 1
+
+
+@mcp.tool()
+def portrait_fit(path: str, output: str | None = None, dur_s: float = 3, in_s: float = 0, width: int = 1080, height: int = 1920, mode: str = "fit", focus_x: float = 0.5, pan_to: float | None = None) -> dict:
+    """Make landscape (or any-shaped) video/photo fit a vertical frame WITHOUT cropping anyone out: the whole picture sits at full width over a blurred,
+    darkened copy of itself. mode="cover" instead fills the frame (crops around focus_x 0..1; pan_to=0..1 slides the crop from focus_x to pan_to over the clip, to sweep across a group). Returns a new vertical .mp4 to ingest (photos become a dur_s long clip). Use before cut_fx / add_clip."""
+    src = Path(path).expanduser()
+    if not src.is_file():
+        raise ValueError(f"not a file: {src}")
+    out = Path(output).expanduser() if output else ROOT / "_fit" / f"{src.stem}_{int(in_s * 100)}_{int(dur_s * 100)}.mp4"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img = src.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".heic")
+    pre = ["-loop", "1", "-framerate", "30", "-t", str(dur_s)] if img else ["-ss", str(in_s), "-t", str(dur_s)]
+    if mode == "cover":  # fill the frame, cropping around focus_x (0 = left edge, 1 = right edge)
+        fx = f"{focus_x}" if pan_to is None else f"({focus_x}+({pan_to}-{focus_x})*min(1\\,t/{dur_s}))"
+        fg = f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}:(iw-{width})*{fx}:0,unsharp=5:5:0.6,fps=30,format=yuv420p"
+    else:
+        fg = (f"[0:v]split[a][b];[a]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},gblur=sigma=26,eq=brightness=-0.12:saturation=1.1[bg];"
+              f"[b]scale={width}:-2:flags=lanczos,unsharp=5:5:0.6[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p")
+    r = run([exe("ffmpeg"), "-y", "-v", "error"] + pre + ["-i", str(src), "-filter_complex", fg, "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "18", str(out)], 600)
+    if r.returncode or not out.exists():
+        raise RuntimeError("portrait_fit failed: " + r.stderr[-300:])
+    return {"file": str(out), "dur_s": dur_s}
+
+
+CUT_FX = ("whip_left", "whip_right", "whip_up", "whip_down", "punch", "spin", "mosaic", "glitch", "flash")
+
+
+@mcp.tool()
+def cut_fx(project: str, clip_a: str, clip_b: str, kind: str = "whip_left", dur_s: float = 0.3, flash_color: str = "#ffffff") -> dict:
+    """Hit-cut transition between two clips that touch on the same track (A ends exactly where B starts, so the cut stays ON the beat). Effects run on
+    the last half of A and the first half of B so the cut hides in the middle: """ + ", ".join(CUT_FX) + """.
+    whip_* = fast pan with directional motion blur, punch = zoom-punch with blur, spin = rotate-whip, mosaic = pixelate out / back in, glitch = RGB split + block shift,
+    flash = punch with a white flash. dur_s = total effect length (about 0.2-0.4)."""
+    if kind not in CUT_FX:
+        raise ValueError("kind: " + ", ".join(CUT_FX))
+    p = load(project)
+    W, H = p["width"], p["height"]
+    ta, a = find_clip(p, clip_a)
+    tb, b = find_clip(p, clip_b)
+    if ta is not tb or a["start"] + a["dur"] != b["start"]:
+        raise ValueError("clip_b must start exactly where clip_a ends, on the same track")
+    na, nb = a["dur"], b["dur"]
+    h = max(2, min(frames(p, dur_s) // 2, na - 1, nb - 1))
+    R = lambda sc, ox=0.0, oy=0.0: _rect(W, H, W / 2 - W * sc / 2 + ox, H / 2 - H * sc / 2 + oy, W * sc, H * sc)
+    ex, mid = na - h, na - h + max(1, h // 2)  # A keyframes: start of exit, midpoint, last frame
+    last = na - 1
+    fa, fb = [], []  # filters for A, for B
+    blur = lambda svc, key, ka, kb: [{"service": svc, "kid": svc, "params": {key: ka}}] , None
+    if kind.startswith("whip"):
+        dx, dy = {"whip_left": (-0.2 * W, 0), "whip_right": (0.2 * W, 0), "whip_up": (0, -0.2 * H), "whip_down": (0, 0.2 * H)}[kind]
+        horiz = kind in ("whip_left", "whip_right")
+        px = 70 if horiz else 90
+        key = "hori" if horiz else "vert"
+        fa.append(_affine(f"{ex}={R(1)};{mid}={R(1.16, dx * 0.4, dy * 0.4)};{last}={R(1.4, dx, dy)}"))
+        fb.append(_affine(f"0={R(1.4, -dx, -dy)};{max(1, h // 2)}={R(1.16, -dx * 0.4, -dy * 0.4)};{h}={R(1)}"))
+        fa.append({"service": "boxblur", "kid": "boxblur", "params": {"hori": f"{ex}=0;{last}={px if horiz else 0}", "vert": f"{ex}=0;{last}={0 if horiz else px}"}})
+        fb.append({"service": "boxblur", "kid": "boxblur", "params": {"hori": f"0={px if horiz else 0};{h}=0", "vert": f"0={0 if horiz else px};{h}=0"}})
+    elif kind in ("punch", "flash"):
+        fa.append(_affine(f"{ex}={R(1)};{last}={R(1.32)}"))
+        fb.append(_affine(f"0={R(1.32)};{h}={R(1)}"))
+        fa.append({"service": "avfilter.gblur", "kid": "gblur", "params": {"av.sigma": f"{ex}=0;{last}=22"}})
+        fb.append({"service": "avfilter.gblur", "kid": "gblur", "params": {"av.sigma": f"0=22;{h}=0"}})
+    elif kind == "spin":
+        fa.append(_affine(f"{ex}={R(1)};{last}={R(1.7)}", rotate_kf=f"{ex}=0;{last}=-20"))
+        fb.append(_affine(f"0={R(1.7)};{h}={R(1)}", rotate_kf=f"0=20;{h}=0"))
+        fa.append({"service": "avfilter.gblur", "kid": "gblur", "params": {"av.sigma": f"{ex}=0;{last}=18"}})
+        fb.append({"service": "avfilter.gblur", "kid": "gblur", "params": {"av.sigma": f"0=18;{h}=0"}})
+    elif kind == "mosaic":
+        fa.append({"service": "frei0r.pixeliz0r", "kid": "pixelize", "params": {"0": f"{ex}=0.002;{last}=0.2", "1": f"{ex}=0.002;{last}=0.2"}})
+        fb.append({"service": "frei0r.pixeliz0r", "kid": "pixelize", "params": {"0": f"0=0.2;{h}=0.002", "1": f"0=0.2;{h}=0.002"}})
+    elif kind == "glitch":
+        fa.append({"service": "frei0r.rgbsplit0r", "kid": "rgbsplit", "params": {"0": f"{ex}=0.5;{ex + 1}=0.72;{last}=0.72", "1": f"{ex}=0.5;{ex + 1}=0.3;{last}=0.3"}})
+        fa.append({"service": "frei0r.glitch0r", "kid": "glitch", "params": {"0": f"{ex}=0;{ex + 1}=0.95;{last}=0.95", "1": "0.35", "2": "0.8"}})
+        fb.append({"service": "frei0r.rgbsplit0r", "kid": "rgbsplit", "params": {"0": f"0=0.72;{h}=0.5", "1": f"0=0.3;{h}=0.5"}})
+        fb.append({"service": "frei0r.glitch0r", "kid": "glitch", "params": {"0": f"0=0.95;{h}=0", "1": "0.35", "2": "0.8"}})
+    a["filters"] += fa
+    b["filters"] += fb
+    save(p)
+    if kind == "flash":
+        flash(project, secs(p, b["start"]), min(0.3, dur_s), flash_color)
+    return {"cut_at_s": secs(p, b["start"]), "kind": kind, "frames_each_side": h}
+
+
+@mcp.tool()
+def flash(project: str, at_s: float, dur_s: float = 0.25, color: str = "#ffffff", peak: float = 0.95) -> dict:
+    """White (or coloured) flash frame centred on at_s: opacity ramps up to the hit and falls away. Lay it on a cut for impact."""
+    aid = _plate(project, color)
+    p = load(project)
+    W, H = p["width"], p["height"]
+    d = max(3, frames(p, dur_s))
+    st = max(0, frames(p, at_s) - d // 2)
+    t = _free_track(p, st, d, base=30)
+    c = place(p, t, {"asset": aid, "in": 0, "dur": d, "start": st, "filters": [_affine(_rect(W, H, 0, 0, W, H), distort=1),
+                                                                 {"service": "brightness", "kid": "flash_alpha", "params": {"alpha": f"0=0;{max(1, d // 3)}={peak};{d - 1}=0"}}]})
+    save(p)
+    return {"clip": c["id"], "track": t["name"]}
+
+
+@mcp.tool()
+def progress_bar(project: str, start_s: float, dur_s: float, color: str = "#ffb000", height_px: int = 10, bottom_px: int = 150) -> dict:
+    """Thin line that grows across the bottom of the frame over dur_s (the short-form 'progress' look, a quiet motion graphic that ties the whole reel together)."""
+    aid = _plate(project, color)
+    p = load(project)
+    W, H = p["width"], p["height"]
+    d, st = max(2, frames(p, dur_s)), frames(p, start_s)
+    y = H - bottom_px - height_px
+    t = _free_track(p, st, d, top=True)
+    c = place(p, t, {"asset": aid, "in": 0, "dur": d, "start": st, "filters": [_affine(f"0={_rect(W, H, 0, y, 2, height_px)};{d - 1}={_rect(W, H, 0, y, W, height_px)}", distort=1)]})
+    save(p)
+    return {"clip": c["id"]}
+
+
+@mcp.tool()
+def kinetic_title(project: str, lines: list[str], start_s: float, dur_s: float, y_pct: float = 62, size_px: int | None = None, color: str = "#ffffff", accent: str = "#ffb000",
+                  stagger_s: float = 0.18, underline: bool = True, font: str = "Helvetica Neue", weight: int = 900, outline_px: int = 9) -> dict:
+    """Big stacked title whose lines pop in one after another (scale overshoot + fade), with an accent underline that wipes in and out. Each line is its own
+    clip. y_pct = vertical position of the first line (% of frame height). Lines out together at the end."""
+    p0 = load(project)
+    W, H = p0["width"], p0["height"]
+    size = size_px or int(W * 0.19)
+    line_h = size * 1.18
+    n_total = max(4, frames(p0, dur_s))
+    st0 = frames(p0, start_s)
+    ids = []
+    uid = None
+    if underline:
+        uid = _plate(project, accent)
+    for i, line in enumerate(lines):
+        p = load(project)
+        st = st0 + frames(p, i * stagger_s)
+        d = max(6, st0 + n_total - st)
+        cy = H * y_pct / 100 + line_h * i + line_h / 2
+        t = _free_track(p, st, d, top=True)
+        geom = f"0%/{(cy - line_h / 2) / H * 100:.2f}%:100%x{line_h / H * 100:.2f}%"
+        P = lambda sc, o: _rect(W, H, W / 2 * (1 - sc), cy * (1 - sc), W * sc, H * sc, o)
+        kf = f"0={P(0.5, 0)};3={P(1.14, 1)};8={P(1, 1)};{d - 7}={P(1, 1)};{d - 1}={P(0.88, 0)}"
+        c = place(p, t, {"text": {"text": line, "size": size, "color": color, "geometry": geom, "outline": outline_px, "olcolour": "#000000", "weight": weight, "family": font, "bg": "0x00000000"},
+                         "start": st, "dur": d, "filters": [_affine(kf)]})
+        save(project and p) if False else None
+        save(p)
+        ids.append(c["id"])
+    if uid:
+        p = load(project)
+        by = H * y_pct / 100 + line_h * len(lines) + 4
+        bw, bh, x0 = W * 0.62, max(8, size // 9), W * 0.19
+        st = st0 + frames(p, len(lines) * stagger_s * 0.6)
+        d = max(6, st0 + n_total - st)
+        t = _free_track(p, st, d, top=True)
+        kf = f"0={_rect(W, H, x0, by, 2, bh)};10={_rect(W, H, x0, by, bw, bh)};{d - 9}={_rect(W, H, x0, by, bw, bh)};{d - 1}={_rect(W, H, x0 + bw, by, 2, bh)}"
+        c = place(p, t, {"asset": uid, "in": 0, "dur": d, "start": st, "filters": [_affine(kf, distort=1)]})
+        save(p)
+        ids.append(c["id"])
+    return {"clips": ids}
+
+
+# ---------------------------------------------------------------- lights: lens flares, sweeps, light leaks (soft alpha PNGs, no key needed)
+def _write_png(path: Path, rgba) -> None:
+    import zlib, struct
+    h, w, _ = rgba.shape
+    raw = b"".join(b"\x00" + rgba[y].tobytes() for y in range(h))
+    def ch(t, d):
+        c = struct.pack(">I", len(d)) + t + d
+        return c + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw, 6)) + ch(b"IEND", b""))
+
+
+def _light_asset(project: str, kind: str, color: str) -> str:
+    """Cached soft-light sprite as an ingested image asset: glow | streak | star | sweep | ring."""
+    import numpy as np
+    hexc = color.lstrip("#").lower()[:6]
+    f = pdir(project) / "assets" / f"light_{kind}_{hexc}.png"
+    if not f.exists():
+        f.parent.mkdir(exist_ok=True)
+        c = np.array([int(hexc[i:i + 2], 16) for i in (0, 2, 4)], float)
+        if kind == "streak":
+            w, h = 1024, 96
+        elif kind == "sweep":
+            w, h = 512, 512
+        else:
+            w, h = 512, 512
+        y, x = np.mgrid[0:h, 0:w].astype(float)
+        u, v = (x - w / 2) / (w / 2), (y - h / 2) / (h / 2)
+        r = np.hypot(u, v)
+        if kind == "glow":
+            a = np.clip(1 - r, 0, 1) ** 2.2
+        elif kind == "streak":
+            a = np.exp(-(u / 0.55) ** 2 * 2.5) * np.exp(-(v / 0.10) ** 2 * 1.2)
+        elif kind == "star":
+            a = np.maximum(np.exp(-np.abs(v) * 40) * np.exp(-np.abs(u) * 3.2), np.exp(-np.abs(u) * 40) * np.exp(-np.abs(v) * 3.2)) + np.clip(1 - r * 2.2, 0, 1) ** 2
+        elif kind == "ring":
+            a = np.exp(-((r - 0.62) / 0.05) ** 2) * 0.8
+        elif kind == "sweep":  # slanted soft band, brightest in the middle
+            d = u * np.cos(0.35) + v * np.sin(0.35)
+            a = np.exp(-(d / 0.16) ** 2) * np.clip(1.3 - np.abs(v) * 0.4, 0, 1)
+        else:
+            raise ValueError("kind: glow|streak|star|sweep|ring")
+        a = np.clip(a, 0, 1)
+        core = np.clip(a * 1.4 - 0.4, 0, 1)[..., None]  # white-hot centre, tinted edges
+        rgb = c[None, None, :] * (1 - core) + 255 * core
+        _write_png(f, np.dstack([rgb, a * 255]).astype(np.uint8))
+    p = load(project)
+    aid = _ingest(p, str(f), f"light {kind} #{hexc}")
+    save(p)
+    return aid
+
+
+def _light_clip(project: str, aid: str, at_s: float, dur_s: float, rect_kf, alpha_kf: str, base: int = 24) -> str:
+    """Place one light sprite; rect_kf(d) -> affine keyframe string for a clip of d frames (frames relative to clip start)."""
+    p = load(project)
+    d = max(4, frames(p, dur_s))
+    st = max(0, frames(p, at_s))
+    t = _free_track(p, st, d, base=base)
+    kf = alpha_kf.replace("{d}", str(d - 1)).replace("{h}", str(max(1, d // 3)))
+    c = place(p, t, {"asset": aid, "in": 0, "dur": d, "start": st,
+                     "filters": [_affine(rect_kf(d), distort=1), {"service": "brightness", "kid": "light_alpha", "params": {"alpha": kf}}]})
+    save(p)
+    return c["id"]
+
+
+def _dim(project: str, start_s: float, dur_s: float, amount: float) -> None:
+    """Soft darkening of everything below, so light effects read on bright (white-car) footage. amount 0..1."""
+    if amount <= 0:
+        return
+    aid = _plate(project, "#000000")
+    p = load(project)
+    W, H = p["width"], p["height"]
+    d, st = max(6, frames(p, dur_s)), max(0, frames(p, start_s))
+    t = _free_track(p, st, d, base=22)
+    place(p, t, {"asset": aid, "in": 0, "dur": d, "start": st, "filters": [_affine(_rect(W, H, 0, 0, W, H), distort=1),
+          {"service": "brightness", "kid": "dim_alpha", "params": {"alpha": f"0=0;4={amount};{max(5, d - 6)}={amount};{d - 1}=0"}}]})
+    save(p)
+
+
+@mcp.tool()
+def lens_flare(project: str, at_s: float, x_pct: float = 50, y_pct: float = 50, dur_s: float = 0.7, size_pct: float = 70, color: str = "#ffd9a0",
+               streak_color: str = "#8fc8ff", peak: float = 0.95, dim: float = 0.35) -> dict:
+    """Cinematic lens flare at a spot on the frame (x_pct/y_pct = % of frame): a hot glow that blooms and fades, a long anamorphic streak that
+    stretches sideways, a 4-point star and a ring. Put it on a logo, headlight, sun or the moment a cover comes off."""
+    p = load(project)
+    W, H = p["width"], p["height"]
+    cx, cy = W * x_pct / 100, H * y_pct / 100
+    S = W * size_pct / 100
+    def box(sx, sy):  # centred rect of size sx*S x sy*S
+        return lambda d, k=1.0: _rect(W, H, cx - S * sx * k / 2, cy - S * sy * k / 2, S * sx * k, S * sy * k)
+    ids = []
+    _dim(project, at_s, dur_s, dim)
+    g, st, sr, rg = _light_asset(project, "glow", color), _light_asset(project, "streak", streak_color), _light_asset(project, "star", "#ffffff"), _light_asset(project, "ring", color)
+    ids.append(_light_clip(project, g, at_s, dur_s, lambda d: f"0={box(0.5, 0.5)(d)};{d - 1}={box(1.5, 1.5)(d)}", f"0=0;{{h}}={peak};{{d}}=0"))
+    ids.append(_light_clip(project, st, at_s, dur_s, lambda d: f"0={box(1.0, 0.16)(d)};{d - 1}={box(3.4, 0.16)(d)}", f"0=0;{{h}}={peak * 0.9};{{d}}=0"))
+    ids.append(_light_clip(project, sr, at_s, dur_s, lambda d: f"0={box(0.4, 0.4)(d)};{d - 1}={box(1.2, 1.2)(d)}", f"0=0;{{h}}={peak};{{d}}=0"))
+    ids.append(_light_clip(project, rg, at_s, dur_s, lambda d: f"0={box(0.3, 0.3)(d)};{d - 1}={box(1.8, 1.8)(d)}", f"0=0;{{h}}={peak * 0.5};{{d}}=0"))
+    return {"clips": ids}
+
+
+@mcp.tool()
+def light_sweep(project: str, start_s: float, dur_s: float = 0.6, color: str = "#fff2d6", peak: float = 0.8, direction: str = "right") -> dict:
+    """A bright slanted band of light that sweeps across the whole frame (the 'shine passes over the paint/logo' hit). direction: right | left."""
+    p = load(project)
+    W, H = p["width"], p["height"]
+    aid = _light_asset(project, "sweep", color)
+    bw, bh = W * 0.9, H * 1.25
+    xs, xe = (-bw, W) if direction == "right" else (W, -bw)
+    c = _light_clip(project, aid, start_s, dur_s, lambda d: f"0={_rect(W, H, xs, (H - bh) / 2, bw, bh)};{d - 1}={_rect(W, H, xe, (H - bh) / 2, bw, bh)}", f"0=0;{{h}}={peak};{{d}}=0", base=28)
+    return {"clip": c}
+
+
+@mcp.tool()
+def light_leak(project: str, start_s: float, dur_s: float = 0.8, color: str = "#ff7a2a", edge: str = "left", peak: float = 0.75) -> dict:
+    """Warm film light-leak: a huge soft glow that drifts in from a frame edge (left | right | top | bottom | corner) and burns out. Lay on cuts for a filmic feel."""
+    p = load(project)
+    W, H = p["width"], p["height"]
+    aid = _light_asset(project, "glow", color)
+    S = max(W, H) * 1.5
+    ex, ey = {"left": (-0.1 * W, 0.5 * H), "right": (1.1 * W, 0.5 * H), "top": (0.5 * W, -0.05 * H), "bottom": (0.5 * W, 1.05 * H), "corner": (1.0 * W, 0.0)}[edge]
+    mx, my = W / 2 + (ex - W / 2) * 0.55, H / 2 + (ey - H / 2) * 0.55
+    c = _light_clip(project, aid, start_s, dur_s, lambda d: f"0={_rect(W, H, ex - S / 2, ey - S / 2, S, S)};{d - 1}={_rect(W, H, mx - S / 2, my - S / 2, S, S)}", f"0=0;{{h}}={peak};{{d}}=0", base=27)
+    return {"clip": c}
+
+
+@mcp.tool()
+def light_trace(project: str, start_s: float, dur_s: float = 0.7, x0_pct: float = 18, x1_pct: float = 88, y0_pct: float = 28, y1_pct: float | None = None,
+                color: str = "#3fc4ff", thickness_px: int = 12, rings: bool = True, dim: float = 0.55) -> dict:
+    """After-Effects-style light trace on a car's light bar / DRL / headlights: a glowing neon line DRAWS ON from x0 to x1 (hot white core + coloured bloom),
+    a star flare rides the tip, then pulse rings burst from both ends (the headlight points). y0_pct -> y1_pct lets the line follow a drifting car. dim darkens the picture while it plays so the light pops on white paint.
+    Coordinates are % of the frame; look at a frame first to find the light bar."""
+    p = load(project)
+    W, H = p["width"], p["height"]
+    y1_pct = y0_pct if y1_pct is None else y1_pct
+    d = max(8, frames(p, dur_s))
+    x0, x1, L = W * x0_pct / 100, W * x1_pct / 100, W * abs(x1_pct - x0_pct) / 100
+    Y = lambda f: H * (y0_pct + (y1_pct - y0_pct) * f / max(1, d - 1)) / 100
+    fd = int(d * 0.45)
+    th = thickness_px
+    _dim(project, start_s, dur_s, dim)
+    core, bloom, star, ring = _plate(project, "#ffffff"), _light_asset(project, "glow", color), _light_asset(project, "star", "#ffffff"), _light_asset(project, "ring", color)
+    ids = []
+    ids.append(_light_clip(project, bloom, start_s, dur_s,
+                           lambda dd: f"0={_rect(W, H, x0 - 40, Y(0) - 90, 80, 180)};{fd}={_rect(W, H, x0 - 0.08 * L, Y(fd) - 90, L * 1.16, 180)};{dd - 1}={_rect(W, H, x0 - 0.08 * L, Y(dd - 1) - 90, L * 1.16, 180)}",
+                           f"0=0;3=0.75;{int(d * 0.7)}=0.65;{{d}}=0", base=24))
+    ids.append(_light_clip(project, core, start_s, dur_s,
+                           lambda dd: f"0={_rect(W, H, x0, Y(0) - th / 2, 2, th)};{fd}={_rect(W, H, x0, Y(fd) - th / 2, L, th)};{dd - 1}={_rect(W, H, x0, Y(dd - 1) - th / 2, L, th)}",
+                           f"0=0;3=1;{int(d * 0.7)}=1;{{d}}=0", base=24))
+    ids.append(_light_clip(project, star, start_s, dur_s,
+                           lambda dd: f"0={_rect(W, H, x0 - 130, Y(0) - 130, 260, 260)};{fd}={_rect(W, H, x1 - 130, Y(fd) - 130, 260, 260)};{dd - 1}={_rect(W, H, x1 - 130, Y(dd - 1) - 130, 260, 260)}",
+                           f"0=0;3=1;{fd}=1;{int(d * 0.65)}=0;{{d}}=0", base=24))
+    if rings:
+        rs = start_s + secs(p, fd)
+        rd = max(0.25, dur_s - secs(p, fd))
+        for xx in (x0, x1):
+            ids.append(_light_clip(project, ring, rs, rd,
+                                   lambda dd, xx=xx: f"0={_rect(W, H, xx - 40, Y(fd) - 40, 80, 80)};{dd - 1}={_rect(W, H, xx - 230, Y(fd) - 230, 460, 460)}",
+                                   "0=0;2=0.95;{d}=0", base=24))
+    return {"clips": ids}
+
+
+_FILTERS: set = set()
+
+
+def melt_filters() -> set:
+    if not _FILTERS:
+        _FILTERS.update(l.strip()[2:] for l in run([exe("melt"), "-query", "filters"], 60).stdout.splitlines() if l.startswith("  - "))
+    return _FILTERS
+
+
+@mcp.tool()
+def add_filter(project: str, clip: str, service: str, params: dict | None = None, kdenlive_id: str | None = None) -> dict:
+    """Attach any MLT filter to a clip (e.g. service='avfilter.eq', params={'av.brightness':0.05}; 'volume' {'gain':0.5};
+    'frei0r.glow'; 'avfilter.hue'). List services with `melt -query filters`."""
+    if service not in melt_filters():
+        raise ValueError(f"unknown MLT filter '{service}'; see `melt -query filters`")
+    p = load(project)
+    t, c = find_clip(p, clip)
+    c["filters"].append({"service": service, "kid": kdenlive_id, "params": params or {}})
+    save(p)
+    return {"clip": clip, "filters": [f["service"] for f in c["filters"]]}
+
+
+@mcp.tool()
+def grade(project: str, clip: str = "all", brightness: float = 0.0, contrast: float = 1.0, saturation: float = 1.0) -> dict:
+    """Color-adjust one clip or all video clips. brightness -1..1 (0 = none), contrast/saturation multipliers (1 = none)."""
+    p = load(project)
+    n = 0
+    for t in p["tracks"]:
+        for c in t["clips"]:
+            if (clip == "all" and t["kind"] == "video" and c.get("asset")) or c["id"] == clip:
+                c["filters"].append({"service": "avfilter.eq", "kid": "avfilter.eq", "params": {
+                    "av.brightness": fnum(brightness), "av.contrast": fnum(contrast), "av.saturation": fnum(saturation)}})
+                n += 1
+    save(p)
+    return {"graded": n}
+
+
+@mcp.tool()
+def fade(project: str, clip: str, in_s: float = 0, out_s: float = 0) -> dict:
+    """Fade a clip in/out (video to black via brightness, audio via volume)."""
+    p = load(project)
+    t, c = find_clip(p, clip)
+    svc, prm = ("volume", "gain") if t["kind"] == "audio" else ("brightness", "level")
+    if in_s:
+        c["filters"].append({"service": svc, "kid": "fade_from_black" if prm == "level" else "fadein", "params": {prm: f"0=0;{frames(p, in_s)}=1"}})
+    if out_s:
+        e = c["dur"]
+        c["filters"].append({"service": svc, "kid": "fade_to_black" if prm == "level" else "fadeout", "params": {prm: f"{e - frames(p, out_s)}=1;{e}=0"}})
+    save(p)
+    return {"ok": True}
+
+
+@mcp.tool()
+def split_clip(project: str, clip: str, at_s: float) -> dict:
+    """Split a clip (and its linked audio/video) at a timeline time."""
+    p = load(project)
+    _, c0 = find_clip(p, clip)
+    at, made = frames(p, at_s), []
+    for t in p["tracks"]:
+        for c in list(t["clips"]):
+            if c.get("group") == c0.get("group") and c["start"] < at < c["start"] + c["dur"]:
+                cut = at - c["start"]
+                right = {**c, "in": c.get("in", 0) + cut, "start": at, "dur": c["dur"] - cut, "filters": [dict(f) for f in c["filters"]]}
+                c["dur"] = cut
+                right["id"] = f"c{p['next']}"
+                p["next"] += 1
+                t["clips"].append(right)
+                made.append(right["id"])
+    if not made:
+        raise ValueError("split point is not inside the clip")
+    save(p)
+    return {"new_clips": made}
+
+
+@mcp.tool()
+def remove_clip(project: str, clip: str, ripple: bool = True) -> dict:
+    """Delete a clip and its linked partner; ripple closes the gap on every track."""
+    p = load(project)
+    _, c0 = find_clip(p, clip)
+    grp = c0.get("group") or c0["id"]
+    gone = [(c["start"], c["dur"]) for t in p["tracks"] for c in t["clips"] if (c.get("group") or c["id"]) == grp]
+    for t in p["tracks"]:
+        t["clips"] = [c for c in t["clips"] if (c.get("group") or c["id"]) != grp]
+    if ripple and gone:
+        s, d = gone[0]
+        for t in p["tracks"]:
+            for c in t["clips"]:
+                if c["start"] >= s + d:
+                    c["start"] -= d
+    save(p)
+    return {"removed_s": secs(p, gone[0][1]) if gone else 0}
+
+
+@mcp.tool()
+def set_target_loudness(project: str, lufs: float | None) -> dict:
+    """Integrated loudness (LUFS) the render will be normalised to, e.g. -14 for social, -16 podcasts. None disables."""
+    p = load(project)
+    p["target_lufs"] = lufs
+    save(p)
+    return {"target_lufs": lufs}
+
+
+@mcp.tool()
+def export_kdenlive(project: str, open_app: bool = False) -> dict:
+    """Write <project>.kdenlive (editable in the Kdenlive GUI). open_app=True launches Kdenlive on it (macOS)."""
+    p = load(project)
+    f = pdir(project) / f"{project}.kdenlive"
+    f.write_text(build_xml(p))
+    if open_app and sys.platform == "darwin":
+        subprocess.Popen(["open", "-a", "kdenlive", str(f)])
+    return {"file": str(f)}
+
+
+@mcp.tool()
+def render(project: str, output: str | None = None, crf: int = 20, preset: str = "fast", start_s: float | None = None, end_s: float | None = None, draft: bool = False) -> dict:
+    """Render to MP4 (H.264/AAC) with melt. Honors set_target_loudness. Optional start_s/end_s render a section. draft=True = fast half-size preview (use while iterating, final render without it)."""
+    p = load(project)
+    d = pdir(project)
+    xml = d / "_render.mlt"
+    xml.write_text(build_xml(p, render=True))
+    out = Path(output).expanduser() if output else d / "renders" / f"{project}.mp4"
+    if ROOT not in out.resolve().parents and d not in out.resolve().parents:
+        raise ValueError("output must be inside the workspace")
+    raw = out.with_suffix(".raw.mp4") if p["target_lufs"] is not None else out
+    cmd = [exe("melt"), str(xml)]
+    if start_s is not None or end_s is not None:
+        cmd += [f"in={frames(p, start_s or 0)}"] + ([f"out={frames(p, end_s) - 1}"] if end_s else [])
+    if draft:
+        crf, preset = 30, "ultrafast"
+    cmd += ["-consumer", f"avformat:{raw}", "vcodec=libx264", "acodec=aac", f"crf={crf}", f"preset={preset}", "pix_fmt=yuv420p", "ab=192k", "movflags=+faststart"]
+    r = run(cmd)
+    if r.returncode or not raw.exists():
+        raise RuntimeError(f"melt failed: {r.stderr[-800:]}")
+    if draft:  # melt's consumer width/height hang, so halve the size with ffmpeg afterwards
+        half = raw.with_name("_half.mp4")
+        h = run([exe("ffmpeg"), "-y", "-v", "error", "-i", str(raw), "-vf", "scale=trunc(iw/4)*2:trunc(ih/4)*2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-c:a", "copy", str(half)])
+        if h.returncode:
+            raise RuntimeError(f"draft scale failed: {h.stderr[-300:]}")
+        half.replace(raw)
+    if p["target_lufs"] is not None:
+        n = run([exe("ffmpeg"), "-y", "-v", "error", "-i", str(raw), "-c:v", "copy", "-af", f"loudnorm=I={p['target_lufs']}:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "192k", str(out)])
+        raw.unlink(missing_ok=True)
+        if n.returncode:
+            raise RuntimeError(f"loudnorm failed: {n.stderr[-400:]}")
+    return {"file": str(out), **{k: v for k, v in probe(str(out)).items() if k in ("dur", "w", "h", "has_audio")}}
+
+
+@mcp.tool()
+def extract_frame(path: str, at_s: float, output: str | None = None) -> dict:
+    """Save one PNG frame from any video (use it to eyeball a render, then Read the PNG)."""
+    out = Path(output).expanduser() if output else ROOT / "_frames" / f"{hashlib.md5(f'{path}{at_s}'.encode()).hexdigest()[:10]}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    r = run([exe("ffmpeg"), "-y", "-v", "error", "-ss", str(at_s), "-i", str(Path(path).expanduser()), "-frames:v", "1", str(out)], 120)
+    if r.returncode:
+        raise RuntimeError(r.stderr[-300:])
+    return {"file": str(out)}
+
+
+# ---------------------------------------------------------------- sample-video analysis + style cloning
+def dark_edge(y: list[float]) -> bool:
+    """True if the first frame is near-black or much darker than the frames 0.4s later (a fade)."""
+    return len(y) > 3 and (y[0] < 24 or y[0] < 0.6 * y[2])
+
+
+def _analyze(path: str, threshold: float) -> dict:
+    path = str(Path(path).expanduser().resolve())
+    pr = probe(path)
+    key = hashlib.md5(f"{path}{os.path.getmtime(path)}{threshold}".encode()).hexdigest()
+    cache = ROOT / "_analysis" / f"{key}.json"
+    if cache.exists():
+        return json.loads(cache.read_text())
+    ff = exe("ffmpeg")
+    cuts = []
+    if pr["kind"] == "video":
+        r = run([ff, "-hide_banner", "-i", path, "-vf", f"select='gt(scene,{threshold})',showinfo", "-an", "-f", "null", "-"])
+        cuts = [round(float(m), 3) for m in re.findall(r"pts_time:([\d.]+)", r.stderr)]
+    bounds = [0.0] + [c for c in cuts if 0.2 < c < pr["dur"] - 0.2] + [round(pr["dur"], 3)]
+    shots = [{"start": a, "end": b} for a, b in zip(bounds, bounds[1:]) if b > a]
+    yavg, sat = [], []
+    if pr["kind"] != "audio":
+        r = run([ff, "-hide_banner", "-i", path, "-vf", "fps=5,scale=320:-2,signalstats,metadata=print:file=-", "-an", "-f", "null", "-"])
+        yavg = [float(x) for x in re.findall(r"YAVG=([\d.]+)", r.stdout)]
+        sat = [float(x) for x in re.findall(r"SATAVG=([\d.]+)", r.stdout)]
+    loud = None
+    if pr["has_audio"]:
+        r = run([ff, "-hide_banner", "-i", path, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"])
+        m = r.stderr.rsplit("Summary:", 1)[-1]
+        g = lambda k: (re.search(k + r":\s+(-?[\d.]+)", m) or [None, None])[1]
+        loud = {"lufs": float(g("I") or 0), "lra": float(g("LRA") or 0), "peak_dbfs": float(g("Peak") or 0)} if g("I") else None
+    n = len(shots)
+    res = {"path": path, "dur_s": round(pr["dur"], 3), "width": pr["w"], "height": pr["h"], "fps": pr["fps"], "has_audio": pr["has_audio"],
+           "shots": shots, "shot_count": n, "cuts_per_min": round(n * 60 / pr["dur"], 1) if pr["dur"] else 0,
+           "avg_shot_s": round(pr["dur"] / n, 2) if n else 0,
+           "min_shot_s": min((s["end"] - s["start"] for s in shots), default=0),
+           "brightness_0_255": round(sum(yavg) / len(yavg), 1) if yavg else None,
+           "saturation": round(sum(sat) / len(sat), 1) if sat else None,
+           "fades_in_from_black": dark_edge(yavg), "fades_out_to_black": dark_edge(yavg[::-1]),
+           "loudness": loud, "kind": pr["kind"]}
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(res))
+    return res
+
+
+@mcp.tool()
+def analyze_video(path: str, scene_threshold: float = 0.3) -> dict:
+    """Study a (sample) video: duration, size, fps, shot cut times, pacing (cuts/min), average brightness & saturation,
+    fade in/out, loudness (LUFS). Lower scene_threshold (0.2) detects softer cuts; raise (0.4) if too many."""
+    return _analyze(path, scene_threshold)
+
+
+@mcp.tool()
+def recreate_edit(project: str, sample: str, footage: list[str], music: str | None = None, scene_threshold: float = 0.3,
+                  match_grade: bool = True, keep_footage_audio: bool = True) -> dict:
+    """Make a NEW project that edits `footage` the way `sample` is edited: same frame size/fps, same cut rhythm (every shot of
+    the sample becomes a shot of the same length), same overall brightness/saturation, fade in/out if the sample has them,
+    and the sample's loudness as render target. Optional `music` is looped under the whole edit. Footage is consumed in order
+    so each cut shows new material. Refine afterwards with add_text/add_filter/split_clip, then render."""
+    s = _analyze(sample, scene_threshold)
+    if s["kind"] != "video":
+        raise ValueError("sample must be a video")
+    new_project(project, s["width"], s["height"], f"{s['fps'][0]}/{s['fps'][1]}")
+    p = load(project)
+    pool = []
+    for f in footage:
+        aid = _ingest(p, f)
+        a = p["assets"][aid]
+        if a["kind"] == "audio":
+            continue
+        st = _analyze(f, scene_threshold) if a["kind"] == "video" else None
+        pool.append({"id": aid, "left": frames(p, a["dur"]) if a["kind"] == "video" else 10**6, "cur": 0, "len": frames(p, a["dur"]) if a["kind"] == "video" else 10**6,
+                     "y": st and st["brightness_0_255"], "sat": st and st["saturation"], "has_audio": a["has_audio"], "crop": abs(a["w"] / a["h"] - s["width"] / s["height"]) > 0.02})
+    if not pool:
+        raise ValueError("no usable video/image footage")
+    v1, cursor, report, last = ensure_track(p, "V1"), 0, [], None
+    for sh in s["shots"]:
+        need = frames(p, sh["end"] - sh["start"])
+        while need > 0:
+            src = max((x for x in pool if x is not last or len(pool) == 1), key=lambda x: x["left"])
+            if src["left"] < 1:
+                for x in pool:
+                    x["left"], x["cur"] = x["len"], 0
+                src = max((x for x in pool if x is not last or len(pool) == 1), key=lambda x: x["left"])
+            take = min(need, src["left"])
+            clip = {"asset": src["id"], "in": src["cur"], "dur": take, "start": cursor, "filters": [], "group": f"g{p['next']}"}
+            if src["crop"]:
+                clip["filters"].append({"service": "crop", "kid": "crop", "params": {"center": 1, "use_profile": 1}})
+            if match_grade and src["y"] and s["brightness_0_255"] and src["sat"] and s["saturation"]:
+                clip["filters"].append({"service": "avfilter.eq", "kid": "avfilter.eq", "params": {
+                    "av.brightness": fnum(max(-0.25, min(0.25, (s["brightness_0_255"] - src["y"]) / 255))),
+                    "av.saturation": fnum(max(0.5, min(1.8, s["saturation"] / max(src["sat"], 1))))}})
+            ids = [place(p, v1, clip)["id"]]
+            if keep_footage_audio and src["has_audio"] and not music:
+                place(p, ensure_track(p, "A1"), {**clip, "filters": [f for f in clip["filters"] if f["service"] == "volume"]})
+            last = src
+            src["cur"] += take
+            src["left"] -= take
+            cursor += take
+            need -= take
+            report.append(ids[0])
+    total = cursor
+    if s["fades_in_from_black"] or s["fades_out_to_black"]:
+        first = sorted(v1["clips"], key=lambda c: c["start"])
+        for c, fi, fo in ((first[0], s["fades_in_from_black"], 0), (first[-1], 0, s["fades_out_to_black"])):
+            if fi:
+                c["filters"].append({"service": "brightness", "kid": "fade_from_black", "params": {"level": f"0=0;{frames(p, 0.5)}=1"}})
+            if fo:
+                c["filters"].append({"service": "brightness", "kid": "fade_to_black", "params": {"level": f"{c['dur'] - frames(p, 0.5)}=1;{c['dur']}=0"}})
+    if music:
+        aid = _ingest(p, music)
+        m = p["assets"][aid]
+        mt, pos, mlen = ensure_track(p, "A2"), 0, frames(p, m["dur"])
+        while pos < total and mlen > 0:
+            d = min(mlen, total - pos)
+            place(p, mt, {"asset": aid, "in": 0, "dur": d, "start": pos, "filters": []})
+            pos += d
+        last = sorted(mt["clips"], key=lambda c: c["start"])[-1]
+        last["filters"].append({"service": "volume", "kid": "fadeout", "params": {"gain": f"{last['dur'] - frames(p, 1.5)}=1;{last['dur']}=0"}})
+    if s["loudness"]:
+        p["target_lufs"] = round(s["loudness"]["lufs"], 1)
+    save(p)
+    return {"project": project, "sample_shots": s["shot_count"], "cuts_per_min": s["cuts_per_min"], "duration_s": secs(p, total),
+            "target_lufs": p["target_lufs"], "next": "export_kdenlive to open in Kdenlive, or render"}
+
+
+@mcp.tool()
+def sfx_on_cuts(project: str, sfx: str, every: int = 1, gain: float = 0.7, max_len_s: float = 1.5, track: str = "A3") -> dict:
+    """Drop a sound effect (asset id or file path) on every Nth cut of the V1 video track (whoosh/hit on cuts)."""
+    p = load(project)
+    if sfx not in p["assets"]:  # accept a file path too
+        sfx = _ingest(p, sfx, None)
+    a = p["assets"][sfx]
+    cl = sorted((c for c in ensure_track(p, "V1")["clips"]), key=lambda c: c["start"])
+    t, n = ensure_track(p, track), 0
+    for i, c in enumerate(cl[1:], 1):
+        if i % every == 0:
+            d = min(frames(p, a["dur"]), frames(p, max_len_s))
+            try:
+                place(p, t, {"asset": sfx, "in": 0, "dur": d, "start": max(0, c["start"] - frames(p, 0.05)),
+                             "filters": [{"service": "volume", "kid": "volume", "params": {"gain": gain}}]})
+                n += 1
+            except ValueError:
+                pass  # overlapping sfx: skip
+    save(p)
+    return {"placed": n}
+
+
+# ---------------------------------------------------------------- free media APIs
+def http_json(url: str, headers: dict | None = None):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, **(headers or {})})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def q(**kw) -> str:
+    return urllib.parse.urlencode({k: v for k, v in kw.items() if v is not None})
+
+
+def need(env: str) -> str:
+    k = os.environ.get(env)
+    if not k:
+        raise KeyError(f"{env} not set (free key)")
+    return k
+
+
+def r_(provider, kind, title, url, lic, author="", page="", dur=None, thumb=""):
+    return {"provider": provider, "kind": kind, "title": title, "url": url, "license": lic, "author": author, "page": page, "duration_s": dur, "thumb": thumb}
+
+
+def s_openverse(kind, query, n):
+    k = "images" if kind == "image" else "audio"
+    d = http_json(f"https://api.openverse.org/v1/{k}/?{q(q=query, page_size=n, category=None if kind != 'music' else 'music')}")
+    return [r_("openverse", kind, i["title"] or "untitled", i["url"], f"CC {i['license'].upper()} {i.get('license_version', '')}".strip(), i.get("creator") or "", i["foreign_landing_url"],
+               round(i["duration"] / 1000, 1) if i.get("duration") else None, i.get("thumbnail") or "") for i in d.get("results", []) if i.get("url")]
+
+
+def s_soundza(kind, query, n):
+    # keyless: only the 20 CC0 sample sounds are downloadable without a key
+    d = http_json("https://api.soundza.com/v1/sounds/samples?" + q(q=query))
+    return [r_("soundza", "music" if s["type"] == "music" else "sfx", s["title"], f"https://api.soundza.com/v1/sounds/{s['id']}/file", "CC0", "soundza", s["url"], s.get("duration"), "")
+            for s in d.get("sounds", [])][:n]
+
+
+def s_wikimedia(kind, query, n):
+    ft = {"video": "video", "music": "audio", "sfx": "audio", "image": "bitmap"}[kind]
+    d = http_json("https://commons.wikimedia.org/w/api.php?" + q(action="query", generator="search", gsrnamespace=6, gsrsearch=f"{query} filetype:{ft}", gsrlimit=n,
+                                                              prop="imageinfo", iiprop="url|extmetadata", format="json"))
+    out = []
+    for pg in (d.get("query") or {}).get("pages", {}).values():
+        ii = pg["imageinfo"][0]
+        m = ii.get("extmetadata", {})
+        out.append(r_("wikimedia", kind, pg["title"].removeprefix("File:"), ii["url"], (m.get("LicenseShortName") or {}).get("value", "see page"),
+                      re.sub("<[^>]+>", "", (m.get("Artist") or {}).get("value", "")), ii["descriptionurl"]))
+    return out
+
+
+def s_archive(kind, query, n):
+    mt = "movies" if kind == "video" else "audio"
+    d = http_json("https://archive.org/advancedsearch.php?" + q(q=f"({query}) AND mediatype:{mt} AND licenseurl:*", rows=n, output="json") + "&fl[]=identifier&fl[]=title&fl[]=licenseurl&fl[]=creator")
+    return [r_("internetarchive", kind, i.get("title", i["identifier"]), f"ia:{i['identifier']}", i.get("licenseurl", ""), str(i.get("creator", "")), f"https://archive.org/details/{i['identifier']}")
+            for i in d["response"]["docs"]]
+
+
+def s_imgflip(kind, query, n):
+    ms = http_json("https://api.imgflip.com/get_memes")["data"]["memes"]
+    ms = [m for m in ms if query.lower() in m["name"].lower()] or ms
+    return [r_("imgflip", "meme", m["name"], m["url"], "Meme template (copyright unclear; fine for commentary/parody, not guaranteed)", "", f"https://imgflip.com/meme/{m['id']}") for m in ms[:n]]
+
+
+def s_memeapi(kind, query, n):  # query = subreddit name, e.g. memes, dankmemes, wholesomememes
+    sub = re.sub(r"[^A-Za-z0-9_]", "", query) or "memes"
+    d = http_json(f"https://meme-api.com/gimme/{sub}/{min(n, 20)}")
+    return [r_("memeapi", "meme", m["title"], m["url"], "Reddit user content (copyright unclear)", m["author"], m["postLink"]) for m in d.get("memes", []) if not m.get("nsfw")]
+
+
+def s_klipy(kind, query, n):
+    # GIFs + memes + clips from one key; picks the best mp4 (else gif) per item
+    key, out = need("KLIPY_API_KEY"), []
+    for ep in ("memes", "clips", "gifs"):
+        try:
+            d = http_json(f"https://api.klipy.com/api/v1/{key}/{ep}/search?{q(q=query, per_page=n, customer_id='kdenlive-pro')}")
+        except Exception:
+            continue
+        for g in ((d.get("data") or {}).get("data") or []):
+            f = g.get("file") or {}
+            url = next((f[t][fmt]["url"] for t in ("hd", "md", "sm") for fmt in ("mp4", "gif", "webp") if (f.get(t) or {}).get(fmt, {}).get("url")), None)
+            if url:
+                out.append(r_("klipy", "meme", g.get("title") or f"klipy {ep}", url, "KLIPY Terms (no commercial guarantee)", "", f"https://klipy.com/{ep}/{g.get('slug', '')}"))
+    return out[:n * 2]
+
+
+def s_youtube(kind, query, n):
+    # Data API search if a valid key is set, else yt-dlp's own search. Download is yt-dlp (personal use only; mind YouTube's ToS)
+    qq = query + (" audio" if kind == "music" else "")
+    try:
+        d = http_json("https://www.googleapis.com/youtube/v3/search?" + q(part="snippet", type="video", q=qq, maxResults=n, key=need("YOUTUBE_API_KEY")))
+        return [r_("youtube", kind, i["snippet"]["title"], "yt:" + i["id"]["videoId"], "YouTube (personal use, not cleared)", i["snippet"]["channelTitle"],
+                   "https://www.youtube.com/watch?v=" + i["id"]["videoId"], None, (i["snippet"]["thumbnails"].get("medium") or {}).get("url", "")) for i in d.get("items", [])]
+    except Exception:
+        pass
+    from yt_dlp import YoutubeDL
+    with YoutubeDL({"quiet": True, "extract_flat": True, "skip_download": True}) as y:
+        es = y.extract_info(f"ytsearch{n}:{qq}", download=False).get("entries", [])
+    return [r_("youtube", kind, e["title"], "yt:" + e["id"], "YouTube (personal use, not cleared)", e.get("channel") or "", "https://www.youtube.com/watch?v=" + e["id"], e.get("duration")) for e in es]
+
+
+def s_nasa(kind, query, n):
+    d = http_json("https://images-api.nasa.gov/search?" + q(q=query, media_type="video" if kind == "video" else "image", page_size=n))
+    out = []
+    for i in d["collection"]["items"]:
+        m = i["data"][0]
+        href = i["href"] if kind == "video" else next((l["href"] for l in i.get("links", []) if l.get("render") == "image"), "")
+        if href:
+            out.append(r_("nasa", kind, m["title"], ("nasa:" + href) if kind == "video" else href, "Public domain (NASA media guidelines; no endorsement implied)", m.get("secondary_creator") or m.get("center", "NASA"), f"https://images.nasa.gov/details/{urllib.parse.quote(m['nasa_id'])}"))
+    return out
+
+
+def s_ccmixter(kind, query, n):
+    d = http_json("https://ccmixter.org/api/query?" + q(f="json", search=query, search_type="all", limit=n, sort="rank"))
+    out = []
+    for u in d:
+        mp3 = next((f["download_url"] for f in u.get("files", []) if f.get("file_format_info", {}).get("default-ext") == "mp3"), None)
+        if mp3:
+            out.append(r_("ccmixter", "music", u["upload_name"], mp3, u.get("license_name", "CC") + " " + u.get("license_url", ""), u["user_name"], u.get("file_page_url", "")))
+    return out
+
+
+PROVIDERS = {"openverse": s_openverse, "imgflip": s_imgflip, "memeapi": s_memeapi, "klipy": s_klipy, "youtube": s_youtube, "nasa": s_nasa, "ccmixter": s_ccmixter,
+             "wikimedia": s_wikimedia, "soundza": s_soundza, "internetarchive": s_archive}
+BY_KIND = {"video": ["youtube", "nasa", "wikimedia", "internetarchive"], "music": ["youtube", "ccmixter", "openverse", "internetarchive", "wikimedia"],
+           "meme": ["imgflip", "klipy", "memeapi"], "sfx": ["soundza", "openverse", "wikimedia"], "image": ["nasa", "openverse", "wikimedia"]}
+
+
+@mcp.tool()
+def search_media(query: str, kind: str = "video", providers: list[str] | None = None, limit: int = 6, commercial_ok: bool = False) -> dict:
+    """Search free media. kind: video | music | sfx | image | meme (templates, GIFs/mp4 reaction clips; for memeapi the query is a subreddit). Providers (no key): openverse, wikimedia, internetarchive.
+    Needs a key (saved in ~/.kdenlive-pro/keys.env): klipy (KLIPY_API_KEY, GIFs/memes/clips), youtube (YOUTUBE_API_KEY, optional: search also works without it; downloads use yt-dlp). Also keyless: nasa (public-domain video/images), ccmixter (CC music), soundza (20 CC0 sfx), imgflip + memeapi (memes).
+    commercial_ok=True drops NonCommercial (NC) licenses. Returns results to pass to download_media; license/author are included - keep them for credits."""
+    if kind not in BY_KIND:
+        raise ValueError(f"kind must be one of {list(BY_KIND)}")
+    results, skipped = [], {}
+    for name in providers or BY_KIND[kind]:
+        try:
+            results += PROVIDERS[name](kind, query, limit)
+        except KeyError as e:
+            skipped[name] = str(e.args[0])
+        except Exception as e:  # one dead provider must not fail the search
+            skipped[name] = f"{type(e).__name__}: {str(e)[:120]}"
+    if commercial_ok:
+        results = [r for r in results if not re.search(r"\bNC\b|-nc[-/]", r["license"], re.I)]
+    return {"results": results, "skipped": skipped}
+
+
+def _public_https(url: str) -> None:
+    u = urllib.parse.urlparse(url)
+    if u.scheme != "https" or not u.hostname:
+        raise ValueError("only https downloads")
+    for fam, _, _, _, sa in socket.getaddrinfo(u.hostname, 443):
+        ip = ipaddress.ip_address(sa[0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            raise ValueError("refusing non-public address")
+
+
+@mcp.tool()
+def download_media(project: str, result: dict, add_to_bin: bool = True) -> dict:
+    """Download a search_media result into the project's assets folder, record license/credit in credits.json, and ingest it."""
+    p = load(project)
+    url = result["url"]
+    if url.startswith("ia:"):  # Internet Archive: pick the first suitable file
+        files = http_json(f"https://archive.org/metadata/{urllib.parse.quote(url[3:])}").get("files", [])
+        want = (".mp4", ".ogv", ".webm") if result["kind"] == "video" else (".mp3", ".ogg", ".flac", ".wav")
+        f = next((f for f in files if f["name"].lower().endswith(want)), None)
+        if not f:
+            raise ValueError("no playable file in that Internet Archive item")
+        url = f"https://archive.org/download/{url[3:]}/{urllib.parse.quote(f['name'])}"
+    if url.startswith("nasa:"):  # collection.json lists the item's files
+        fl = http_json(urllib.parse.quote(url[5:], safe=":/"))
+        pick = lambda suf: next((x for x in fl if x.lower().endswith(suf)), None)
+        url = pick("~medium.mp4") or pick("~mobile.mp4") or pick(".mp4")
+        if not url:
+            raise ValueError("no mp4 in that NASA item")
+        url = urllib.parse.quote(url.replace("http://", "https://", 1), safe=":/")
+    if url.startswith("yt:"):  # yt-dlp: mp4 for video, mp3 for music/sfx
+        slug = re.sub(r"[^A-Za-z0-9]+", "-", result.get("title", "yt"))[:40].strip("-") or "yt"
+        stem = pdir(project) / "assets" / f"youtube-{slug}-{url[3:]}"
+        audio = result["kind"] in ("music", "sfx")
+        cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist", "--ffmpeg-location", str(Path(exe("ffmpeg")).parent), "-o", f"{stem}.%(ext)s",
+               *(["-x", "--audio-format", "mp3"] if audio else ["-f", "bv*[height<=1080]+ba/b[height<=1080]", "--merge-output-format", "mp4"]),
+               "--max-filesize", "500M", "https://www.youtube.com/watch?v=" + url[3:]]
+        pr = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        dest = next(iter(stem.parent.glob(stem.name + ".*")), None)
+        if pr.returncode or not dest:
+            raise ValueError("yt-dlp failed: " + pr.stderr[-300:])
+        size = dest.stat().st_size
+        return _finish(p, project, dest, size, result, add_to_bin)
+    _public_https(url)
+    ext = Path(urllib.parse.urlparse(url).path).suffix.lower()
+    if ext not in {".mp4", ".mov", ".webm", ".ogv", ".mp3", ".wav", ".ogg", ".flac", ".m4a", ".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+        ext = {"video": ".mp4", "music": ".mp3", "sfx": ".mp3", "image": ".jpg", "meme": ".mp4"}[result["kind"]]
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", result.get("title", "media"))[:40].strip("-") or "media"
+    dest = pdir(project) / "assets" / f"{result['provider']}-{slug}-{hashlib.md5(url.encode()).hexdigest()[:6]}{ext}"
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    size = 0
+    with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as fh:
+        while chunk := r.read(1 << 20):
+            size += len(chunk)
+            if size > MAX_DOWNLOAD:
+                fh.close()
+                dest.unlink()
+                raise ValueError("file over 500MB cap")
+            fh.write(chunk)
+    head = dest.read_bytes()[:12]
+    real = ".wav" if head[:4] == b"RIFF" and head[8:12] == b"WAVE" else ".mp3" if head[:3] == b"ID3" or head[:2] in (b"\xff\xfb", b"\xff\xf3") else ".ogg" if head[:4] == b"OggS" else None
+    if real and real != dest.suffix:
+        dest = dest.rename(dest.with_suffix(real))
+    return _finish(p, project, dest, size, result, add_to_bin)
+
+
+def _finish(p, project, dest, size, result, add_to_bin):
+    cf = pdir(project) / "credits.json"
+    credits = json.loads(cf.read_text()) if cf.exists() else []
+    credits.append({"file": dest.name, **{k: result.get(k) for k in ("title", "author", "license", "page", "provider")}})
+    cf.write_text(json.dumps(credits, indent=1))
+    out = {"file": str(dest), "bytes": size, "license": result.get("license")}
+    if add_to_bin:
+        aid = _ingest(p, str(dest), result.get("title"))
+        save(p)
+        out["asset"] = aid
+    return out
+
+
+# ---------------------------------------------------------------- editing power tools
+def _members(p: dict, c0: dict) -> list:
+    g = c0.get("group") or c0["id"]
+    return [(t, c) for t in p["tracks"] for c in t["clips"] if (c.get("group") or c["id"]) == g]
+
+
+def _shift_after(p: dict, at: int, delta: int, skip: set) -> None:
+    for t in p["tracks"]:
+        for c in t["clips"]:
+            if c["start"] >= at and c["id"] not in skip:
+                c["start"] += delta
+
+
+@mcp.tool()
+def undo(project: str, steps: int = 1) -> dict:
+    """Undo the last N edits (the project keeps its last 40 versions)."""
+    d = pdir(project) / "_history"
+    done = 0
+    for _ in range(steps):
+        fs = sorted(d.glob("*.json")) if d.exists() else []
+        if not fs:
+            break
+        cur = load(project)
+        prev = json.loads(fs[-1].read_text())
+        prev["rev"] = cur["rev"] + 1
+        (pdir(project) / "project.json").write_text(json.dumps(prev, indent=1))
+        fs[-1].unlink()
+        done += 1
+    return {"undone": done}
+
+
+@mcp.tool()
+def set_speed(project: str, clip: str, speed: float, ripple: bool = True) -> dict:
+    """Change a clip's speed (linked audio follows). 0.5 = slow-mo, 2 = fast, negative = reverse (-1 = reverse at normal speed). Range 0.05-20.
+    ripple=True shifts everything after it so there is no gap/overlap."""
+    if speed == 0 or not 0.05 <= abs(speed) <= 20:
+        raise ValueError("speed must be 0.05..20 (negative = reverse)")
+    p = load(project)
+    _, c0 = find_clip(p, clip)
+    mem = [(t, c) for t, c in _members(p, c0) if c.get("asset")]
+    src = c0["dur"] * abs(c0.get("speed") or 1)
+    nd = max(1, round(src / abs(speed)))
+    delta, end = nd - c0["dur"], c0["start"] + c0["dur"]
+    ids = set()
+    for _, c in mem:
+        c["speed"], c["dur"] = speed, nd
+        ids.add(c["id"])
+    if ripple and delta:
+        _shift_after(p, end, delta, ids)
+    save(p)
+    return {"speed": speed, "new_dur_s": secs(p, nd), "shifted_s": secs(p, delta)}
+
+
+def _rect(W, H, x, y, w, h, o=1):
+    return f"{round(x)} {round(y)} {round(w)} {round(h)} {o:g}"
+
+
+def _affine(rect_kf: str, distort: int = 0, rotate_kf: str | None = None) -> dict:
+    prm = {"transition.rect": rect_kf, "transition.distort": distort, "transition.halign": "center", "transition.valign": "middle"}
+    if rotate_kf:
+        prm["transition.fix_rotate_x"] = rotate_kf
+    return {"service": "affine", "kid": "affine", "params": prm}
+
+
+@mcp.tool()
+def animate(project: str, clip: str, kind: str = "zoom_in", amount: float = 0.2, start_s: float = 0, dur_s: float | None = None) -> dict:
+    """Keyframed camera move on a video clip. kind: zoom_in | zoom_out (Ken Burns), pan_left | pan_right | pan_up | pan_down,
+    punch (quick snap-zoom at start_s then hold: the classic emphasis cut), shake (handheld jitter), drift (slow diagonal float).
+    amount = strength (0.2 = 20%). start_s/dur_s are relative to the clip start (default whole clip)."""
+    p = load(project)
+    t, c = find_clip(p, clip)
+    if t["kind"] != "video":
+        raise ValueError("animate works on video/image clips")
+    W, H, a = p["width"], p["height"], frames(p, start_s)
+    b = c["dur"] if dur_s is None else min(c["dur"], a + frames(p, dur_s))
+    z = 1 + amount
+    base, big = _rect(W, H, 0, 0, W, H), _rect(W, H, -W * amount / 2, -H * amount / 2, W * z, H * z)
+    if kind == "zoom_in":
+        kf = f"{a}={base};{b}={big}"
+    elif kind == "zoom_out":
+        kf = f"{a}={big};{b}={base}"
+    elif kind in ("pan_left", "pan_right", "pan_up", "pan_down", "drift"):
+        s, e = {"pan_left": ((0, -H * amount / 2), (-W * amount, -H * amount / 2)), "pan_right": ((-W * amount, -H * amount / 2), (0, -H * amount / 2)),
+                "pan_up": ((-W * amount / 2, 0), (-W * amount / 2, -H * amount)), "pan_down": ((-W * amount / 2, -H * amount), (-W * amount / 2, 0)),
+                "drift": ((0, 0), (-W * amount, -H * amount))}[kind]
+        kf = f"{a}={_rect(W, H, s[0], s[1], W * z, H * z)};{b}={_rect(W, H, e[0], e[1], W * z, H * z)}"
+    elif kind == "punch":
+        k = min(b, a + max(2, frames(p, 0.12)))
+        kf = f"{a}={base};{k}={big};{b}={big}"
+    elif kind == "shake":
+        import random
+        rnd, pts = random.Random(7), []
+        for f in range(a, b + 1, 2):
+            pts.append(f"{f}={_rect(W, H, -W * amount / 2 + rnd.uniform(-1, 1) * W * amount / 2, -H * amount / 2 + rnd.uniform(-1, 1) * H * amount / 2, W * z, H * z)}")
+        kf = ";".join(pts)
+    else:
+        raise ValueError("kind: zoom_in zoom_out pan_left pan_right pan_up pan_down punch shake drift")
+    c["filters"].append(_affine(kf))
+    save(p)
+    return {"clip": clip, "kind": kind}
+
+
+@mcp.tool()
+def transform(project: str, clip: str, x_pct: float = 0, y_pct: float = 0, w_pct: float = 100, h_pct: float = 100, opacity: float = 1.0) -> dict:
+    """Position/scale a clip on the frame in percent of the frame (picture-in-picture, stickers, memes in a corner).
+    Example PiP bottom-right: x_pct=62,y_pct=62,w_pct=35,h_pct=35. Put the clip on a higher track (V2+) so it overlays."""
+    p = load(project)
+    _, c = find_clip(p, clip)
+    W, H = p["width"], p["height"]
+    c["filters"].append(_affine(f"0={_rect(W, H, W * x_pct / 100, H * y_pct / 100, W * w_pct / 100, H * h_pct / 100, opacity)}"))
+    save(p)
+    return {"clip": clip}
+
+
+@mcp.tool()
+def transition(project: str, clip: str, kind: str = "dissolve", dur_s: float = 0.5) -> dict:
+    """Transition INTO a clip from the previous clip on its track: kind = dissolve | slide_left | slide_right | slide_up | zoom.
+    The clip is moved to another video track so it overlaps the previous one by dur_s (everything after shifts earlier by dur_s),
+    video and linked audio cross-fade."""
+    p = load(project)
+    t, b = find_clip(p, clip)
+    if t["kind"] != "video":
+        raise ValueError("pick a video clip")
+    prevs = [c for c in t["clips"] if c is not b and c["start"] + c["dur"] <= b["start"] + 1]
+    if not prevs:
+        raise ValueError("no previous clip on this track to transition from")
+    a = max(prevs, key=lambda c: c["start"] + c["dur"])
+    d = max(2, min(frames(p, dur_s), a["dur"], b["dur"] // 2))
+    mem = _members(p, b)
+    new_start, ids = b["start"] - d, {c["id"] for _, c in mem}
+    _shift_after(p, b["start"], -d, ids)  # close the overlap for everything after (and group below)
+    for tt, c in mem:
+        c["start"] = new_start
+    # move each member to a track free over its new span
+    for tt, c in mem:
+        tt["clips"].remove(c)
+        n = 1
+        while True:
+            name = f"{tt['name'][0]}{n}"
+            cand = next((x for x in p["tracks"] if x["name"] == name), None)
+            if name != tt["name"] and (cand is None or all(not (c["start"] < o["start"] + o["dur"] and o["start"] < c["start"] + c["dur"]) for o in cand["clips"])):
+                break
+            n += 1
+        ensure_track(p, name)["clips"].append(c)
+        if tt["kind"] == "video":
+            W, H = p["width"], p["height"]
+            kf = {"slide_left": f"0={_rect(W, H, W, 0, W, H)};{d}={_rect(W, H, 0, 0, W, H)}", "slide_right": f"0={_rect(W, H, -W, 0, W, H)};{d}={_rect(W, H, 0, 0, W, H)}",
+                  "slide_up": f"0={_rect(W, H, 0, H, W, H)};{d}={_rect(W, H, 0, 0, W, H)}",
+                  "zoom": f"0={_rect(W, H, W / 2, H / 2, 0, 0, 0)};{d}={_rect(W, H, 0, 0, W, H)}"}.get(kind)
+            c["filters"].append(_affine(kf) if kf else {"service": "brightness", "kid": "fade_from_black", "params": {"alpha": f"0=0;{d}=1"}})
+        else:
+            c["filters"].append({"service": "volume", "kid": "fadein", "params": {"gain": f"0=0;{d}=1"}})
+    for tt, c in _members(p, a):  # fade the outgoing audio under the overlap
+        if tt["kind"] == "audio":
+            c["filters"].append({"service": "volume", "kid": "fadeout", "params": {"gain": f"{c['dur'] - d}=1;{c['dur']}=0"}})
+    save(p)
+    return {"overlap_s": secs(p, d), "clip_moved_to": [t2["name"] for t2 in p["tracks"] if any(c["id"] in ids for c in t2["clips"])]}
+
+
+@mcp.tool()
+def fill_frame(project: str, clip: str = "all") -> dict:
+    """Center-crop clip(s) to fill the project frame (e.g. landscape footage in a vertical 9:16 project) instead of letterboxing.
+    Use before animate/transform so zooms have no black bars."""
+    p = load(project)
+    n = 0
+    for t in p["tracks"]:
+        for c in t["clips"]:
+            if t["kind"] == "video" and c.get("asset") and (clip == "all" or c["id"] == clip) and not any(f["service"] == "crop" for f in c["filters"]):
+                c["filters"].insert(0, {"service": "crop", "kid": "crop", "params": {"center": 1, "use_profile": 1}})
+                n += 1
+    save(p)
+    return {"cropped": n}
+
+
+def _silences(path: str, start_s: float, end_s: float, db: float, min_s: float) -> list[tuple[float, float]]:
+    r = run([exe("ffmpeg"), "-v", "info", "-ss", str(start_s), "-t", str(end_s - start_s), "-i", path, "-vn", "-af", f"silencedetect=noise={db}dB:d={min_s}", "-f", "null", "-"], 600)
+    out, cur = [], None
+    for ln in r.stderr.splitlines():
+        if "silence_start:" in ln:
+            cur = float(ln.split("silence_start:")[1].split()[0])
+        elif "silence_end:" in ln and cur is not None:
+            out.append((start_s + max(0, cur), start_s + float(ln.split("silence_end:")[1].split()[0])))
+            cur = None
+    if cur is not None:
+        out.append((start_s + max(0, cur), end_s))
+    return out
+
+
+def _speech(path, start_s, end_s, db, min_s):
+    """(start,end) source-time intervals that are NOT silent."""
+    segs, t = [], start_s
+    for a, b in _silences(path, start_s, end_s, db, min_s):
+        if a > t:
+            segs.append((t, a))
+        t = max(t, b)
+    if t < end_s:
+        segs.append((t, end_s))
+    return segs
+
+
+@mcp.tool()
+def remove_silence(project: str, clip: str, thresh_db: float = -35, min_silence_s: float = 0.35, pad_s: float = 0.08) -> dict:
+    """Jump-cut a talking clip: cut out the silent gaps (and linked audio), then close the gaps (ripple). Works on speed-1 clips."""
+    p = load(project)
+    _, c0 = find_clip(p, clip)
+    mem = [(t, c) for t, c in _members(p, c0) if c.get("asset")]
+    if (c0.get("speed") or 1) != 1:
+        raise ValueError("reset speed to 1 first")
+    fps = p["fps"][0] / p["fps"][1]
+    path = p["assets"][c0["asset"]]["path"]
+    s0, e0 = c0["in"] / fps, (c0["in"] + c0["dur"]) / fps
+    segs = [(max(s0, a - pad_s), min(e0, b + pad_s)) for a, b in _speech(path, s0, e0, thresh_db, min_silence_s) if b - a > 0.12]
+    merged = []
+    for a, b in segs:
+        if merged and a - merged[-1][1] < 0.02:
+            merged[-1] = (merged[-1][0], b)
+        else:
+            merged.append((a, b))
+    if not merged:
+        raise ValueError("everything is silent at that threshold; lower thresh_db")
+    tot_old, cursor, new_ids = c0["dur"], c0["start"], 0
+    for t, c in mem:
+        t["clips"].remove(c)
+    cursor = c0["start"]
+    for a, b in merged:
+        d = max(1, frames(p, b - a))
+        grp = f"g{p['next']}"
+        for t, c in mem:
+            place(p, t, {**{k: v for k, v in c.items() if k not in ("id",)}, "in": round(a * fps), "dur": d, "start": cursor, "group": grp, "filters": [dict(f) for f in c["filters"]]})
+            new_ids += 1
+        cursor += d
+    delta = cursor - (c0["start"] + tot_old)
+    _shift_after(p, c0["start"] + tot_old, delta, {c["id"] for t in p["tracks"] for c in t["clips"] if c["start"] < cursor and c["start"] >= c0["start"]})
+    save(p)
+    return {"segments": len(merged), "removed_s": round(-delta / fps, 2), "new_length_s": round((cursor - c0["start"]) / fps, 2)}
+
+
+def _beats(path: str, start_s: float = 0, dur_s: float | None = None) -> dict:
+    import numpy as np
+    sr, DELAY_S = 11025, -0.04  # analysis-window latency measured on a click track
+    cmd = [exe("ffmpeg"), "-v", "error", "-ss", str(start_s)] + (["-t", str(dur_s)] if dur_s else []) + ["-i", str(Path(path).expanduser()), "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"]
+    raw = subprocess.run(cmd, capture_output=True, timeout=600).stdout
+    x = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768
+    if len(x) < sr * 3:
+        raise ValueError("audio too short to find a beat")
+    n, hop = 512, 128
+    win = np.hanning(n)
+    frames_ = np.lib.stride_tricks.sliding_window_view(x, n)[::hop] * win
+    mag = np.abs(np.fft.rfft(frames_, axis=1))
+    flux = np.maximum(0, np.diff(np.log1p(mag * 50), axis=0)).sum(axis=1)
+    flux = flux - np.convolve(flux, np.ones(43) / 43, mode="same")
+    flux = np.maximum(flux, 0)
+    fr = sr / hop
+    ac = np.correlate(flux, flux, "full")[len(flux) - 1:]
+    lo, hi = int(fr * 60 / 180), int(fr * 60 / 70)
+    lags = np.arange(lo, hi)
+    score = ac[lo:hi] * (1 - 0.15 * np.abs(np.log2((60 * fr / lags) / 120)))  # mild preference around 120 BPM
+    k = int(np.argmax(score)) + lo
+    y0, y1, y2 = ac[k - 1], ac[k], ac[k + 1]
+    lag = k + (0.5 * (y0 - y2) / (y0 - 2 * y1 + y2) if (y0 - 2 * y1 + y2) != 0 else 0)  # parabolic peak -> fractional lag
+    bpm = 60 * fr / lag
+    best, off = -1, 0.0
+    for o in np.arange(0, lag, 0.5):  # phase of the beat grid that lands on the most onset energy
+        idx = np.round(np.arange(o, len(flux), lag)).astype(int)
+        v = flux[idx[idx < len(flux)]].sum()
+        if v > best:
+            best, off = v, o
+    grid = np.arange(off, len(flux), lag)
+    w = max(1, int(lag / 4))
+    snapped = []
+    for g in grid:  # snap each beat to the nearest real onset so swing/drift doesn't accumulate
+        i = int(round(g))
+        lo2, hi2 = max(0, i - w), min(len(flux), i + w + 1)
+        snapped.append((lo2 + int(np.argmax(flux[lo2:hi2]))) if hi2 > lo2 and flux[lo2:hi2].max() > 0 else i)
+    t = (np.array(snapped) + 0.5) * hop / sr - DELAY_S
+    t = t[t >= 0]
+    return {"bpm": round(float(bpm), 1), "beats_s": [round(float(start_s + b), 3) for b in t], "duration_s": round(len(x) / sr, 2)}
+
+
+@mcp.tool()
+def detect_beats(path: str, start_s: float = 0, dur_s: float | None = None) -> dict:
+    """Find the tempo (BPM) and beat times (seconds) of a song/audio file. Use for cutting to the beat."""
+    r = _beats(path, start_s, dur_s)
+    return {**r, "beats_s": r["beats_s"][:200], "n_beats": len(r["beats_s"])}
+
+
+@mcp.tool()
+def beat_montage(project: str, footage: list[str], music: str, beats_per_cut: int = 2, dur_s: float = 30, music_start_s: float = 0,
+                 fill: bool = True, effect_on_beat: str | None = None) -> dict:
+    """Auto-build a beat-synced montage: cuts between the footage files (video or images, round-robin, progressing through each) on every
+    Nth beat of `music`, music on A2. effect_on_beat: optional animate kind ('punch', 'zoom_in', 'shake') applied to each shot."""
+    p = load(project)
+    b = _beats(music, music_start_s, dur_s + 1)["beats_s"]
+    cuts = [x - music_start_s for x in b[::max(1, beats_per_cut)]]
+    cuts = [0.0] + [c for c in cuts if 0.3 < c < dur_s] + [dur_s]
+    assets = [_ingest(p, f) for f in footage]
+    pos = {a: 0.0 for a in assets}
+    mu = _ingest(p, music)
+    v1 = ensure_track(p, "V1")
+    made = []
+    for i in range(len(cuts) - 1):
+        a = assets[i % len(assets)]
+        A = p["assets"][a]
+        d = cuts[i + 1] - cuts[i]
+        if A["kind"] == "image":
+            ins = 0.0
+        else:
+            ins = pos[a] if pos[a] + d <= A["dur"] else 0.0
+            pos[a] = ins + d
+        c = place(p, v1, {"asset": a, "in": frames(p, ins), "dur": max(1, frames(p, d)), "start": frames(p, cuts[i]), "filters": []})
+        if fill:
+            c["filters"].append({"service": "crop", "kid": "crop", "params": {"center": 1, "use_profile": 1}})
+        made.append(c["id"])
+    place(p, ensure_track(p, "A2"), {"asset": mu, "in": frames(p, music_start_s), "dur": frames(p, dur_s), "start": 0, "filters": [
+        {"service": "volume", "kid": "fadeout", "params": {"gain": f"{frames(p, dur_s) - frames(p, 1.5)}=1;{frames(p, dur_s)}=0"}}]})
+    save(p)
+    if effect_on_beat:
+        for cid in made:
+            animate(project, cid, effect_on_beat, 0.12, 0, 0.5)
+    return {"shots": len(made), "cuts_s": [round(c, 2) for c in cuts], "bpm": _beats(music, music_start_s, 20)["bpm"]}
+
+
+@mcp.tool()
+def duck_music(project: str, music_clip: str, voice_clip: str, db: float = -14, thresh_db: float = -35, pad_s: float = 0.2) -> dict:
+    """Auto-duck: lower a music clip's volume by `db` whenever the voice clip is speaking (keyframed volume)."""
+    p = load(project)
+    _, m = find_clip(p, music_clip)
+    _, v = find_clip(p, voice_clip)
+    fps = p["fps"][0] / p["fps"][1]
+    path = p["assets"][v["asset"]]["path"]
+    s0, e0 = v["in"] / fps, (v["in"] + v["dur"]) / fps
+    sp = [(a, b) for a, b in _speech(path, s0, e0, thresh_db, 0.4) if b - a > 0.2]
+    low, pts, last = 10 ** (db / 20), [], -1
+    for a, b in sp:
+        ta, tb = v["start"] + (a - s0) * fps - m["start"], v["start"] + (b - s0) * fps - m["start"]
+        ra, rb, pad = round(ta - pad_s * fps), round(tb + pad_s * fps), round(pad_s * fps)
+        for f, g in ((ra, 1), (ra + pad, low), (rb, low), (rb + pad, 1)):
+            f = max(f, last + 1)
+            pts.append(f"{f}={g:.3f}")
+            last = f
+    if not pts:
+        raise ValueError("no speech found in the voice clip")
+    m["filters"].append({"service": "volume", "kid": "volume", "params": {"gain": ";".join(pts)}})
+    save(p)
+    return {"duck_regions": len(sp), "db": db}
+
+
+EFFECTS = {"glitch": [("frei0r.glitch0r", {"0": "0.7", "2": "0.6"})], "rgb_split": [("frei0r.rgbsplit0r", {"0": "0.62", "1": "0.4"})], "shake_cam": [("frei0r.camerashake", {})],
+           "vhs": [("frei0r.ntsc", {}), ("grain", {})], "old_film": [("oldfilm", {}), ("frei0r.vignette", {})], "vignette": [("frei0r.vignette", {})],
+           "bw": [("greyscale", {})], "sepia": [("sepia", {})], "blur": [("boxblur", {})], "pixelate": [("frei0r.pixeliz0r", {})], "mirror": [("mirror", {})],
+           "cartoon": [("frei0r.cartoon", {})], "glow": [("frei0r.glow", {})], "strobe": [("strobe", {})], "film_grain": [("frei0r.filmgrain", {})],
+           "cinematic": [("frei0r.letterb0xed", {}), ("frei0r.vignette", {}), ("avfilter.eq", {"av.contrast": "1.12", "av.saturation": "0.92"})],
+           "dream": [("frei0r.softglow", {}), ("avfilter.eq", {"av.brightness": "0.04", "av.saturation": "1.2"})],
+           "pop": [("avfilter.eq", {"av.contrast": "1.15", "av.saturation": "1.35"})]}
+
+
+@mcp.tool()
+def effect(project: str, clip: str, preset: str) -> dict:
+    """One-call look/FX presets on a clip: """ + ", ".join(EFFECTS) + ". (Anything else: add_filter.)"
+    if preset not in EFFECTS:
+        raise ValueError("presets: " + ", ".join(EFFECTS))
+    p = load(project)
+    _, c = find_clip(p, clip)
+    for svc, prm in EFFECTS[preset]:
+        c["filters"].append({"service": svc, "kid": svc, "params": dict(prm)})
+    save(p)
+    return {"clip": clip, "preset": preset}
+
+
+@mcp.tool()
+def chroma_key(project: str, clip: str, color: str = "0x00ff00", variance: float = 0.15) -> dict:
+    """Green-screen: make `color` transparent on a clip (put the clip on a track above the background)."""
+    p = load(project)
+    _, c = find_clip(p, clip)
+    # melt's `chroma` and avfilter.colorkey both stay opaque inside a project render; frei0r.bluescreen0r keys correctly (verified)
+    hexc = "#" + color.replace("0x", "").replace("#", "").lower()[:6].zfill(6)
+    c["filters"].append({"service": "frei0r.bluescreen0r", "kid": "bluescreen0r", "params": {"0": hexc, "1": variance}})
+    save(p)
+    return {"clip": clip}
+
+
+@mcp.tool()
+def storyboard(path: str, frames_n: int = 12, cols: int = 4, width: int = 270) -> dict:
+    """Contact sheet (JPG grid of evenly spaced frames) of any video: look at the whole edit in one image (then Read the file)."""
+    path = str(Path(path).expanduser())
+    dur = probe(path)["dur"]
+    out = ROOT / "_frames" / f"sheet_{hashlib.md5((path + str(frames_n)).encode()).hexdigest()[:8]}.jpg"
+    out.parent.mkdir(exist_ok=True)
+    rows = -(-frames_n // cols)
+    r = run([exe("ffmpeg"), "-y", "-v", "error", "-i", path, "-vf", f"fps={frames_n}/{max(dur, 0.1)},scale={width}:-2,tile={cols}x{rows}", "-frames:v", "1", "-q:v", "3", str(out)], 300)
+    if r.returncode:
+        raise RuntimeError(r.stderr[-300:])
+    return {"file": str(out), "times_s": [round(dur * (i + 0.5) / frames_n, 2) for i in range(frames_n)]}
+
+
+# ---------------------------------------------------------------- voice: transcribe, captions, text-to-speech
+KIT = Path(os.environ.get("ANIM_KIT", Path.home() / "claude-animation-skills" / "kit"))
+KIT_PY = KIT / ".venv" / "bin" / "python"
+
+
+def _need_voice():
+    if not KIT_PY.exists() or not list((KIT / "models").glob("sherpa-onnx-nemo-parakeet*")):
+        raise RuntimeError(f"voice models missing: run `bash {KIT}/setup.sh --voice` (needs Python 3.10-3.13)")
+
+
+@mcp.tool()
+def transcribe(path: str, script: str | None = None, start_s: float = 0, dur_s: float | None = None) -> dict:
+    """Speech to text with per-word timings (local Parakeet, no key). Works on any audio/video. Returns words=[{w,s,e}] in seconds
+    (relative to start_s) plus the text. Pass `script` (the text you know was said) to get exact spelling with real timings."""
+    _need_voice()
+    src = str(Path(path).expanduser().resolve())
+    wav = ROOT / "_asr" / f"{hashlib.md5((src + str(start_s) + str(dur_s)).encode()).hexdigest()[:10]}.wav"
+    wav.parent.mkdir(exist_ok=True)
+    r = run([exe("ffmpeg"), "-y", "-v", "error", "-ss", str(start_s)] + (["-t", str(dur_s)] if dur_s else []) + ["-i", src, "-vn", "-ac", "1", "-ar", "16000", str(wav)], 600)
+    if r.returncode:
+        raise RuntimeError(r.stderr[-300:])
+    cmd = [str(KIT_PY), str(KIT / "words.py"), str(wav)]
+    if script:
+        sf_ = wav.with_suffix(".script.txt")
+        sf_.write_text(script)
+        cmd.append(str(sf_))
+    env = {**os.environ, "PATH": f"{Path(exe('ffmpeg')).parent}:{os.environ.get('PATH', '')}"}
+    pr = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, env=env)
+    jf = wav.with_suffix(".words.json")
+    if pr.returncode or not jf.exists():
+        raise RuntimeError("transcribe failed: " + (pr.stderr or pr.stdout)[-400:])
+    words = json.loads(jf.read_text())
+    return {"text": " ".join(w["w"] for w in words), "words": words}
+
+
+@mcp.tool()
+def add_captions(project: str, words: list[dict], style: str = "pop", words_per_line: int = 3, offset_s: float = 0, track: str = "V3",
+                 size: int = 84, color: str = "#ffffff", outline_color: str = "#000000", highlight_color: str = "#ffe600", y_pct: float = 62) -> dict:
+    """Burn-in captions from word timings (output of `transcribe`, or any list of {w,s,e} seconds). offset_s = where the speech starts on the timeline.
+    style: pop = N words at a time (reels default) | word = one big word at a time in highlight_color (hype style) | line = whole sentences.
+    Bold outlined text sized for 9:16; change y_pct to move it (0 top, 100 bottom)."""
+    p = load(project)
+    ws = [w for w in words if w.get("w")]
+    if not ws:
+        raise ValueError("no words")
+    groups: list[list[dict]] = []
+    if style == "word":
+        groups = [[w] for w in ws]
+    elif style == "line":
+        cur: list[dict] = []
+        for w in ws:
+            cur.append(w)
+            if w["w"].endswith((".", "?", "!")) or len(cur) >= 8:
+                groups.append(cur)
+                cur = []
+        if cur:
+            groups.append(cur)
+    elif style == "pop":
+        groups = [ws[i:i + words_per_line] for i in range(0, len(ws), words_per_line)]
+    else:
+        raise ValueError("style: pop | word | line")
+    n = 0
+    geo = f"5%/{y_pct}%:90%x16%"
+    for gi, g in enumerate(groups):
+        s = offset_s + g[0]["s"]
+        e = offset_s + (groups[gi + 1][0]["s"] if gi + 1 < len(groups) and groups[gi + 1][0]["s"] - g[-1]["e"] < 0.4 else g[-1]["e"])
+        txt = " ".join(w["w"] for w in g)
+        if style != "line":
+            txt = txt.upper()
+        if e - s < 0.08:
+            continue
+        add_text(project, txt, s, e - s, track=track, size=size if style != "word" else int(size * 1.25), color=highlight_color if style == "word" else color,
+                 geometry=geo, outline_px=max(4, size // 9), outline_color=outline_color, weight=900)
+        n += 1
+    return {"caption_clips": n, "style": style, "track": track}
+
+
+VOICES = {"af_heart": "warm female (US) - best all-round", "af_bella": "bright female (US)", "af_nicole": "soft/ASMR female", "af_sarah": "calm female",
+          "am_michael": "deep male (US) - explainers", "am_adam": "casual male (US)", "am_fenrir": "strong male", "bf_emma": "British female", "bm_george": "British male",
+          "bm_lewis": "British male, warm"}
+
+
+@mcp.tool()
+def voiceover(project: str, text: str, voice: str = "af_heart", speed: float = 1.0, start_s: float | None = None, track: str = "A1",
+              captions: bool = False, caption_style: str = "pop") -> dict:
+    """Generate a studio-quality narration (local Kokoro TTS, free, no key) and place it on the timeline. voices: """ + ", ".join(VOICES) + """.
+    start_s defaults to the end of the track. captions=True also transcribes it for exact word timings and burns in captions (needs voice models)."""
+    p = load(project)
+    if not KIT_PY.exists():
+        raise RuntimeError(f"Kokoro voice not installed: run `bash {KIT}/setup.sh --voice` (macOS `say` is the only fallback and sounds robotic)")
+    out = pdir(project) / "assets" / f"vo-{hashlib.md5((text + voice).encode()).hexdigest()[:8]}.wav"
+    pr = subprocess.run([str(KIT_PY), str(Path(__file__).parent / "voice" / "tts.py"), str(out), voice, str(speed)], input=text, capture_output=True, text=True, timeout=900,
+                        env={**os.environ, "ANIM_KIT": str(KIT)})
+    if pr.returncode or not out.exists():
+        raise RuntimeError("tts failed: " + pr.stderr[-500:])
+    aid = _ingest(p, str(out), f"voiceover ({voice})")
+    save(p)
+    r = add_clip(project, aid, track=track, start_s=start_s)
+    res = {"asset": aid, "clip": r["clips"][0], "start_s": r["start_s"], "dur_s": r["dur_s"], "file": str(out)}
+    if captions:
+        w = transcribe(str(out), script=text)["words"]
+        res["captions"] = add_captions(project, w, caption_style, offset_s=r["start_s"])
+        res["words"] = w
+    return res
+
+
+# ---------------------------------------------------------------- everyday timeline ops
+@mcp.tool()
+def move_clip(project: str, clip: str, start_s: float | None = None, track: str | None = None) -> dict:
+    """Move a clip (and its linked partner) to a new start time and/or another track of the same kind. Fails if it would overlap something."""
+    p = load(project)
+    t0, c0 = find_clip(p, clip)
+    mem = _members(p, c0)
+    delta = frames(p, start_s) - c0["start"] if start_s is not None else 0
+    tgt0 = ensure_track(p, track) if track else t0
+    if tgt0["kind"] != t0["kind"]:
+        raise ValueError("can't move between video and audio tracks")
+    for t, c in mem:
+        t["clips"].remove(c)
+    try:
+        for t, c in mem:
+            c["start"] += delta
+            tgt = tgt0 if c is c0 else t
+            if any(c["start"] < o["start"] + o["dur"] and o["start"] < c["start"] + c["dur"] for o in tgt["clips"]):
+                raise ValueError(f"would overlap on {tgt['name']}")
+            tgt["clips"].append(c)
+    except ValueError:
+        return_state = load(project)  # nothing saved yet: discard the in-memory change
+        raise
+    save(p)
+    return {"clip": clip, "start_s": secs(p, c0["start"])}
+
+
+@mcp.tool()
+def trim_clip(project: str, clip: str, in_s: float | None = None, dur_s: float | None = None, ripple: bool = True) -> dict:
+    """Change which part of the source a clip uses: new source in-point (in_s) and/or new length (dur_s). Linked audio follows. ripple closes/opens the gap after."""
+    p = load(project)
+    _, c0 = find_clip(p, clip)
+    old_end = c0["start"] + c0["dur"]
+    nd = max(1, frames(p, dur_s)) if dur_s is not None else c0["dur"]
+    ids = set()
+    for _, c in _members(p, c0):
+        if in_s is not None:
+            c["in"] = frames(p, in_s)
+        c["dur"] = nd
+        ids.add(c["id"])
+    delta = (c0["start"] + nd) - old_end
+    if ripple and delta:
+        _shift_after(p, old_end, delta, ids)
+    save(p)
+    return {"clip": clip, "dur_s": secs(p, nd), "shifted_s": secs(p, delta)}
+
+
+@mcp.tool()
+def duplicate_clip(project: str, clip: str, start_s: float | None = None, track: str | None = None) -> dict:
+    """Copy a clip (with its filters) to start_s (default: right after the original) on the same or another track."""
+    p = load(project)
+    t0, c0 = find_clip(p, clip)
+    grp = f"g{p['next']}"
+    ids = []
+    st = frames(p, start_s) if start_s is not None else c0["start"] + c0["dur"]
+    for t, c in _members(p, c0):
+        tgt = ensure_track(p, track) if (track and c is c0) else t
+        n = place(p, tgt, {**{k: v for k, v in c.items() if k != "id"}, "start": st, "group": grp, "filters": [dict(f) for f in c["filters"]]})
+        ids.append(n["id"])
+    save(p)
+    return {"clips": ids}
+
+
+@mcp.tool()
+def set_volume(project: str, clip: str, gain: float = 1.0) -> dict:
+    """Set an audio clip's volume (1 = unchanged, 0.5 = -6 dB, 0 = mute, up to ~4). On a video clip it sets its linked audio."""
+    p = load(project)
+    _, c0 = find_clip(p, clip)
+    n = 0
+    for t, c in _members(p, c0):
+        if t["kind"] == "audio":
+            c["filters"].append({"service": "volume", "kid": "volume", "params": {"gain": f"{gain:g}"}})
+            n += 1
+    if not n:
+        raise ValueError("no audio on this clip")
+    save(p)
+    return {"audio_clips": n, "gain": gain}
+
+
+POS = {"top_left": (4, 4), "top_right": (None, 4), "bottom_left": (4, None), "bottom_right": (None, None), "center": (None, None), "top": (None, 6), "bottom": (None, None)}
+
+
+@mcp.tool()
+def overlay(project: str, asset: str, start_s: float, dur_s: float, position: str = "bottom_right", scale_pct: float = 38, track: str = "V2",
+            in_s: float = 0, opacity: float = 1.0) -> dict:
+    """One call: place a video/image/meme/GIF asset as a picture-in-picture overlay. position: top_left|top_right|bottom_left|bottom_right|center|top|bottom.
+    The overlay keeps its own aspect ratio, fitted inside the scale_pct square-ish box."""
+    p = load(project)
+    r = add_clip(project, asset, track=track, start_s=start_s, in_s=in_s, dur_s=dur_s, with_audio=False)
+    w = h = scale_pct
+    mx = 4
+    x = {"top_left": mx, "bottom_left": mx, "center": (100 - w) / 2, "top": (100 - w) / 2, "bottom": (100 - w) / 2}.get(position, 100 - w - mx)
+    y = {"top_left": 5, "top_right": 5, "top": 5, "center": (100 - h) / 2}.get(position, 100 - h - 8)
+    transform(project, r["clips"][0], x, y, w, h, opacity)
+    return {"clip": r["clips"][0], "position": position}
+
+
+@mcp.tool()
+def sfx_at(project: str, sfx: str, times_s: list[float], gain: float = 0.8, track: str = "A3", max_len_s: float = 2.0) -> dict:
+    """Drop a sound effect (asset id or file path) at specific timeline times (hits on text pops, jokes, beats)."""
+    p = load(project)
+    if sfx not in p["assets"]:
+        sfx = _ingest(p, sfx, None)
+    a, t, n = p["assets"][sfx], ensure_track(p, track), 0
+    for ts in times_s:
+        try:
+            place(p, t, {"asset": sfx, "in": 0, "dur": min(frames(p, a["dur"]), frames(p, max_len_s)), "start": frames(p, ts),
+                         "filters": [{"service": "volume", "kid": "volume", "params": {"gain": gain}}]})
+            n += 1
+        except ValueError:
+            pass
+    save(p)
+    return {"placed": n}
+
+
+AUDIO_FX = {"voice_clean": [("avfilter.highpass", {"av.f": "90"}), ("avfilter.afftdn", {}), ("avfilter.acompressor", {"av.threshold": "0.1", "av.ratio": "3"})],
+            "telephone": [("avfilter.highpass", {"av.f": "400"}), ("avfilter.lowpass", {"av.f": "3200"})],
+            "bass_boost": [("avfilter.bass", {"av.g": "8"})], "echo": [("avfilter.aecho", {"av.in_gain": "0.8", "av.out_gain": "0.8", "av.delays": "250", "av.decays": "0.4"})],
+            "deep_voice": [("rbpitch", {"pitchscale": "0.8"})], "chipmunk": [("rbpitch", {"pitchscale": "1.4"})]}
+
+
+@mcp.tool()
+def audio_fx(project: str, clip: str, preset: str) -> dict:
+    """Audio presets on a clip: """ + ", ".join(AUDIO_FX) + "."
+    if preset not in AUDIO_FX:
+        raise ValueError("presets: " + ", ".join(AUDIO_FX))
+    p = load(project)
+    _, c0 = find_clip(p, clip)
+    n = 0
+    for t, c in _members(p, c0):
+        if t["kind"] == "audio":
+            for svc, prm in AUDIO_FX[preset]:
+                c["filters"].append({"service": svc, "kid": svc, "params": dict(prm)})
+            n += 1
+    if not n:
+        raise ValueError("no audio on this clip")
+    save(p)
+    return {"audio_clips": n, "preset": preset}
+
+
+@mcp.tool()
+def apply_lut(project: str, clip: str, cube_path: str) -> dict:
+    """Apply a .cube colour LUT (film looks) to a video clip."""
+    f = Path(cube_path).expanduser()
+    if not f.is_file() or f.suffix.lower() != ".cube":
+        raise ValueError("need an existing .cube file")
+    p = load(project)
+    _, c = find_clip(p, clip)
+    c["filters"].append({"service": "avfilter.lut3d", "kid": "avfilter.lut3d", "params": {"av.file": str(f.resolve())}})
+    save(p)
+    return {"clip": clip}
+
+
+@mcp.tool()
+def freeze_frame(project: str, clip: str, at_s: float, hold_s: float = 1.5) -> dict:
+    """Freeze the picture at a timeline time for hold_s seconds (splits the clip there, inserts a still, ripples everything after)."""
+    p = load(project)
+    t, c0 = find_clip(p, clip)
+    if t["kind"] != "video" or not c0.get("asset"):
+        raise ValueError("pick a video clip")
+    at = frames(p, at_s)
+    if not c0["start"] < at < c0["start"] + c0["dur"]:
+        raise ValueError("time is not inside the clip")
+    fps = p["fps"][0] / p["fps"][1]
+    src_t = (c0["in"] + (at - c0["start"]) * abs(c0.get("speed") or 1)) / fps
+    png = pdir(project) / "assets" / f"freeze-{c0['id']}-{at}.png"
+    run([exe("ffmpeg"), "-y", "-v", "error", "-ss", str(src_t), "-i", p["assets"][c0["asset"]]["path"], "-frames:v", "1", str(png)], 120)
+    aid = _ingest(p, str(png), "freeze frame")
+    save(p)
+    split_clip(project, clip, at_s)
+    p = load(project)
+    tn = t["name"]
+    t = next(x for x in p["tracks"] if x["name"] == tn)
+    hold = frames(p, hold_s)
+    _shift_after(p, at, hold, set())  # everything from the split point on (right half + later clips) moves right
+    place(p, t, {"asset": aid, "in": 0, "dur": hold, "start": at, "filters": []})
+    save(p)
+    return {"frozen_at_s": at_s, "hold_s": hold_s}
+
+
+@mcp.tool()
+def caption_timeline(project: str, style: str = "pop", words_per_line: int = 3, track_filter: str = "A1") -> dict:
+    """Transcribe the speech on an audio track (default A1 = clip audio) and burn in captions at the right timeline times. Needs the voice models."""
+    p = load(project)
+    fps = p["fps"][0] / p["fps"][1]
+    allw = []
+    for t in p["tracks"]:
+        if t["name"] != track_filter:
+            continue
+        for c in sorted(t["clips"], key=lambda c: c["start"]):
+            if not c.get("asset") or (c.get("speed") or 1) != 1:
+                continue
+            tr = transcribe(p["assets"][c["asset"]]["path"], start_s=c["in"] / fps, dur_s=c["dur"] / fps)
+            off = c["start"] / fps
+            allw += [{"w": w["w"], "s": w["s"] + off, "e": w["e"] + off} for w in tr["words"]]
+    if not allw:
+        raise ValueError(f"no speech found on {track_filter}")
+    return {"words": len(allw), **add_captions(project, allw, style, words_per_line)}
+
+
+@mcp.tool()
+def reverse_engineer(path: str, lang: str = "en", vlm: bool = False) -> dict:
+    """Deep shot-by-shot breakdown of a reference video with rea-video (live/AI/3D/code per shot, subtitles + styled text timing, stickers,
+    voice vs music vs sound effects with BPM, editing rhythm, colour, remake plan). Slow (minutes). Returns the VIDEO.md folder and its summary card;
+    then read VIDEO.md / video/timeline.md in that folder for details."""
+    exe_ = shutil.which("rea-video") or str(Path.home() / ".local/bin/rea-video")
+    if not Path(exe_).exists():
+        raise RuntimeError("rea-video not installed: cd ~/rea-video && PYTHON_BIN=python3.12 bash scripts/install_skill.sh")
+    src = Path(path).expanduser().resolve()
+    out = ROOT / "_rea" / hashlib.md5(str(src).encode()).hexdigest()[:8]
+    if not (out / "VIDEO.md").exists():
+        pr = subprocess.run([exe_, "decompose", str(src), "-o", str(out), "--lang", lang] + (["--vlm"] if vlm else []), capture_output=True, text=True, timeout=3600)
+        if not (out / "VIDEO.md").exists():
+            raise RuntimeError("rea-video failed: " + (pr.stderr or pr.stdout)[-500:])
+    card = (out / "VIDEO.md").read_text()
+    return {"folder": str(out), "video_md": str(out / "VIDEO.md"), "timeline": str(out / "video" / "timeline.md"), "summary": card[:3500]}
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--set-key":  # python server.py --set-key NAME=value
+        k, v = sys.argv[2].split("=", 1)
+        KEYS_FILE.parent.mkdir(exist_ok=True)
+        kv = dict(l.split("=", 1) for l in KEYS_FILE.read_text().splitlines() if "=" in l) if KEYS_FILE.exists() else {}
+        kv[k] = v
+        KEYS_FILE.write_text("".join(f"{a}={b}\n" for a, b in kv.items()))
+        KEYS_FILE.chmod(0o600)
+        print("saved", k, "->", KEYS_FILE)
+        sys.exit(0)
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()
+

@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# 10xeditor installer: discovers what you already have, installs only what is missing.
+#   curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | bash
+#   flags: --yes  --voice  --animation  --all  --no-claude  --dry-run  --help
+set -euo pipefail
+
+SITE="${TENX_SITE:-https://10xeditor.buildwithmanish.com}"
+TENX_HOME="${TENX_HOME:-$HOME/.10xeditor}"
+SF2_URL="https://github.com/mrbumpy409/GeneralUser-GS/raw/main/GeneralUser-GS.sf2"
+YES=0; VOICE=0; ANIM=0; NOCLAUDE=0; DRY=0; ASKED_EXTRAS=1
+
+usage() { sed -n '2,5p' "$0" 2>/dev/null || echo "see https://10xeditor.buildwithmanish.com"; }
+for a in "$@"; do case "$a" in
+  --yes|-y) YES=1;; --voice) VOICE=1; ASKED_EXTRAS=0;; --animation) ANIM=1; ASKED_EXTRAS=0;; --all) VOICE=1; ANIM=1; ASKED_EXTRAS=0;;
+  --no-claude) NOCLAUDE=1;; --dry-run) DRY=1;; --help|-h) usage; exit 0;;
+  *) echo "unknown flag: $a"; exit 2;; esac; done
+
+if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; C=$'\033[36m'; D=$'\033[2m'; N=$'\033[0m'; else B=; G=; Y=; R=; C=; D=; N=; fi
+say()  { printf "%s\n" "$*"; }
+step() { printf "\n${B}${C}▸ %s${N}\n" "$*"; }
+ok()   { printf "  ${G}✓${N} %s\n" "$*"; }
+warn() { printf "  ${Y}!${N} %s\n" "$*"; }
+bad()  { printf "  ${R}✗${N} %s\n" "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+run()  { if [ "$DRY" = 1 ]; then printf "  ${D}[dry-run] %s${N}\n" "$*"; else "$@"; fi; }
+ask()  { # ask "question" -> 0 yes / 1 no. --yes answers yes; no terminal answers no.
+  [ "$YES" = 1 ] && return 0
+  if [ -r /dev/tty ] && [ -w /dev/tty ]; then printf "  ${B}?${N} %s [y/N] " "$1" >/dev/tty; read -r ans </dev/tty || ans=n; case "$ans" in y|Y|yes) return 0;; esac; fi
+  return 1; }
+
+cat <<'EOF'
+
+   ⚡ 10xeditor  ·  AI video + music studio for Claude Code
+EOF
+[ "$DRY" = 1 ] && warn "dry run: nothing will be changed"
+
+# ------------------------------------------------------------------ 1. platform
+step "Checking your machine"
+OS="$(uname -s)"; ARCH="$(uname -m)"
+if [ "$OS" != "Darwin" ] && [ "${TENX_FORCE:-0}" != 1 ]; then
+  bad "10xeditor targets macOS (Kdenlive + GarageBand). Found $OS. Set TENX_FORCE=1 to try anyway."; exit 1
+fi
+ok "$OS $ARCH"
+
+# ------------------------------------------------------------------ 2. discover
+step "Discovering what is already installed"
+PY=""
+for v in 3.12 3.13 3.11 3.10; do
+  for p in "python$v" "/opt/homebrew/bin/python$v" "/usr/local/bin/python$v"; do have "$p" && { PY="$(command -v "$p")"; break 2; }; done
+done
+MISSING=(); CASKS=()
+if [ -n "$PY" ]; then ok "python  $($PY --version 2>&1 | cut -d' ' -f2)  ($PY)"; else bad "python 3.10-3.13 not found"; MISSING+=("python@3.12"); fi
+KD_APP=""; for d in /Applications "$HOME/Applications"; do [ -x "$d/kdenlive.app/Contents/MacOS/melt" ] && KD_APP="$d/kdenlive.app/Contents/MacOS" && break; done
+if [ -n "$KD_APP" ]; then ok "Kdenlive (melt + ffmpeg)  $KD_APP"; else bad "Kdenlive not found"; CASKS+=("kdenlive"); fi
+FS="$(command -v fluidsynth || true)"; if [ -n "$FS" ]; then ok "fluidsynth  $FS"; else bad "fluidsynth not found (renders GarageBand-style music)"; MISSING+=("fluid-synth"); fi
+[ -d /Applications/GarageBand.app ] && ok "GarageBand  (optional, opens the MIDI we write)" || warn "GarageBand not found (optional: music still renders to wav/mp3 without it)"
+have git && ok "git" || { bad "git not found (xcode-select --install)"; }
+CLAUDE=""; if have claude; then CLAUDE="$(command -v claude)"; ok "Claude Code  $(claude --version 2>/dev/null | head -1)"; else warn "Claude Code CLI not found: tools install, but you need it to use them (https://claude.com/claude-code)"; fi
+[ "$NOCLAUDE" = 1 ] && CLAUDE=""
+
+# ------------------------------------------------------------------ 3. install missing tools
+if [ ${#MISSING[@]} -gt 0 ] || [ ${#CASKS[@]} -gt 0 ]; then
+  step "Installing what is missing"
+  if ! have brew; then
+    bad "Homebrew is needed to install: ${MISSING[*]:-} ${CASKS[*]:-}"; say "  Install it from https://brew.sh then run this again."; exit 1
+  fi
+  if ask "Install with Homebrew: ${MISSING[*]:-} ${CASKS[*]:+(cask: ${CASKS[*]})}?"; then
+    [ ${#MISSING[@]} -gt 0 ] && run brew install "${MISSING[@]}"
+    [ ${#CASKS[@]} -gt 0 ] && run brew install --cask "${CASKS[@]}"
+  else
+    bad "Skipped. Run: brew install ${MISSING[*]:-} ${CASKS[*]:+&& brew install --cask ${CASKS[*]}}  then re-run, or pass --yes."; exit 1
+  fi
+  [ -z "$PY" ] && for p in /opt/homebrew/bin/python3.12 /usr/local/bin/python3.12; do [ -x "$p" ] && PY="$p" && break
+  done
+  if [ -z "$KD_APP" ]; then for d in /Applications "$HOME/Applications"; do [ -x "$d/kdenlive.app/Contents/MacOS/melt" ] && KD_APP="$d/kdenlive.app/Contents/MacOS" && break; done; fi
+  [ -z "$FS" ] && FS="$(command -v fluidsynth || true)"
+fi
+if [ "$DRY" != 1 ]; then
+  [ -n "$PY" ] || { bad "python still missing"; exit 1; }
+fi
+
+# ------------------------------------------------------------------ 4. get the kit
+step "Fetching the kit"
+KIT="$TENX_HOME/kit"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
+run mkdir -p "$TENX_HOME"
+if [ -n "$HERE" ] && [ -f "$HERE/mcp/kdenlive-pro/server.py" ]; then
+  ok "using local checkout $HERE"
+  run rm -rf "$KIT"; run mkdir -p "$KIT"
+  run rsync -a --exclude .git --exclude site --exclude '*.tar.gz' "$HERE/" "$KIT/"
+else
+  TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+  run curl -fsSL "$SITE/10xeditor-kit.tar.gz" -o "$TMP/kit.tgz"
+  if [ "$DRY" != 1 ]; then
+    WANT="$(curl -fsSL "$SITE/kit.sha256" | awk '{print $1}')"; GOT="$(shasum -a 256 "$TMP/kit.tgz" | awk '{print $1}')"
+    [ -n "$WANT" ] && [ "$WANT" = "$GOT" ] || { bad "checksum mismatch, refusing to install"; exit 1; }
+    ok "checksum verified"
+  fi
+  run rm -rf "$KIT"; run mkdir -p "$KIT"; run tar -xzf "$TMP/kit.tgz" -C "$KIT"
+fi
+ok "kit at $KIT"
+
+# ------------------------------------------------------------------ 5. python env
+step "Setting up the Python environment"
+VENV="$TENX_HOME/venv"
+if [ ! -x "$VENV/bin/python" ]; then run "$PY" -m venv "$VENV"; fi
+run "$VENV/bin/python" -m pip install -q --upgrade pip
+run "$VENV/bin/python" -m pip install -q -r "$KIT/requirements.txt"
+ok "mcp · numpy · yt-dlp installed in $VENV"
+
+# ------------------------------------------------------------------ 6. soundfont
+step "Instrument sounds for the music studio"
+SF2="$TENX_HOME/soundfonts/GeneralUser-GS.sf2"
+if [ -s "$SF2" ]; then ok "GeneralUser GS soundfont already there"
+else run mkdir -p "$TENX_HOME/soundfonts"; if [ -t 1 ]; then run curl -fL --progress-bar "$SF2_URL" -o "$SF2"; else run curl -fsSL "$SF2_URL" -o "$SF2"; fi; ok "downloaded GeneralUser GS (32 MB, free license)"; fi
+
+# ------------------------------------------------------------------ 7. skills + MCP
+step "Teaching Claude (skills + MCP servers)"
+if [ -n "$CLAUDE" ]; then
+  SK="$HOME/.claude/skills"; run mkdir -p "$SK"
+  for d in "$KIT"/skills/*/; do
+    n="$(basename "$d")"
+    if [ -d "$SK/$n" ] && ! diff -rq "$d" "$SK/$n" >/dev/null 2>&1; then run mkdir -p "$SK/.10x-backup"; run mv "$SK/$n" "$SK/.10x-backup/$n-$(date +%s)"; warn "backed up your existing $n skill"; fi
+    [ -d "$SK/$n" ] || run cp -R "$d" "$SK/$n"
+    ok "skill  $n"
+  done
+  reg() { # reg name script [env...]
+    local name="$1" script="$2"; shift 2
+    if "$CLAUDE" mcp get "$name" 2>/dev/null | grep -q "$KIT/mcp"; then ok "mcp    $name (already registered)"; return; fi
+    "$CLAUDE" mcp get "$name" >/dev/null 2>&1 && run "$CLAUDE" mcp remove "$name" -s user >/dev/null 2>&1 || true
+    run "$CLAUDE" mcp add "$name" -s user "$@" -- "$VENV/bin/python" "$script" >/dev/null
+    ok "mcp    $name"
+  }
+  KENV=(); [ -n "$KD_APP" ] && KENV=(-e "KDENLIVE_BIN=$KD_APP")
+  reg kdenlive-pro "$KIT/mcp/kdenlive-pro/server.py" ${KENV[@]+"${KENV[@]}"}
+  reg garageband-pro "$KIT/mcp/garageband-pro/server.py" -e "GBPRO_SOUNDFONT=$SF2"
+else
+  warn "Claude Code not available, so skills and MCP were not registered. After installing it, run:  10x repair"
+fi
+
+# ------------------------------------------------------------------ 8. optional extras
+if [ "$ASKED_EXTRAS" = 1 ] && [ "$YES" != 1 ]; then
+  ask "Also install the animation skill pack (15 motion-graphics styles)?" && ANIM=1
+  ask "Also install local AI voices for explainers (Kokoro + Parakeet, ~1 GB)?" && { VOICE=1; ANIM=1; }
+fi
+if [ "$ANIM" = 1 ]; then
+  step "Animation skill pack (third party: artemnovitckii/claude-animation-skills)"
+  AD="$HOME/claude-animation-skills"
+  [ -d "$AD" ] || run git clone --depth 1 https://github.com/artemnovitckii/claude-animation-skills "$AD"
+  if [ "$DRY" != 1 ] && [ -d "$AD" ]; then
+    ( cd "$AD" && PATH="$(dirname "$PY"):$PATH" ./install.sh $([ "$VOICE" = 1 ] && echo --voice) ) && ok "animation skills ready" || warn "their installer reported a problem, see output above"
+  fi
+fi
+if [ "$ANIM" = 1 ]; then
+  step "rea-video: shot-by-shot video breakdown (third party: JuneYaooo/rea-video)"
+  RD="$HOME/rea-video"
+  [ -d "$RD" ] || run git clone --depth 1 https://github.com/JuneYaooo/rea-video "$RD"
+  if [ "$DRY" != 1 ] && [ -d "$RD" ]; then ( cd "$RD" && PYTHON_BIN="$PY" bash scripts/install_skill.sh ) >/dev/null 2>&1 && ok "rea-video ready" || warn "rea-video install failed; the editor works without it"; fi
+fi
+
+# ------------------------------------------------------------------ 9. the 10x command
+step "Installing the 10x command"
+run mkdir -p "$TENX_HOME/bin" "$HOME/.local/bin"
+run cp "$KIT/bin/10x" "$TENX_HOME/bin/10x"; run chmod +x "$TENX_HOME/bin/10x"
+run ln -sf "$TENX_HOME/bin/10x" "$HOME/.local/bin/10x"
+case ":$PATH:" in *":$HOME/.local/bin:"*) ok "10x on your PATH";; *) warn "add this to your shell profile:  export PATH=\"\$HOME/.local/bin:\$PATH\"";; esac
+
+# ------------------------------------------------------------------ 10. verify
+step "Verifying"
+if [ "$DRY" != 1 ]; then TENX_HOME="$TENX_HOME" "$TENX_HOME/bin/10x" doctor || true; fi
+cat <<EOF
+
+${B}${G}Done.${N} Restart your Claude Code session, then try:
+  ${B}"Make a 20s vertical reel from the clips in ~/Downloads/trip, beat-synced to a lofi track"${N}
+Add optional keys later:  ${B}10x key KLIPY_API_KEY=...${N}      Health check any time:  ${B}10x doctor${N}
+EOF
