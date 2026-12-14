@@ -110,15 +110,15 @@ ok "kit at $KIT ($KIT_STATE)"
 # ------------------------------------------------------------------ 5. python env
 step "Setting up the Python environment"
 VENV="$TENX_HOME/venv"
-REQ_SHA="$(shasum -a 256 "$KIT/requirements.txt" 2>/dev/null | awk '{print $1}')"
+REQ_SHA="$(shasum -a 256 "$KIT/requirements.txt" 2>/dev/null | awk '{print $1}' || true)"   # no kit yet in a dry run on a fresh machine
 if [ -x "$VENV/bin/python" ] && [ -n "$REQ_SHA" ] && [ "$(cat "$VENV/.10x-requirements.sha256" 2>/dev/null)" = "$REQ_SHA" ] \
    && "$VENV/bin/python" -c "import mcp, numpy, yt_dlp" 2>/dev/null; then ok "mcp · numpy · yt-dlp already installed in $VENV"
 else
   if [ ! -x "$VENV/bin/python" ]; then run "$PY" -m venv "$VENV"; fi
   run "$VENV/bin/python" -m pip install -q --upgrade pip
   run "$VENV/bin/python" -m pip install -q -r "$KIT/requirements.txt"
-  [ "$DRY" = 1 ] || echo "$REQ_SHA" > "$VENV/.10x-requirements.sha256"
-  ok "mcp · numpy · yt-dlp installed in $VENV"
+  if [ "$DRY" = 1 ]; then ok "would install mcp · numpy · yt-dlp in $VENV"
+  else echo "$REQ_SHA" > "$VENV/.10x-requirements.sha256"; ok "mcp · numpy · yt-dlp installed in $VENV"; fi
 fi
 
 # ------------------------------------------------------------------ 6. soundfont
