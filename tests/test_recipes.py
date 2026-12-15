@@ -54,17 +54,18 @@ def mean_diff(a, b):
     return sum(abs(i - j) for i, j in zip(x, y)) / len(x)
 
 
-# stand-in for the apple-vision helper: `mask in out` writes a white box (the "subject") on transparency, except on every third frame
+# stand-in for the apple-vision helper: `mask in out` writes a white box (the "subject") on transparency, except on every third frame, where it
+# answers {"subjects": 0} and writes nothing, as the real helper (apple/main.swift) does when Vision finds no subject
 FAKE = """#!/usr/bin/env python3
 import json, re, subprocess, sys
 if sys.argv[1] == "mask":
     src, out = sys.argv[2], sys.argv[3]
     i = int(re.search(r"(\\d+)\\.png$", src).group(1))
     if i % 3 == 0:
-        print(json.dumps({"error": "no subject found"})); sys.exit(0)
+        print(json.dumps({"subjects": 0})); sys.exit(0)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-vf", "format=rgba,geq=r='255':g='255':b='255':a='if(between(X,W/3,2*W/3)*between(Y,H/4,3*H/4),255,0)'",
                     "-frames:v", "1", out], check=True)
-    print(json.dumps({"ok": True}))
+    print(json.dumps({"subjects": 1, "file": out}))
 else:
     print(json.dumps({"error": "not in the stand-in"}))
 """
@@ -123,9 +124,30 @@ try:
     ok(max(alpha(2)) < 16, "a frame with no subject should be empty")
     ok(max(alpha(1)) > 240, "a frame with a subject should have it")
 
+    # behind_subject: text on V2 and the cut-out on V3, both at the shot's start, the cut-out taking the shot's position
+    shot = s.add_clip("rc", v, "V1", start_s=1, in_s=0.5, dur_s=2, with_audio=False)["clips"][0]
+    s.transform("rc", shot, 10, 5, 80, 80)
+    b = s.behind_subject("rc", shot, "HELLO", fps=12)
+    p = s.load("rc")
+    _, sc = s.find_clip(p, shot)
+    tv2 = next(t for t in p["tracks"] if t["name"] == "V2")["clips"]
+    _, cc = s.find_clip(p, b["cutout_clip"])
+    ok(b["cutout_track"] == "V3" and any(c["id"] == b["cutout_clip"] for c in next(t for t in p["tracks"] if t["name"] == "V3")["clips"]), "cut-out is on V3")
+    ok(any(c["start"] == sc["start"] and c["dur"] == sc["dur"] and not c.get("asset") for c in tv2), f"text clip on V2 at the shot's start: {tv2}")
+    ok(cc["start"] == sc["start"] and abs(b["covers_s"] - 2.0) < 0.1, f"cut-out starts with the shot and covers it: {cc['start']} vs {sc['start']}, {b}")
+    ok(p["assets"][cc["asset"]]["kind"] == "video" and p["assets"][cc["asset"]]["path"].endswith("cutout.mov"), "cut-out clip plays the matte")
+    ok([f["service"] for f in cc["filters"] if f["service"] == "affine"] == [f["service"] for f in sc["filters"] if f["service"] == "affine"] != [],
+       "cut-out takes the shot's position")
+    raises(s.behind_subject, "rc", next(c for c in tv2 if not c.get("asset"))["id"], "X", contains="video clip")
+
     # a clip with no subject anywhere
-    s.APPLE.write_text('#!/bin/sh\necho \'{"error": "no subject found"}\'\n')
+    s.APPLE.write_text('#!/bin/sh\necho \'{"subjects": 0}\'\n')
     raises(s.subject_matte, "rc", v, 0, 1, 12, contains="no subject found in any frame")
+    # a helper failure is an error, not a frame with no subject
+    s.APPLE.write_text('#!/bin/sh\necho \'{"error": "vision failed: out of memory"}\'\n')
+    raises(s.subject_matte, "rc", v, 0, 1, 12, contains="vision failed")
+    s.APPLE.write_text('#!/bin/sh\necho crashed >&2\nexit 1\n')
+    raises(s.subject_matte, "rc", v, 0, 1, 12, contains="apple-vision failed")
 
     # capture_webpage: bad URLs fail before Chrome is needed
     raises(s.capture_webpage, "rc", "http://example.com", contains="only https")
@@ -145,9 +167,18 @@ try:
         ok(s._blocked_page(html) is not None, f"{name} block page not detected")
     for html in ('<html><head><title>Example Domain</title></head><body><p>This domain is for use in documentation examples.</p></body></html>',
                  '<html><head><title>Sign in · Acme</title></head><body><form><div class="g-recaptcha"></div></form></body></html>',
-                 '<html><head><title>Video - Wikipedia</title></head><body>Video is an electronic medium.</body></html>', ""):
+                 '<html><head><title>Video - Wikipedia</title></head><body>Video is an electronic medium.</body></html>',
+                 # titles that only contain a block word, and a long article that quotes a challenge page's wording
+                 '<html><head><title>Why my blog got blocked by a captcha</title></head><body>A story.</body></html>',
+                 '<html><head><title>Ten sites with no access denied pages</title></head><body>A list.</body></html>',
+                 '<html><head><title>How bot checks work</title></head><body><p>A page that says "Verify you are human" or "Checking your browser" '
+                 + "is a challenge page. " * 200 + "</p></body></html>", ""):
         ok(s._blocked_page(html) is None, f"normal page flagged: {html[:60]}")
 
+    # the same wording on a short page is a challenge page
+    ok(s._blocked_page('<html><head><title>example.com</title></head><body>Checking your browser before accessing example.com.</body></html>') is not None,
+       "short challenge page not detected")
     print(f"recipes: {n} assertions passed")
+    print(f"ASSERTIONS {n}")
 finally:
     print("scratch", SCRATCH) if os.environ.get("KEEP") else shutil.rmtree(SCRATCH, ignore_errors=True)

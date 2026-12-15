@@ -4642,7 +4642,7 @@ def _recipe_asset(p: dict, asset: str) -> dict:
     """The asset record, with a clear error when the id is unknown or its file is gone."""
     a = p["assets"].get(asset)
     if a is None:
-        raise ValueError(f"unknown asset {asset!r}: ingest the file first (list_assets shows the ids)")
+        raise ValueError(f"unknown asset {asset!r}: ingest the file first (project_info shows the ids)")
     if not Path(a["path"]).is_file():
         raise FileNotFoundError(f"asset {asset!r} points to a file that no longer exists: {a['path']}")
     return a
@@ -4672,11 +4672,8 @@ def subject_matte(project: str, asset: str, start_s: float = 0, dur_s: float = 4
     missed = []
     for f in frames:
         m = d / ("m" + f.name[1:])
-        try:
-            _apple("mask", str(f), str(m))
-        except RuntimeError:
-            pass
-        if not m.is_file():
+        r = _apple("mask", str(f), str(m))   # a helper error (crash, Vision failure) stops here; only "no subject in this frame" is a miss
+        if r.get("subjects") == 0 or not m.is_file():
             missed.append(m)
     if len(missed) == len(frames):
         raise RuntimeError("no subject found in any frame: pick a shot with a clear person or object")
@@ -4684,7 +4681,9 @@ def subject_matte(project: str, asset: str, start_s: float = 0, dur_s: float = 4
         pr = probe(str(frames[0]))
         w, h = pr["w"], pr["h"]
         for m in missed:
-            run([exe("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=black@0.0:s={w}x{h},format=rgba", "-frames:v", "1", str(m)], 60)
+            r = run([exe("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=black@0.0:s={w}x{h},format=rgba", "-frames:v", "1", str(m)], 60)
+            if r.returncode or not m.is_file():
+                raise RuntimeError(f"could not make an empty frame for a frame with no subject: {(r.stderr or '')[-200:]}")
     n = len(frames) - len(missed)
     out = d / "cutout.mov"
     run([exe("ffmpeg"), "-y", "-v", "error", "-framerate", str(fps), "-i", str(d / "m%04d.png"), "-c:v", "qtrle", "-pix_fmt", "argb", str(out)], 300)
@@ -4767,10 +4766,13 @@ def stylize(project: str, asset: str, look: str, start_s: float = 0, dur_s: floa
     return {"asset": r["asset"], "look": look, "file": str(o)}
 
 
+# a block page's title STARTS with one of these (a real article titled "Access denied: ..." is long and is not matched by the short-page rule below)
 _BLOCK_TITLES = ("just a moment", "attention required", "access denied", "request blocked", "are you a robot", "are you human",
-                 "security check", "verify you are human", "captcha", "blocked", "wikimedia error", "pardon our interruption", "403 forbidden")
-_BLOCK_MARKERS = ("cf-chl", "challenge-platform", "/cdn-cgi/challenge", "captcha-delivery.com", "px-captcha", "perimeterx", "_incapsula_resource",
-                  "verify you are human", "checking your browser", "enable javascript and cookies to continue")
+                 "security check", "verify you are human", "wikimedia error", "pardon our interruption", "403 forbidden", "blocked - ")
+# scripts and iframes that only bot-check services serve
+_BLOCK_MARKERS = ("cf-chl", "challenge-platform", "/cdn-cgi/challenge", "captcha-delivery.com", "px-captcha", "perimeterx", "_incapsula_resource")
+# phrases a challenge page shows; an article can quote them, so they only count on a page with little text
+_BLOCK_PHRASES = ("verify you are human", "checking your browser", "enable javascript and cookies to continue")
 
 
 def _blocked_page(html: str) -> str | None:
@@ -4779,11 +4781,16 @@ def _blocked_page(html: str) -> str | None:
     m = re.search(r"<title[^>]*>(.*?)</title>", low, re.S)
     title = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
     for w in _BLOCK_TITLES:
-        if w in title:
+        if title.startswith(w):
             return f"the page title is {title[:80]!r}"
     for w in _BLOCK_MARKERS:
         if w in low:
             return f"the page contains a bot check ({w})"
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", re.sub(r"<(script|style)\b.*?</\1>", " ", low, flags=re.S))).strip()
+    if len(text) < 3000:
+        for w in _BLOCK_PHRASES:
+            if w in text:
+                return f"the page says {w!r}"
     return None
 
 
@@ -4791,28 +4798,33 @@ def _blocked_page(html: str) -> str | None:
 def capture_webpage(project: str, url: str, full_page: bool = False, width: int = 1440, height: int = 900, mobile: bool = False) -> dict:
     """Screenshot a public web page (headless Chrome) and add it to the project as an image: for product walkthroughs, app/website launch videos and
     explainers that show a page. First screen by default; full_page=True captures a tall page (about 3.5 screens). mobile=True uses a phone browser at 500x1080.
-    Public https pages only. A page that serves a bot check (Cloudflare, captcha, "Access Denied") raises an error instead. Pair it with overlay/transform for a phone-frame look, or animate for a scroll."""
+    Public https pages only. A recognised bot-check or block page (Cloudflare, DataDome, "Access Denied" and similar) raises an error instead of being captured. Pair it with overlay/transform for a phone-frame look, or animate for a scroll."""
     _public_https(url)
     chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     if not Path(chrome).exists():
         raise RuntimeError("Google Chrome is not installed (needed for page capture)")
     w, h = (500, 1080) if mobile else (width, height)   # headless Chrome lays a page out no narrower than 500 px: a narrower window cuts the right side off
     ua = ["--user-agent=Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"] if mobile else []
-    try:   # read the page first: a site that blocks headless Chrome serves a challenge page that would otherwise be captured as if it were the site
-        html = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--no-first-run", f"--window-size={w},{h}", "--virtual-time-budget=6000",
-                               "--dump-dom"] + ua + [url], capture_output=True, text=True, timeout=60).stdout
-    except subprocess.TimeoutExpired:
-        html = ""
-    why = _blocked_page(html)
-    if why:
-        raise RuntimeError(f"{url} blocks headless browsers ({why}), so nothing was captured. Use a screenshot you take yourself and ingest it.")
     if full_page:
         h = h * 3 + 400 if not mobile else h * 3
     d = pdir(project) / "captures"
     d.mkdir(exist_ok=True)
     o = d / f"page_{uuid.uuid4().hex[:6]}.png"
-    run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", f"--window-size={w},{h}", "--virtual-time-budget=6000",
-         f"--screenshot={o}"] + ua + [url], 90)
+    # one page load gives both the DOM and the screenshot, so the check below looks at the very page that was captured
+    try:
+        r = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", f"--window-size={w},{h}", "--virtual-time-budget=6000",
+                            "--dump-dom", f"--screenshot={o}"] + ua + [url], capture_output=True, text=True, timeout=90)
+    except subprocess.TimeoutExpired:
+        o.unlink(missing_ok=True)
+        raise RuntimeError(f"{url} did not finish loading in 90 s, so nothing was captured. Try again, or use a screenshot you take yourself and ingest it.")
+    html = r.stdout
+    if not html.strip():
+        o.unlink(missing_ok=True)
+        raise RuntimeError(f"could not read {url} (Chrome returned no page), so nothing was captured: {(r.stderr or '')[-200:].strip()}")
+    why = _blocked_page(html)
+    if why:
+        o.unlink(missing_ok=True)
+        raise RuntimeError(f"{url} blocks headless browsers ({why}), so nothing was captured. Use a screenshot you take yourself and ingest it.")
     if not o.exists():
         raise RuntimeError("Chrome did not produce a screenshot (the page may block headless browsers)")
     r = ingest(project, str(o))
