@@ -1,8 +1,9 @@
 """rebuild_video (issue #3): a 20 s, 8-shot reel goes back into an editable project.
 
-The reel is made with the server itself (generated footage, a photo-like still, a flat graphic, text cards and text over footage),
-rendered with melt, then rebuilt. Without a Mac, a stand-in apple-vision answers OCR from the known layout, so cutting, classifying,
-lifting text and measuring are checked; with REAL_APPLE_VISION=/path/to/apple-vision the real Vision OCR is used.
+The reel uses generated footage, a photo-like still, a flat graphic, text cards and text over footage. Each shot is rendered in its
+own project and normalized to its exact frame count before concatenation, keeping cut positions independent of MLT timeline behavior.
+Without a Mac, a stand-in apple-vision answers OCR from the known layout, so cutting, classifying, lifting text and measuring are
+checked; with REAL_APPLE_VISION=/path/to/apple-vision the real Vision OCR is used.
 SHEET=path.jpg also writes a reference-vs-rebuild contact sheet (same timestamps).
 Run: python tests/test_rebuild.py
 """
@@ -77,10 +78,11 @@ try:
     raises(s.rebuild_video, "x", str(img), contains="must be a video")
 
     # ---- make the reference reel
-    s.new_project("reel", 1280, 720, "25/1")
-    t = 0.0
     ocr_map = {}
+    parts = []
     for i, (dur, kind, lines, srcd) in enumerate(REEL, 1):
+        project = f"reel{i}"
+        s.new_project(project, 1280, 720, "25/1")
         f = SCRATCH / f"src{i}.mp4" if kind == "live" else SCRATCH / f"src{i}.png"
         if kind == "live":
             subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", srcd, "-t", str(dur + 0.5), "-pix_fmt", "yuv420p", str(f)], check=True)
@@ -93,18 +95,28 @@ try:
             subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "color=c=0xff7a1a:s=1280x720",
                             "-vf", "drawbox=x=160:y=200:w=960:h=80:c=white:t=fill,drawbox=x=160:y=440:w=600:h=80:c=0x1d2b64:t=fill",
                             "-frames:v", "1", str(f)], check=True)
-        a = s.ingest("reel", str(f))["asset"]
-        s.add_clip("reel", a, "V1", t, dur_s=dur, with_audio=False)
+        a = s.ingest(project, str(f))["asset"]
+        s.add_clip(project, a, "V1", 0, dur_s=dur, with_audio=False)
         color = "#000000" if srcd == "#f4f1ea" else "#ffffff"
         boxes = []
         for txt, geom in lines:
-            s.add_text("reel", txt, t, dur, track="V2", size=96, color=color, geometry=geom)
+            s.add_text(project, txt, 0, dur, track="V2", size=96, color=color, geometry=geom)
             x, y, w, h = (float(v) for v in geom.replace("%", "").replace("/", " ").replace(":", " ").replace("x", " ").split())
             cw = len(txt) * 96 * 0.62 / 1280      # about where the words land inside the centred box
             boxes.append({"text": txt, "box": [round(x / 100 + (w / 100 - cw) / 2, 3), round(y / 100 + (h / 100 - 0.1) / 2, 3), round(cw, 3), 0.1]})
         ocr_map[str(i)] = boxes
-        t += dur
-    ref = s.render("reel")["file"]
+        rendered = s.render(project)["file"]
+        normalized = SCRATCH / f"part{i}.mp4"
+        frames = round(dur * 25)
+        subprocess.run([ff, "-v", "error", "-y", "-i", rendered, "-vf",
+                        f"fps=25,trim=end_frame={frames},setpts=PTS-STARTPTS", "-frames:v", str(frames),
+                        "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", "-pix_fmt", "yuv420p",
+                        str(normalized)], check=True)
+        parts.append(str(normalized))
+    concat_list = SCRATCH / "reference.txt"
+    concat_list.write_text("".join(f"file '{part}'\n" for part in parts))
+    ref = str(SCRATCH / "reference.mp4")
+    subprocess.run([ff, "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", ref], check=True)
     ok(abs(s.probe(ref)["dur"] - 19.88) < 0.1, "reference reel is about 20 s")
 
     real = os.environ.get("REAL_APPLE_VISION")
@@ -127,6 +139,11 @@ try:
     ok(got == want, f"kinds {got} vs {want}")
     ok(abs(r["length_diff_s"]) <= 0.3, f"render length within 0.3 s: {r['length_diff_s']}")
     ok(all(x["similarity"] is not None for x in r["shots"]), "every shot has a measured similarity")
+    bounds = [0.0]
+    for dur, _, _, _ in REEL:
+        bounds.append(bounds[-1] + dur)
+    ok(all(abs(sh["start_s"] - bounds[i]) <= 0.08 and abs(sh["end_s"] - bounds[i + 1]) <= 0.08
+           for i, sh in enumerate(r["shots"])), f"shot boundaries match the fixture: {[(x['start_s'], x['end_s']) for x in r['shots']]}")
     P = s.load("rb")
     texts = [c["text"]["text"] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
     ok(sorted(texts) == sorted(["TEN TIPS", "SUBSCRIBE", "THE END"]), f"text came back as text clips: {texts}")
