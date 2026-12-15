@@ -182,7 +182,7 @@ When the user asks for a known style ("double exposure", "thermal vision", "text
 <!-- styles:start -->
 ### Title and transition styles
 
-Each style has a preview image in the kit: `docs/previews/title_<name>.png` and `docs/previews/transition_<name>.png` (contact sheets: `docs/previews/contact_sheet_titles.jpg`, `contact_sheet_transitions.jpg`). Show the user the sheet when they want to pick by sight.
+Each style has a preview image in the 10xeditor repository (not installed with this skill): `docs/previews/title_<name>.png` and `docs/previews/transition_<name>.png` (contact sheets: `docs/previews/contact_sheet_titles.jpg`, `contact_sheet_transitions.jpg`). Show the user the sheet when they want to pick by sight.
 
 Titles: `add_title(project, text, start_s, dur_s, style=..., subtitle=..., color=..., accent=...)`. The first four stay editable text in Kdenlive; the rest are EffectCraft renders.
 
