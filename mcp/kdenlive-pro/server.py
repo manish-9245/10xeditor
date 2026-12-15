@@ -4494,6 +4494,333 @@ def capture_webpage(project: str, url: str, full_page: bool = False, width: int 
     return {"asset": r["asset"], "file": str(o), "size": f"{w}x{h}"}
 
 
+# ============================================================ timeline export: EDL, FCPXML, OTIO (finish the edit in another editor)
+from fractions import Fraction as _Fr
+
+_FADE_KIDS = {"fade_from_black": "in", "fadein": "in", "fade_to_black": "out", "fadeout": "out"}
+
+
+def _kf(v) -> list[tuple[int, str]]:
+    """'0=0;15=1' -> [(0, '0'), (15, '1')]; a static value '1.4' -> [(0, '1.4')]."""
+    out = []
+    for part in str(v).split(";"):
+        if "=" in part:
+            k, x = part.split("=", 1)
+            out.append((int(float(k)), x.strip()))
+        elif part.strip():
+            out.append((0, part.strip()))
+    return out
+
+
+def _tl_filters(p: dict, c: dict) -> dict:
+    """Sort a clip's filters into what other editors understand (fades, a static transform/opacity, a static volume) and the rest."""
+    res = {"fade_in": 0, "fade_out": 0, "rect": None, "rect_animated": False, "gain_db": None, "other": []}
+    W, H = p["width"], p["height"]
+    for f in c["filters"]:
+        kid, prm = f.get("kid") or f["service"], f["params"]
+        if kid in _FADE_KIDS and prm:
+            pts = _kf(next(iter(prm.values())))
+            if len(pts) >= 2:
+                res["fade_" + _FADE_KIDS[kid]] = max(1, pts[-1][0] - pts[0][0])
+                continue
+        if f["service"] == "affine" and "transition.rect" in prm and not prm.get("transition.fix_rotate_x"):
+            pts = _kf(prm["transition.rect"])
+            nums = [x for x in re.split(r"\s+", pts[0][1]) if x]
+            if len(nums) >= 4:
+                vals = [float(x.rstrip("%")) * ((W if i % 2 == 0 else H) / 100 if x.endswith("%") else 1) for i, x in enumerate(nums[:4])]
+                res["rect"] = (*vals, float(nums[4]) if len(nums) > 4 else 1.0)
+                res["rect_animated"] = len(pts) > 1
+                continue
+        if f["service"] == "volume" and set(prm) == {"gain"} and "=" not in str(prm["gain"]) and res["gain_db"] is None:
+            g = float(prm["gain"])
+            res["gain_db"] = round(20 * __import__("math").log10(g), 2) if g > 0.0003 else -96.0
+            continue
+        res["other"].append(f)
+    return res
+
+
+def _tl_items(p: dict, t: dict, notes: list) -> list[dict]:
+    """The clips of one track in time order, with any overlap trimmed off the later clip (and noted): other editors need one clip at a time per track."""
+    items, cur = [], 0
+    for c in sorted(t["clips"], key=lambda c: c["start"]):
+        st, du, src = c["start"], c["dur"], c.get("in", 0)
+        if st < cur:
+            cut = cur - st
+            if cut >= du:
+                notes.append(f"{c['id']} on {t['name']}: fully under the clip before it, not exported")
+                continue
+            notes.append(f"{c['id']} on {t['name']}: overlaps the clip before it, its first {secs(p, cut)}s were trimmed in the export")
+            st, du, src = cur, du - cut, src + round(cut * abs(c.get("speed") or 1))
+        items.append({"c": c, "start": st, "dur": du, "in": src, "speed": c.get("speed") or 1, "fx": _tl_filters(p, c)})
+        cur = st + du
+    return items
+
+
+def _tl_tracks(p: dict) -> list[dict]:
+    """Video tracks bottom-up (V1 first), then audio tracks (A1 first)."""
+    key = lambda t: (t["kind"] == "audio", int(t["name"][1:]))
+    return sorted([t for t in p["tracks"] if t["clips"]], key=key)
+
+
+def _tl_name(p: dict, c: dict) -> str:
+    return c["text"]["text"].replace("\n", " ")[:60] if c.get("text") else p["assets"][c["asset"]]["name"]
+
+
+def _edl_tc(fr: int, base: int) -> str:
+    return f"{fr // (3600 * base):02d}:{fr // (60 * base) % 60:02d}:{fr // base % 60:02d}:{fr % base:02d}"
+
+
+def _export_edl(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
+    """CMX3600, one file per track. Source timecode counts from the start of each file (00:00:00:00); the file name and path are in comments for relinking."""
+    notes, files = [], []
+    base = max(1, round(p["fps"][0] / p["fps"][1]))
+    if p["fps"][1] != 1:
+        notes.append(f"EDL timecode uses {base} fps non-drop for the {p['fps'][0]}/{p['fps'][1]} project")
+    for t in _tl_tracks(p):
+        aud = t["kind"] == "audio"
+        lines = [f"TITLE: {p['name']} {t['name']}", "FCM: NON-DROP FRAME", ""]
+        n = 0
+        for it in _tl_items(p, t, notes):
+            c = it["c"]
+            if c.get("text"):
+                notes.append(f"{c['id']} on {t['name']}: text '{_tl_name(p, c)[:30]}' (EDL has no titles)")
+                continue
+            a = p["assets"][c["asset"]]
+            n += 1
+            reel = re.sub(r"[^A-Za-z0-9]", "", Path(a["path"]).stem).upper()[:8] or "AX"
+            si, ri = it["in"], it["start"]
+            lines.append(f"{n:03d}  {reel:<8} {'A' if aud else 'V':<5} C        {_edl_tc(si, base)} {_edl_tc(si + it['dur'], base)} "
+                         f"{_edl_tc(ri, base)} {_edl_tc(ri + it['dur'], base)}")
+            if it["speed"] != 1:
+                lines.append(f"M2   {reel:<8} {base * it['speed']:05.1f}                {_edl_tc(si, base)}")
+            lines += [f"* FROM CLIP NAME: {a['name']}", f"* SOURCE FILE: {a['path']}", ""]
+            fx = it["fx"]
+            lost = [x.get("kid") or x["service"] for x in fx["other"]]
+            lost += [f"fade in {secs(p, fx['fade_in'])}s"] * bool(fx["fade_in"]) + [f"fade out {secs(p, fx['fade_out'])}s"] * bool(fx["fade_out"])
+            lost += ["transform/opacity"] * bool(fx["rect"]) + [f"volume {fx['gain_db']} dB"] * (fx["gain_db"] is not None)
+            if lost:
+                notes.append(f"{c['id']} on {t['name']}: {', '.join(lost)} (EDL keeps cuts only)")
+        if n:
+            f = out_dir / f"{p['name']}_{t['name']}.edl"
+            f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            files.append(str(f))
+    return files, notes
+
+
+def _fcp_t(p: dict, fr: int) -> str:
+    x = _Fr(fr * p["fps"][1], p["fps"][0])
+    return f"{x.numerator}s" if x.denominator == 1 else f"{x.numerator}/{x.denominator}s"
+
+
+def _fcp_color(c: str) -> str:
+    h = c.lstrip("#")[:8] if c.startswith("#") else c[2:][:8] if c.lower().startswith("0x") else "ffffff"
+    h = (h + "ff")[:8] if len(h) == 6 else h.ljust(8, "f")
+    return " ".join(fnum(int(h[i:i + 2], 16) / 255) for i in (0, 2, 4, 6))
+
+
+def _xa(s) -> str:
+    """Escape for an XML attribute value (quotes too, which xml.sax.saxutils.escape leaves alone)."""
+    return escape(str(s), {'"': "&quot;"})
+
+
+def _export_fcpxml(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
+    """FCPXML 1.10: V1 is the primary storyline (gaps where V1 is empty), V2+ are connected clips on lanes 1, 2, ..., audio tracks on lanes -1, -2, ...
+    Video clips carry their picture only (srcEnable="video"); the sound comes from the audio-track clips, like the Kdenlive timeline."""
+    notes = []
+    W, H = p["width"], p["height"]
+    fd = _fcp_t(p, 1)
+    tracks = _tl_tracks(p)
+    total = max([1] + [c["start"] + c["dur"] for t in tracks for c in t["clips"]])
+    used = sorted({c["asset"] for t in tracks for c in t["clips"] if c.get("asset")}, key=lambda a: int(a[1:]))
+    res = [f'    <format id="r1" frameDuration="{fd}" width="{W}" height="{H}" colorSpace="1-1-1 (Rec. 709)"/>']
+    for aid in used:
+        a = p["assets"][aid]
+        img = a["kind"] == "image"
+        dur = "0s" if img else _fcp_t(p, max(1, round(a["dur"] * p["fps"][0] / p["fps"][1])))
+        hv = int(a["kind"] != "audio")
+        ha = int(bool(a.get("has_audio")) or a["kind"] == "audio")
+        res.append(f'    <asset id="r_{aid}" name="{_xa(a["name"])}" start="0s" duration="{dur}" hasVideo="{hv}" hasAudio="{ha}"'
+                   + (' format="r1" videoSources="1"' if hv else "") + (' audioSources="1" audioChannels="2"' if ha else "") + ">\n"
+                   f'      <media-rep kind="original-media" src="{_xa(Path(a["path"]).as_uri())}"/>\n    </asset>')
+    if any(c.get("text") for t in tracks for c in t["clips"]):
+        res.append('    <effect id="r_title" name="Basic Title" uid=".../Titles.localized/Bumper:Opener.localized/Basic Title.localized/Basic Title.moti"/>')
+    ts_n = [0]
+
+    def clip_xml(it: dict, lane: int | None, offset: int, start_attr: int | None, kind: str, children: str = "", ind: str = "        ") -> str:
+        c, fx = it["c"], it["fx"]
+        L = f' lane="{lane}"' if lane else ""
+        adj = ""
+        if kind != "audio":
+            if fx["rect"]:
+                x, y, w, h, o = fx["rect"]
+                cx, cy = (x + w / 2 - W / 2) / H * 100, -(y + h / 2 - H / 2) / H * 100
+                if (round(x), round(y), round(w), round(h)) != (0, 0, W, H):
+                    adj += f'{ind}  <adjust-transform position="{fnum(cx)} {fnum(cy)}" scale="{fnum(w / W)} {fnum(h / H)}"/>\n'
+                if fx["rect_animated"]:
+                    notes.append(f"{c['id']}: animated position/scale exported as its first keyframe only")
+            op = fx["rect"][4] if fx["rect"] else 1.0
+            if fx["fade_in"] or fx["fade_out"] or op != 1:
+                fades = (f'<fadeIn type="easeIn" duration="{_fcp_t(p, fx["fade_in"])}"/>' if fx["fade_in"] else "") + \
+                        (f'<fadeOut type="easeOut" duration="{_fcp_t(p, fx["fade_out"])}"/>' if fx["fade_out"] else "")
+                adj += f'{ind}  <adjust-blend amount="{fnum(op)}">' + (f'<param name="amount">{fades}</param>' if fades else "") + "</adjust-blend>\n"
+        else:
+            if fx["fade_in"] or fx["fade_out"] or fx["gain_db"] is not None:
+                fades = (f'<fadeIn type="easeIn" duration="{_fcp_t(p, fx["fade_in"])}"/>' if fx["fade_in"] else "") + \
+                        (f'<fadeOut type="easeOut" duration="{_fcp_t(p, fx["fade_out"])}"/>' if fx["fade_out"] else "")
+                adj += f'{ind}  <adjust-volume amount="{fnum(fx["gain_db"] or 0)}dB">' + (f'<param name="amount">{fades}</param>' if fades else "") + "</adjust-volume>\n"
+        lost = [x.get("kid") or x["service"] for x in fx["other"]]
+        if lost:
+            notes.append(f"{c['id']}: {', '.join(lost)} (no FCPXML equivalent)")
+        retime = ""
+        if it["speed"] != 1 and not c.get("text"):
+            if it["speed"] > 0 and p["assets"][c["asset"]]["kind"] != "image":
+                s0, s1 = it["in"], it["in"] + it["dur"]
+                retime = (f'{ind}  <timeMap><timept time="{_fcp_t(p, s0)}" value="{_fcp_t(p, s0)}" interp="linear"/>'
+                          f'<timept time="{_fcp_t(p, s1)}" value="{_fcp_t(p, s0 + round(it["dur"] * it["speed"]))}" interp="linear"/></timeMap>\n')
+            else:
+                notes.append(f"{c['id']}: reverse speed {it['speed']:g}x exported forward at normal speed (same length, from the in-point)")
+        timing = f'offset="{_fcp_t(p, offset)}" duration="{_fcp_t(p, it["dur"])}"'
+        if c.get("text"):
+            x = c["text"]
+            ts_n[0] += 1
+            sid = f"ts{ts_n[0]}"
+            st = f' start="{_fcp_t(p, start_attr)}"' if start_attr is not None else ""
+            g = re.fullmatch(r"\s*(-?[\d.]+)%/(-?[\d.]+)%:([\d.]+)%x([\d.]+)%\s*", str(x.get("geometry", "")))
+            if g and not fx["rect"]:
+                gx, gy, gw, gh = map(float, g.groups())
+                px, py = (gx + gw / 2 - 50) * W / H, -(gy + gh / 2 - 50)
+                if abs(px) > 0.01 or abs(py) > 0.01:
+                    adj += f'{ind}  <adjust-transform position="{fnum(px)} {fnum(py)}"/>\n'
+            elif not g:
+                notes.append(f"{c['id']}: text box {x.get('geometry')!r} not understood, title exported centred")
+            extra = [f"background {x['bg']}"] * (str(x.get("bg", "0x00000000")).lower() not in ("", "0x00000000", "#00000000")) + \
+                    [f"{x['outline']}px outline"] * bool(int(x.get("outline") or 0))
+            if extra:
+                notes.append(f"{c['id']}: title {', '.join(extra)} not carried (Basic Title has no such setting here); position and size are")
+            return (f'{ind}<title ref="r_title"{L} name="{_xa(_tl_name(p, c))}" {timing}{st}>\n{adj}'
+                    f'{ind}  <text><text-style ref="{sid}">{_xa(x["text"])}</text-style></text>\n'
+                    f'{ind}  <text-style-def id="{sid}"><text-style font="{_xa(x.get("family", "Helvetica"))}" fontSize="{x["size"]}" '
+                    f'fontColor="{_fcp_color(x["color"])}"' + (' bold="1"' if int(x.get("weight", 400)) >= 600 else "") + ' alignment="center"/></text-style-def>\n'
+                    f'{children}{ind}</title>\n')
+        a = p["assets"][c["asset"]]
+        if a["kind"] == "image":
+            return f'{ind}<video ref="r_{c["asset"]}"{L} name="{_xa(a["name"])}" {timing}>\n{adj}{children}{ind}</video>\n'
+        src = ' srcEnable="audio"' if kind == "audio" else ' srcEnable="video"' if a.get("has_audio") else ""
+        return (f'{ind}<asset-clip ref="r_{c["asset"]}"{L} name="{_xa(a["name"])}" {timing} start="{_fcp_t(p, it["in"])}"{src}>\n'
+                f'{retime}{adj}{children}{ind}</asset-clip>\n')
+
+    v1 = next((t for t in tracks if t["name"] == "V1"), None)
+    spine, cur = [], 0   # (offset, dur, local_start, item or None)
+    for it in (_tl_items(p, v1, notes) if v1 else []):
+        if it["start"] > cur:
+            spine.append((cur, it["start"] - cur, cur, None))
+        spine.append((it["start"], it["dur"], 0 if it["c"].get("text") else it["in"], it))
+        cur = it["start"] + it["dur"]
+    if cur < total:
+        spine.append((cur, total - cur, cur, None))
+    attached = {i: [] for i in range(len(spine))}
+    for t in tracks:
+        if t is v1:
+            continue
+        lane = int(t["name"][1:]) - 1 if t["kind"] == "video" else -int(t["name"][1:])
+        if t["kind"] == "video" and lane == 0:
+            lane = 1
+        for it in _tl_items(p, t, notes):
+            k = next(i for i, (o, d, _, _) in enumerate(spine) if o <= it["start"] < o + d)
+            o, _, ls, _ = spine[k]
+            attached[k].append(clip_xml(it, lane, ls + it["start"] - o, 0 if it["c"].get("text") else None, t["kind"], ind="          "))
+    body = []
+    for k, (o, d, ls, it) in enumerate(spine):
+        ch = "".join(attached[k])
+        if it is None:
+            body.append(f'        <gap name="Gap" offset="{_fcp_t(p, o)}" start="{_fcp_t(p, ls)}" duration="{_fcp_t(p, d)}">\n{ch}        </gap>\n'
+                        if ch else f'        <gap name="Gap" offset="{_fcp_t(p, o)}" start="{_fcp_t(p, ls)}" duration="{_fcp_t(p, d)}"/>\n')
+        else:
+            body.append(clip_xml(it, None, o, 0 if it["c"].get("text") else None, "video", ch))
+    doc = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n<fcpxml version="1.10">\n  <resources>\n' + "\n".join(res) + "\n  </resources>\n"
+           f'  <library>\n    <event name="{_xa(p["name"])}">\n      <project name="{_xa(p["name"])}">\n'
+           f'        <sequence format="r1" duration="{_fcp_t(p, total)}" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">\n'
+           '          <spine>\n' + "".join("    " + line + "\n" for b in body for line in b.rstrip("\n").split("\n")) +
+           '          </spine>\n        </sequence>\n      </project>\n    </event>\n  </library>\n</fcpxml>\n')
+    f = out_dir / f"{p['name']}.fcpxml"
+    f.write_text(doc, encoding="utf-8")
+    return [str(f)], notes
+
+
+def _otio_rt(p: dict, fr: float) -> dict:
+    return {"OTIO_SCHEMA": "RationalTime.1", "rate": p["fps"][0] / p["fps"][1], "value": float(fr)}
+
+
+def _otio_range(p: dict, start: float, dur: float) -> dict:
+    return {"OTIO_SCHEMA": "TimeRange.1", "duration": _otio_rt(p, dur), "start_time": _otio_rt(p, start)}
+
+
+def _otio_item(schema: str, name: str, rng: dict, **kw) -> dict:
+    return {"OTIO_SCHEMA": schema, "metadata": kw.pop("metadata", {}), "name": name, "source_range": rng, "effects": kw.pop("effects", []),
+            "markers": [], "enabled": True, "color": None, **kw}
+
+
+def _export_otio(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
+    """OpenTimelineIO JSON: every track, clip, gap and title; fades, transforms, speed and every other filter travel as effects with their parameters."""
+    notes, children = [], []
+    for t in _tl_tracks(p):
+        kids, cur = [], 0
+        for it in _tl_items(p, t, notes):
+            c = it["c"]
+            if it["start"] > cur:
+                kids.append(_otio_item("Gap.1", "", _otio_range(p, 0, it["start"] - cur)))
+            fx = [{"OTIO_SCHEMA": "Effect.1", "metadata": {"service": f["service"], "params": f["params"]}, "name": "", "effect_name": f.get("kid") or f["service"],
+                   "enabled": True} for f in c["filters"]]
+            if it["speed"] != 1:
+                fx.insert(0, {"OTIO_SCHEMA": "LinearTimeWarp.1", "metadata": {}, "name": "", "effect_name": "LinearTimeWarp", "enabled": True, "time_scalar": float(it["speed"])})
+            if c.get("text"):
+                ref = {"OTIO_SCHEMA": "GeneratorReference.1", "metadata": {}, "name": "", "available_range": None, "available_image_bounds": None,
+                       "generator_kind": "title", "parameters": {k: c["text"].get(k) for k in ("text", "size", "color", "geometry", "family", "weight", "outline", "olcolour", "bg")}}
+                rng = _otio_range(p, 0, it["dur"])
+            else:
+                a = p["assets"][c["asset"]]
+                avail = None if a["kind"] == "image" else _otio_range(p, 0, max(1, round(a["dur"] * p["fps"][0] / p["fps"][1])))
+                ref = {"OTIO_SCHEMA": "ExternalReference.1", "metadata": {}, "name": a["name"], "available_range": avail, "available_image_bounds": None,
+                       "target_url": Path(a["path"]).as_uri()}
+                rng = _otio_range(p, it["in"], it["dur"])
+            kids.append(_otio_item("Clip.2", _tl_name(p, c), rng, effects=fx, metadata={"10xeditor": {"clip": c["id"], "group": c.get("group")}},
+                                   media_references={"DEFAULT_MEDIA": ref}, active_media_reference_key="DEFAULT_MEDIA"))
+            cur = it["start"] + it["dur"]
+        children.append(_otio_item("Track.1", t["name"], None, children=kids, kind="Audio" if t["kind"] == "audio" else "Video"))
+    tl = {"OTIO_SCHEMA": "Timeline.1", "metadata": {"10xeditor": {"width": p["width"], "height": p["height"], "fps": p["fps"]}}, "name": p["name"],
+          "global_start_time": None, "tracks": _otio_item("Stack.1", "tracks", None, children=children)}
+    f = out_dir / f"{p['name']}.otio"
+    f.write_text(json.dumps(tl, indent=1), encoding="utf-8")
+    return [str(f)], notes
+
+
+@mcp.tool()
+def export_timeline(project: str, format: str = "otio") -> dict:
+    """Export the timeline to finish the edit in another editor. format = otio (OpenTimelineIO: everything, effects kept as metadata) | fcpxml
+    (Final Cut Pro / DaVinci Resolve: clips, in/out points, audio, titles, fades, opacity and static position/scale) | edl (CMX3600 cuts, one file per
+    track) | all. Files go to <project>/exports; media paths are absolute so the other app can relink them. Anything the format cannot carry is listed
+    in `dropped`, never silently skipped."""
+    fmts = {"otio": _export_otio, "fcpxml": _export_fcpxml, "edl": _export_edl}
+    want = list(fmts) if format == "all" else [format]
+    if any(f not in fmts for f in want):
+        raise ValueError("format: otio | fcpxml | edl | all")
+    p = load(project)
+    if not any(t["clips"] for t in p["tracks"]):
+        raise ValueError("the timeline is empty")
+    out_dir = pdir(project) / "exports"
+    out_dir.mkdir(exist_ok=True)
+    missing = sorted({p["assets"][c["asset"]]["path"] for t in p["tracks"] for c in t["clips"] if c.get("asset") and not Path(p["assets"][c["asset"]]["path"]).exists()})
+    files, dropped = [], {}
+    for f in want:
+        fs, notes = fmts[f](p, out_dir)
+        files += fs
+        dropped[f] = list(dict.fromkeys(notes))
+    res = {"format": format, "files": files, "dropped": dropped[want[0]] if len(want) == 1 else dropped}
+    if missing:
+        res["missing_media"] = missing
+    return res
+
+
 
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--set-key":  # python server.py --set-key NAME=value
