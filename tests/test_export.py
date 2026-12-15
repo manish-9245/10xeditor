@@ -161,6 +161,14 @@ try:
 except ValueError as e:
     ok("format" in str(e), "unknown format is refused")
 
+# every clip on the timeline is in Kdenlive's bin, or Kdenlive opens the file with a Clip Problems dialog
+s.new_project("binx", 640, 360, "25/1")
+s.add_text("binx", "HI", 0, 2)
+bx = s.build_xml(s.load("binx"))
+bin_part = bx[bx.index('<playlist id="main_bin">'):]
+tp = re.findall(r'<producer id="(txt_[^"]+)"', bx)
+ok(tp and all(f'producer="{q}"' in bin_part for q in tp), f"text clips are listed in the bin: {tp}")
+
 shutil.rmtree(SCRATCH, ignore_errors=True)
 print(f"test_export.py: {N} assertions passed")
 print(f"ASSERTIONS {N}")

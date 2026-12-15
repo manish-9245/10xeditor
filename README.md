@@ -17,9 +17,9 @@
 
 | Component | Tools | Purpose |
 |---|---|---|
-| `kdenlive-pro` MCP server + skill | 127 | Edit video in a real, non-destructive [Kdenlive](https://kdenlive.org) project and render with Kdenlive's own melt engine |
+| `kdenlive-pro` MCP server + skill | 128 | Edit video in a real, non-destructive [Kdenlive](https://kdenlive.org) project and render with Kdenlive's own melt engine |
 | `garageband-pro` MCP server + skill | 51 | Compose, mix and master music in 16 genres, score tracks with a local music judge, and open it in GarageBand |
-| EffectCraft integration (`ec_*` tools) | in the 127 | After-Effects-style custom light traces, flares, masked effects and cut transitions, previewed on your footage |
+| EffectCraft integration (`ec_*` tools) | in the 128 | After-Effects-style custom light traces, flares, masked effects and cut transitions, previewed on your footage |
 
 The result is a real `.kdenlive` project you can open and keep editing by hand, plus rendered MP4, GIF, ProRes, MP3 or WAV.
 
