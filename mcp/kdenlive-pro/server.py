@@ -1005,6 +1005,15 @@ def _analyze(path: str, threshold: float) -> dict:
     if pr["kind"] == "video":
         r = run([ff, "-hide_banner", "-i", path, "-vf", f"select='gt(scene,{threshold})',showinfo", "-an", "-f", "null", "-"])
         cuts = [round(float(m), 3) for m in re.findall(r"pts_time:([\d.]+)", r.stderr)]
+        fps = pr.get("fps")
+        frame_s = fps[1] / fps[0] if fps and fps[0] else 0
+        if frame_s:
+            # Keep the first frame when one transition triggers adjacent scene scores.
+            distinct = []
+            for cut in cuts:
+                if not distinct or cut - distinct[-1] > frame_s + 0.001:
+                    distinct.append(cut)
+            cuts = distinct
     bounds = [0.0] + [c for c in cuts if 0.2 < c < pr["dur"] - 0.2] + [round(pr["dur"], 3)]
     shots = [{"start": a, "end": b} for a, b in zip(bounds, bounds[1:]) if b > a]
     yavg, sat = [], []

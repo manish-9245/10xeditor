@@ -51,7 +51,7 @@ REEL = [(3.0, "live", [], "testsrc2=s=1280x720:r=25"),
         (2.48, "still", [], "photo"),
         (2.0, "graphic", [], "graphic"),
         (2.48, "live", [("SUBSCRIBE", "10%/75%:80%x15%")], "testsrc=s=1280x720:r=25"),
-        (2.48, "text", [("THE END", G_MID)], "#f4f1ea"),
+        (2.48, "text", [("THE END", G_MID)], "#101010"),
         (2.48, "live", [], "cellauto=s=1280x720:r=25:rule=110")]
 
 FAKE = '''#!/usr/bin/env python3
@@ -97,7 +97,7 @@ try:
                             "-frames:v", "1", str(f)], check=True)
         a = s.ingest(project, str(f))["asset"]
         s.add_clip(project, a, "V1", 0, dur_s=dur, with_audio=False)
-        color = "#000000" if srcd == "#f4f1ea" else "#ffffff"
+        color = "#ffffff"
         boxes = []
         for txt, geom in lines:
             s.add_text(project, txt, 0, dur, track="V2", size=96, color=color, geometry=geom)
