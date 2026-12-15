@@ -21,6 +21,7 @@ PY
 "$M/kdenlive" "$O/projects/live/live.kdenlive" > "$O/kdenlive.log" 2>&1 &
 sleep 45; AS "tell application \"System Events\" to set frontmost of $P to true" >/dev/null
 echo "== after open (expect one window, no Clip Problems):"; wins; shot 1-opened
+dlg() { echo "-- dialog parts: $(AS "tell application \"System Events\" to tell $P to get {class, name, description} of entire contents of (first window whose name contains \"Revert\")" | head -c 1500)"; }
 echo "== add SECOND from outside, then sync_to_kdenlive:"
 PYS <<'PY'
 import sys, json; sys.path.insert(0, sys.argv[1] + "/mcp/kdenlive-pro"); import server as s
@@ -30,7 +31,7 @@ try:
 except Exception as e:
     print("SYNC FAILED", repr(e))
 PY
-sleep 3; wins; shot 2-after-sync
+sleep 3; wins; dlg; shot 2-after-sync
 echo "== an edit in the window (Markers > Add/Remove Timeline Marker), then sync again (expect a refusal):"
 AS "tell application \"System Events\" to tell $P to click menu item \"Add/Remove Timeline Marker\" of menu 1 of menu bar item \"Markers\" of menu bar 1"
 sleep 3; wins
@@ -45,3 +46,4 @@ PY
 wins; shot 3-refused
 echo "== file still has SECOND and not THIRD: $(grep -c SECOND "$O/projects/live/live.kdenlive") / $(grep -c THIRD "$O/projects/live/live.kdenlive")"
 # 184412
+# 184818
