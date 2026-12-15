@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # 10xeditor installer: discovers what you already have, installs only what is missing.
 #   curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | bash
-#   flags: --yes  --voice  --animation  --all  --upscale  --no-claude  --dry-run  --help
+#   flags: --yes  --voice  --animation  --all  --stems  --upscale  --no-claude  --dry-run  --help
 set -euo pipefail
 
 SITE="${TENX_SITE:-https://10xeditor.buildwithmanish.com}"
 TENX_HOME="${TENX_HOME:-$HOME/.10xeditor}"
 SF2_URL="https://github.com/mrbumpy409/GeneralUser-GS/raw/main/GeneralUser-GS.sf2"
-YES=0; VOICE=0; ANIM=0; UPSCALE=0; NOCLAUDE=0; DRY=0; ASKED_EXTRAS=1
+YES=0; VOICE=0; ANIM=0; STEMS=0; UPSCALE=0; NOCLAUDE=0; DRY=0; ASKED_EXTRAS=1
 
 usage() { sed -n '2,5p' "$0" 2>/dev/null || echo "see https://10xeditor.buildwithmanish.com"; }
 for a in "$@"; do case "$a" in
   --yes|-y) YES=1;; --voice) VOICE=1; ASKED_EXTRAS=0;; --animation) ANIM=1; ASKED_EXTRAS=0;; --all) VOICE=1; ANIM=1; ASKED_EXTRAS=0;;
-  --upscale) UPSCALE=1; ASKED_EXTRAS=0;; --no-claude) NOCLAUDE=1;; --dry-run) DRY=1;; --help|-h) usage; exit 0;;
+  --upscale) UPSCALE=1; ASKED_EXTRAS=0;; --stems) STEMS=1; ASKED_EXTRAS=0;; --no-claude) NOCLAUDE=1;; --dry-run) DRY=1;; --help|-h) usage; exit 0;;
   *) echo "unknown flag: $a"; exit 2;; esac; done
 
 if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; C=$'\033[36m'; D=$'\033[2m'; N=$'\033[0m'; else B=; G=; Y=; R=; C=; D=; N=; fi
@@ -213,6 +213,20 @@ if [ "$UPSCALE" = 1 ]; then
       && { [ -s "$UM" ] || { run curl -fsSL "$UM_URL" -o "$UM.part" && { [ "$DRY" = 1 ] || [ "$(shasum -a 256 "$UM.part" | awk '{print $1}')" = "$UM_SHA" ]; } && run mv "$UM.part" "$UM"; }; } \
       && ok "AI upscaling installed" \
       || { rm -f "$UM.part"; warn "AI upscaling not installed (the rest works without it); retry with: 10x repair --upscale"; }
+  fi
+fi
+if [ "$STEMS" = 1 ]; then
+  step "Stem separation: vocals / instrumental / drums (Demucs, MIT; PyTorch is a large download, in its own venv)"
+  SV="$TENX_HOME/stems-venv"
+  if [ "$OS" = Darwin ] && [ "$ARCH" != arm64 ]; then warn "stem separation needs an Apple Silicon Mac (PyTorch has no Intel Mac build for this version); skipped"
+  elif [ ! -f "$KIT/requirements-stems.txt" ] || [ ! -f "$KIT/mcp/kdenlive-pro/stems.py" ]; then warn "this kit does not include stem separation yet; skipped (install from a checkout, or wait for the next kit release)"
+  elif [ -x "$SV/bin/python" ] && "$SV/bin/python" -c "import demucs, torch" >/dev/null 2>&1; then ok "stem separation already installed"
+  else
+    { [ -x "$SV/bin/python" ] || run "$PY" -m venv "$SV"; } \
+      && run "$SV/bin/python" -m pip install -q --upgrade pip \
+      && run "$SV/bin/python" -m pip install -q -r "$KIT/requirements-stems.txt" \
+      && run "$SV/bin/python" -c "from demucs.pretrained import get_model; get_model('htdemucs')" && ok "stem separation installed (htdemucs model cached)" \
+      || warn "stem separation not installed (the rest works without it); retry with: 10x repair --stems"
   fi
 fi
 

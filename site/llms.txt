@@ -1,6 +1,6 @@
 # 10xeditor
 
-> 10xeditor connects Claude Code to Kdenlive and GarageBand through two MCP servers (kdenlive-pro, 122 tools; garageband-pro, 50 tools) and two agent skills. It clones a sample reel's edit, cuts to the beat, adds After-Effects-style light effects with EffectCraft, adds voiceover and captions, and composes and masters music. macOS only. Free for personal and noncommercial use (PolyForm Noncommercial 1.0.0); commercial use needs a paid license.
+> 10xeditor connects Claude Code to Kdenlive and GarageBand through two MCP servers (kdenlive-pro, 125 tools; garageband-pro, 50 tools) and two agent skills. It syncs multicamera footage, exports timelines to EDL, FCPXML, or OTIO, separates audio into local stems, optionally upscales video locally, rebuilds finished videos as editable projects, and adds effects, voiceover, captions, and music. macOS only. Free for personal and noncommercial use (PolyForm Noncommercial 1.0.0); commercial use needs a paid license.
 
 Install on macOS (discovers what you have, asks before installing anything):
 
