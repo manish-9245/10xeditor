@@ -996,7 +996,7 @@ def dark_edge(y: list[float]) -> bool:
 def _analyze(path: str, threshold: float) -> dict:
     path = str(Path(path).expanduser().resolve())
     pr = probe(path)
-    key = hashlib.md5(f"{path}{os.path.getmtime(path)}{threshold}".encode()).hexdigest()
+    key = hashlib.md5(f"{path}{os.path.getmtime(path)}{threshold}cuts-v2".encode()).hexdigest()   # v2: adjacent scene cuts collapsed
     cache = ROOT / "_analysis" / f"{key}.json"
     if cache.exists():
         return json.loads(cache.read_text())
@@ -1007,12 +1007,17 @@ def _analyze(path: str, threshold: float) -> dict:
         cuts = [round(float(m), 3) for m in re.findall(r"pts_time:([\d.]+)", r.stderr)]
         fps = pr.get("fps")
         frame_s = fps[1] / fps[0] if fps and fps[0] else 0
-        if frame_s:
-            # Keep the first frame when one transition triggers adjacent scene scores.
-            distinct = []
+        rr = run([exe("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate,avg_frame_rate",
+                  "-of", "csv=p=0", path]).stdout.strip().split(",")
+        cfr = len(rr) == 2 and rr[0] == rr[1]   # on variable frame rate, neighbouring timestamps are not one frame apart
+        if frame_s and cfr:
+            # Keep the first frame when one transition triggers scene scores on adjacent frames; compare with the
+            # previous raw cut, so a run of three or more adjacent scores collapses to one cut.
+            distinct, prev = [], None
             for cut in cuts:
-                if not distinct or cut - distinct[-1] > frame_s + 0.001:
+                if prev is None or cut - prev > frame_s + 0.001:
                     distinct.append(cut)
+                prev = cut
             cuts = distinct
     bounds = [0.0] + [c for c in cuts if 0.2 < c < pr["dur"] - 0.2] + [round(pr["dur"], 3)]
     shots = [{"start": a, "end": b} for a, b in zip(bounds, bounds[1:]) if b > a]
@@ -5255,11 +5260,36 @@ def _text_style(img, box, text: str = "") -> dict:
     x, y, w, h = box
     box2d = img[max(0, int(y * H)):int((y + h) * H) + 1, max(0, int(x * W)):int((x + w) * W) + 1]
     crop = box2d.reshape(-1, 3).astype(float)
-    bg = np.median(crop, axis=0)
-    far = np.abs(crop - bg).sum(axis=1) > 90
-    fg = np.median(crop[far], axis=0) if far.sum() > 20 else (255 - bg)
     hexc = lambda c: "#" + "".join(f"{int(v):02x}" for v in np.clip(c, 0, 255))  # noqa: E731
-    rows = np.flatnonzero(far.reshape(box2d.shape[:2]).any(axis=1)) if far.sum() > 20 else []
+    # Group the pixels by colour. The letters run across the whole box, so their colour shows up in nearly every slice of its width,
+    # while a bar or a patch of footage behind them does not; of the colours that do (letters and a flat background), the letters are
+    # the one drawn in thin strokes, where the most pixels touch another colour.
+    q = (crop // 32).astype(int)
+    keys = (q[:, 0] * 64 + q[:, 1] * 8 + q[:, 2]).reshape(box2d.shape[:2])
+    edge = np.zeros(keys.shape, bool)
+    edge[:, 1:] |= keys[:, 1:] != keys[:, :-1]
+    edge[:, :-1] |= keys[:, :-1] != keys[:, 1:]
+    edge[1:, :] |= keys[1:, :] != keys[:-1, :]
+    edge[:-1, :] |= keys[:-1, :] != keys[1:, :]
+    kf, ef = keys.ravel(), edge.ravel()
+    counts = np.bincount(kf, minlength=512)
+    slices = np.array_split(np.arange(keys.shape[1]), 12)
+    seen = np.array([np.bincount(keys[:, sl].ravel(), minlength=512) > 0 for sl in slices if len(sl)]).mean(axis=0)
+    cands = [k for k in np.flatnonzero(counts >= max(20, 0.04 * kf.size)) if seen[k] >= 0.75]
+    if len(cands) > 1:   # a flat background behind the letters also runs across the box: it is the colour round the box's edge
+        b2 = box2d.astype(float)
+        rim = np.median(np.concatenate([b2[0], b2[-1], b2[:, 0], b2[:, -1]]), axis=0)
+        cands = [k for k in cands if np.abs(np.median(crop[kf == k], axis=0) - rim).sum() > 90] or cands
+    if cands:
+        ink_mask = (kf == max(cands, key=lambda k: ef[kf == k].mean())).reshape(keys.shape)
+        fg = np.median(crop[ink_mask.ravel()], axis=0)
+        bg = np.median(crop[~ink_mask.ravel()], axis=0) if (~ink_mask).any() else 255 - fg
+    else:   # no colour runs across the box: fall back to "far from the typical pixel"
+        bg = np.median(crop, axis=0)
+        far = np.abs(crop - bg).sum(axis=1) > 90
+        ink_mask = far.reshape(keys.shape) if far.sum() > 20 else np.zeros(keys.shape, bool)
+        fg = np.median(crop[far], axis=0) if far.sum() > 20 else (255 - bg)
+    rows = np.flatnonzero(ink_mask.any(axis=1))
     ink = (rows[-1] - rows[0] + 1) if len(rows) else h * H * 0.8
     ratio = 0.72 if text and text.upper() == text else 0.95
     return {"color": hexc(fg), "bg": hexc(bg), "size": max(12, int(round(ink / ratio)))}

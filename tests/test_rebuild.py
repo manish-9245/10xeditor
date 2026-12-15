@@ -149,15 +149,16 @@ try:
     bounds = [0.0]
     for dur, _, _, _ in REEL:
         bounds.append(bounds[-1] + dur)
-    boundary_matches = all(abs(sh["start_s"] - bounds[i]) <= 0.08 and abs(sh["end_s"] - bounds[i + 1]) <= 0.08
+    boundary_matches = len(r["shots"]) == len(REEL) and all(abs(sh["start_s"] - bounds[i]) <= 0.08 and abs(sh["end_s"] - bounds[i + 1]) <= 0.08
                            for i, sh in enumerate(r["shots"]))
     if not boundary_matches:
         print("detected boundaries:", [(x["start_s"], x["end_s"]) for x in r["shots"]])
-        scores = subprocess.run([ff, "-ss", "14.8", "-t", "0.4", "-hide_banner", "-i", ref, "-vf",
-                                 "scdet=threshold=0,metadata=print:file=-",
-                                 "-an", "-f", "null", "-"], capture_output=True, text=True, check=True)
-        scene_scores = [line.strip() for line in (scores.stdout + scores.stderr).splitlines() if "lavfi.scd.score" in line]
-        print("scene scores near 14.92 s:", scene_scores)
+        for at in (14.8, 17.2):   # the two cuts that drifted on Linux before
+            scores = subprocess.run([ff, "-ss", str(at), "-t", "0.4", "-hide_banner", "-i", ref, "-vf",
+                                     "scdet=threshold=0,metadata=print:file=-",
+                                     "-an", "-f", "null", "-"], capture_output=True, text=True, check=True)
+            scene_scores = [line.strip() for line in (scores.stdout + scores.stderr).splitlines() if "lavfi.scd.score" in line]
+            print(f"scene scores near {at + 0.2:.2f} s:", scene_scores)
         samples = [(t, s._rgb(ref, t, 160)) for t in (14.84, 14.88, 14.92, 14.96, 15.0)]
         for t, frame in samples:
             print(f"frame at {t:.2f}s RGB mean:", frame.mean(axis=(0, 1)).round(1).tolist())
@@ -174,6 +175,8 @@ try:
     P = s.load("rb")
     texts = [c["text"]["text"] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
     ok(sorted(texts) == sorted(["TEN TIPS", "FOR EDITORS", "SUBSCRIBE", "THE END"]), f"text came back as text clips, two lines in one shot included: {texts}")
+    cols = [c["text"]["color"].lstrip("#")[-6:] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
+    ok(all(min(int(h[k:k + 2], 16) for k in (0, 2, 4)) >= 200 for h in cols), f"text colour comes back near the white it was drawn in: {cols}")
     sizes = [c["text"]["size"] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
     ok(all(abs(z - 96) <= 24 for z in sizes), f"text size within a quarter of the original 96 px: {sizes}")
     v1 = next(tr for tr in P["tracks"] if tr["name"] == "V1")
