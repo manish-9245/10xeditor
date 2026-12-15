@@ -98,13 +98,16 @@ for code, lang in (("hin_Deva", "hi"), ("pan_Guru", "pa")):
             out.append(nt.batch_decode(y, skip_special_tokens=True)[0])
         return " ".join(out)
     trans[f"nllb_{lang}_lines"] = step(f"mt en->{lang} nllb-600M sentence by sentence, no_repeat_ngram_size=3", go_lines, sentences=len(sentences))
-mt = step("load m2m100 tokenizer", lambda: M2M100Tokenizer.from_pretrained("facebook/m2m100_418M"))
-mm = step("load m2m100_418M", lambda: M2M100ForConditionalGeneration.from_pretrained("facebook/m2m100_418M").to(DEV))
-mt.src_lang = "en"
+mt = step("load m2m100 tokenizer", lambda: M2M100Tokenizer.from_pretrained("facebook/m2m100_418M", src_lang="en"))
+# M2M100 runs on the CPU: on MPS it returned empty strings in one run of this script
+mm = step("load m2m100_418M", lambda: M2M100ForConditionalGeneration.from_pretrained("facebook/m2m100_418M"))
 for lang in ("hi", "pa"):
     def go(lang=lang):
-        x = mt(src_text, return_tensors="pt").to(DEV)
-        return mt.batch_decode(mm.generate(**x, forced_bos_token_id=mt.get_lang_id(lang), max_new_tokens=400), skip_special_tokens=True)[0]
+        x = mt(src_text, return_tensors="pt")
+        out = mt.batch_decode(mm.generate(**x, forced_bos_token_id=mt.get_lang_id(lang), max_new_tokens=400), skip_special_tokens=True)[0]
+        if not out.strip():
+            raise RuntimeError(f"m2m100 returned an empty {lang} translation")
+        return out
     trans[f"m2m_{lang}"] = step(f"mt en->{lang} m2m100-418M", go)
 R["translations"] = trans
 
