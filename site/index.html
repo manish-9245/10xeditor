@@ -62,7 +62,8 @@ h1 em{font-style:normal;background:linear-gradient(95deg,var(--lime),#9dff6a 40%
 h1 s{text-decoration:none;position:relative;white-space:nowrap}
 h1 s:after{content:"";position:absolute;left:0;right:0;bottom:.04em;height:.12em;background:var(--mag);border-radius:4px;transform:skewX(-14deg);box-shadow:0 0 22px var(--mag)}
 .lede{font-size:clamp(17px,2vw,20px);color:#b9b9cc;max-width:560px}
-.term{margin-top:30px;border:1px solid var(--line);border-radius:var(--r);background:linear-gradient(180deg,#0e0e16,#0a0a10);overflow:hidden;box-shadow:0 30px 80px -30px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.02) inset}
+.install-note{margin-top:24px;color:var(--mu);font-size:14px}
+.term{margin-top:10px;border:1px solid var(--line);border-radius:var(--r);background:linear-gradient(180deg,#0e0e16,#0a0a10);overflow:hidden;box-shadow:0 30px 80px -30px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.02) inset}
 .term .bar{display:flex;align-items:center;gap:7px;padding:11px 14px;border-bottom:1px solid var(--line);font-size:12px;color:var(--mu);font-family:var(--mono)}
 .term .bar i{width:10px;height:10px;border-radius:50%;background:#2a2a3d}
 .term .bar i:nth-child(1){background:#ff5f57}.term .bar i:nth-child(2){background:#febc2e}.term .bar i:nth-child(3){background:#28c840}
@@ -387,8 +388,9 @@ nav .links a.act{color:var(--tx)}
    <span class="pill"><i></i>for Claude Code · macOS</span>
    <h1>Edit like you have a team of <s>ten</s>.</h1>
    <p class="lede">10xeditor wires <b>Claude Code</b> to <b>Kdenlive</b> and <b>GarageBand</b>. Hand it a sample reel, your raw clips or just an idea. It cuts on the beat, adds lights and motion graphics, scores the music, and renders.</p>
+   <p class="install-note">One command checks your Mac and installs only what's missing.</p>
    <div class="term">
-    <div class="bar"><i></i><i></i><i></i><span>one command · discovers what you have, installs only what's missing</span></div>
+    <div class="bar"><i></i><i></i><i></i><span>install.sh</span></div>
     <div class="cmd"><span class="p">$</span><span class="c">curl -fsSL</span><span class="u" id="url">https://10xeditor.buildwithmanish.com/install.sh</span><span class="c">| bash</span><button class="cp" data-copy="curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | bash">COPY</button></div>
    </div>
    <div class="sub" style="margin-top:12px"><span style="color:var(--mu)">skills only: <code style="font-family:var(--mono);color:var(--cy)">npx skills add manish-9245/10xeditor</code></span></div>
@@ -434,13 +436,13 @@ nav .links a.act{color:var(--tx)}
 
 <section id="install"><div class="wrap">
  <div class="eyebrow reveal">Onboarding</div>
- <h2 class="reveal">Auto-discovers. Auto-installs. Auto-teaches Claude.</h2>
- <p class="sec-lede reveal">The installer looks at your Mac first, installs only what's missing (with your OK), then registers the skills and MCP servers with Claude Code. A built-in <code style="font-family:var(--mono);color:var(--cy)">10x doctor</code> tells you what's healthy any time.</p>
+ <h2 class="reveal">Check first. Install only what's missing.</h2>
+ <p class="sec-lede reveal">The installer checks for Python, Kdenlive, fluidsynth, GarageBand and Claude Code. It asks before using Homebrew for missing system tools, then creates a private Python environment and registers the skills and MCP servers when Claude Code is available. Run <code style="font-family:var(--mono);color:var(--cy)">10x doctor</code> for setup status and repair steps.</p>
 
  <div class="flow reveal">
   <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-terminal"/></svg></div><span class="n">1</span><h4>Run one command</h4><p>curl | bash. Checksum-verified kit download.</p></div>
   <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></div><span class="n">2</span><h4>Discover</h4><p>Python, Kdenlive, fluidsynth, GarageBand, Claude Code.</p></div>
-  <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-package"/></svg></div><span class="n">3</span><h4>Install the gaps</h4><p>Homebrew formulas and the Kdenlive cask, with consent.</p></div>
+  <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-package"/></svg></div><span class="n">3</span><h4>Install missing tools</h4><p>Review and approve missing Homebrew packages.</p></div>
   <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-flask-conical"/></svg></div><span class="n">4</span><h4>Build the env</h4><p>Private venv, MCP libs, yt-dlp, studio soundfont, EffectCraft engine.</p></div>
   <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-brain-circuit"/></svg></div><span class="n">5</span><h4>Teach Claude</h4><p>Skills copied, 2 MCP servers registered.</p></div>
   <div class="node"><div class="ic"><svg class="i" aria-hidden="true"><use href="#i-stethoscope"/></svg></div><span class="n">6</span><h4>Doctor</h4><p>Green checks, or the exact fix for each red one.</p></div>
