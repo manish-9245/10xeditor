@@ -137,3 +137,4 @@ for kind in ("face", "hand"):
     result[kind]["strip"] = str(strip)
 print("RESULT " + json.dumps(result))
 # 184501
+# 183227
