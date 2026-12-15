@@ -1006,18 +1006,31 @@ def sync_to_kdenlive(project: str, wait_s: float = 15) -> dict:
     click = subprocess.Popen(["osascript", "-e", _KD + ' to click menu item "Revert" of menu "File" of menu bar item "File" of menu bar 1'],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     t0 = _time.time()
-    confirmed, shown = False, False
+    confirmed, shown, presses = False, False, 0
     while _time.time() - t0 < wait_s:
         _time.sleep(0.5)
         wins = _kd_windows()
         extra = [w for w in wins if not is_main(w)]
-        if extra and not confirmed:   # Kdenlive asks before reverting; the window was checked clean above, so nothing is lost
-            for label in ("Continue", "Yes", "Revert", "OK"):
-                if _osa('tell application "System Events" to tell (first process whose name contains "denlive")\n'
-                        f'  repeat with w in windows\n    if exists (button "{label}" of w) then\n      click button "{label}" of w\n'
-                        '      return "clicked"\n    end if\n  end repeat\nend tell\nreturn ""') == "clicked":
-                    confirmed = True
-                    break
+        if extra and (not confirmed or presses):   # Kdenlive asks before reverting; the window was checked clean above, so nothing is lost
+            # Qt's buttons can sit in groups and carry an icon, so look through the whole dialog and match on part of the name
+            try:
+                found = _osa('tell application "System Events" to tell (first process whose name contains "denlive")\n'
+                    '  repeat with w in windows\n    if name of w does not contain "' + project + ' /" then\n'
+                    '      repeat with b in (entire contents of w)\n        set n to ""\n'
+                    '        try\n          if class of b is button then set n to (name of b as text) & " " & (description of b as text)\n        end try\n'
+                    '        repeat with label in {"Continue", "Yes", "Revert", "OK"}\n'
+                    '          if n contains label then\n            click b\n            return "clicked"\n          end if\n        end repeat\n'
+                    '      end repeat\n    end if\n  end repeat\nend tell\nreturn ""')
+            except RuntimeError:
+                found = ""
+            if found == "clicked":
+                confirmed = True
+            elif any("revert" in w.lower() for w in extra) and presses < 3:
+                # the revert question's default button is Continue: press Return in it
+                _osa(_KD + ' to set frontmost to true')
+                _osa(_KD + ' to keystroke return')
+                presses += 1
+                confirmed = True
             continue
         if any(is_main(w) for w in wins) and not extra and _time.time() - t0 > 2 and click.poll() is not None and not _kd_undo_enabled():
             shown = True
