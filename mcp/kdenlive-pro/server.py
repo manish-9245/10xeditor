@@ -469,10 +469,10 @@ ecSave();
 """),
     "split_reveal": ('two lines slide in from opposite sides and lock together, split by an accent divider', 'a name and a role, before/after, two-part statements', r"""
 var a=TXT,b=SUB;if(!b){var ws=TXT.split(" ");var k=Math.ceil(ws.length/2);a=ws.slice(0,k).join(" ");b=ws.slice(k).join(" ");}
-var la=fit(tx(a,Math.round(SZ*0.85),COL),W*0.8),lb=fit(tx(b||" ",Math.round(SZ*0.5),ACC),W*0.8);var ha=ht(la),ya=CY-ha*0.15,yb=CY+ht(lb)*1.25;
+var la=fit(tx(a,Math.round(SZ*0.85),COL),W*0.8),lb=fit(tx(b||" ",Math.round(SZ*0.5),ACC),W*0.8);var ha=ht(la),ya=CY-ha*0.2,yb=CY+ha*0.3+ht(lb);
 an(pos(la),0,IN,function(u){return [lerp(-W*0.6,CX,bk(u)),ya];});an(pos(lb),0.08,IN+0.08,function(u){return [lerp(W*1.6,CX,bk(u)),yb];});
 an(pos(la),T0,DUR,function(u){return [lerp(CX,W*1.6,ei(u)),ya];});an(pos(lb),T0,DUR,function(u){return [lerp(CX,-W*0.6,ei(u)),yb];});
-var dv=box("divider",ACC,Math.max(wd(la),wd(lb))*0.9,Math.max(3,S*0.005),CX,CY+ha*0.32);an(scl(dv),IN*0.6,IN+0.2,function(u){return [100*eo(u),100];});an(opa(dv),T0,DUR,function(u){return 100*(1-u);});
+var dv=box("divider",ACC,Math.max(wd(la),wd(lb))*0.9,Math.max(3,S*0.005),CX,CY+ha*0.05);an(scl(dv),IN*0.6,IN+0.2,function(u){return [100*eo(u),100];});an(opa(dv),T0,DUR,function(u){return 100*(1-u);});
 ecSave();
 """),
     "scale_blur_in": ('starts oversized and out of focus, then settles sharp, trailer style', 'cinematic statements, film and trailer cards, moody openers', r"""
