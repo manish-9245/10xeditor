@@ -87,11 +87,22 @@ run mkdir -p "$TENX_HOME"
 if [ -n "$HERE" ] && [ -f "$HERE/mcp/kdenlive-pro/server.py" ]; then
   ok "using local checkout $HERE"
   RS=(-a --delete --exclude .git --exclude site --exclude '*.tar.gz' --exclude '__pycache__' --exclude .venv)
-  if [ -d "$KIT" ] && [ -z "$(rsync "${RS[@]}" --dry-run --itemize-changes "$HERE/" "$KIT/" 2>/dev/null)" ]; then KIT_STATE="already installed, unchanged"
+  if [ -d "$KIT" ]; then
+    if ! RSYNC_DIFF="$(rsync "${RS[@]}" --dry-run --itemize-changes "$HERE/" "$KIT/")"; then
+      bad "could not compare local kit; refusing to skip synchronization"; exit 1
+    fi
+  else RSYNC_DIFF="new kit"; fi
+  if [ -z "$RSYNC_DIFF" ]; then KIT_STATE="already installed, unchanged"
   else run mkdir -p "$KIT"; run rsync "${RS[@]}" "$HERE/" "$KIT/"; KIT_STATE="copied"; fi
 else
-  WANT="$(curl -fsSL "$SITE/kit.sha256" 2>/dev/null | awk '{print $1}')"
-  if [ -n "$WANT" ] && [ -f "$KIT/.kit.sha256" ] && [ "$(cat "$KIT/.kit.sha256")" = "$WANT" ]; then KIT_STATE="already installed, unchanged"
+  WANT=""
+  if [ "$DRY" != 1 ]; then
+    if ! WANT="$(curl -fsSL "$SITE/kit.sha256" | awk '{print $1}')"; then
+      bad "could not fetch kit checksum"; exit 1
+    fi
+    [ -n "$WANT" ] || { bad "kit checksum response was empty"; exit 1; }
+  fi
+  if [ "$DRY" != 1 ] && [ -f "$KIT/.kit.sha256" ] && [ "$(cat "$KIT/.kit.sha256")" = "$WANT" ]; then KIT_STATE="already installed, unchanged"
   else
     TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
     run curl -fsSL "$SITE/10xeditor-kit.tar.gz" -o "$TMP/kit.tgz"
@@ -112,13 +123,14 @@ step "Setting up the Python environment"
 VENV="$TENX_HOME/venv"
 REQ_SHA="$(shasum -a 256 "$KIT/requirements.txt" 2>/dev/null | awk '{print $1}' || true)"   # no kit yet in a dry run on a fresh machine
 if [ -x "$VENV/bin/python" ] && [ -n "$REQ_SHA" ] && [ "$(cat "$VENV/.10x-requirements.sha256" 2>/dev/null)" = "$REQ_SHA" ] \
-   && "$VENV/bin/python" -c "import mcp, numpy, yt_dlp" 2>/dev/null; then ok "mcp · numpy · yt-dlp already installed in $VENV"
+   && "$VENV/bin/python" -c "import mcp, numpy, yt_dlp, gdown, youtube_transcript_api" 2>/dev/null; then
+  ok "mcp · numpy · yt-dlp · gdown · youtube-transcript-api already installed in $VENV"
 else
   if [ ! -x "$VENV/bin/python" ]; then run "$PY" -m venv "$VENV"; fi
   run "$VENV/bin/python" -m pip install -q --upgrade pip
   run "$VENV/bin/python" -m pip install -q -r "$KIT/requirements.txt"
-  if [ "$DRY" = 1 ]; then ok "would install mcp · numpy · yt-dlp in $VENV"
-  else echo "$REQ_SHA" > "$VENV/.10x-requirements.sha256"; ok "mcp · numpy · yt-dlp installed in $VENV"; fi
+  if [ "$DRY" = 1 ]; then ok "would install mcp · numpy · yt-dlp · gdown · youtube-transcript-api in $VENV"
+  else echo "$REQ_SHA" > "$VENV/.10x-requirements.sha256"; ok "mcp · numpy · yt-dlp · gdown · youtube-transcript-api installed in $VENV"; fi
 fi
 
 # ------------------------------------------------------------------ 6. soundfont
@@ -285,7 +297,9 @@ fi
 
 # ------------------------------------------------------------------ 9. the 10x command
 step "Installing the 10x command"
-if cmp -s "$KIT/bin/10x" "$TENX_HOME/bin/10x" && [ -L "$HOME/.local/bin/10x" ]; then ok "10x command already installed"
+if cmp -s "$KIT/bin/10x" "$TENX_HOME/bin/10x" && [ -x "$TENX_HOME/bin/10x" ] \
+   && [ -L "$HOME/.local/bin/10x" ] && [ "$(readlink "$HOME/.local/bin/10x" 2>/dev/null)" = "$TENX_HOME/bin/10x" ] \
+   && [ -x "$HOME/.local/bin/10x" ]; then ok "10x command already installed"
 else
   run mkdir -p "$TENX_HOME/bin" "$HOME/.local/bin"
   run cp "$KIT/bin/10x" "$TENX_HOME/bin/10x"; run chmod +x "$TENX_HOME/bin/10x"
