@@ -31,13 +31,14 @@ try:
 except Exception as e:
     print("SYNC FAILED", repr(e))
 PY
-sleep 3; wins; dlg; shot 2-after-sync
+sleep 3; wins; shot 2-after-sync
 echo "== an edit in the window (Markers > Add/Remove Timeline Marker), then sync again (expect a refusal):"
 AS "tell application \"System Events\" to tell $P to click menu item \"Add/Remove Timeline Marker\" of menu 1 of menu bar item \"Markers\" of menu bar 1"
+sleep 2; AS "tell application \"System Events\" to tell $P to keystroke return"   # OK in the Edit Marker dialog adds the marker
 sleep 3; wins
 PYS <<'PY'
 import sys, json; sys.path.insert(0, sys.argv[1] + "/mcp/kdenlive-pro"); import server as s
-s.add_text("live", "THIRD", 0, 4, size=60, geometry="10%/10%:80%x15%")
+s.add_text("live", "THIRD", 0, 4, track="V3", size=60, geometry="10%/10%:80%x15%")
 try:
     print("SYNC2", json.dumps(s.sync_to_kdenlive("live")))
 except Exception as e:
@@ -47,3 +48,4 @@ wins; shot 3-refused
 echo "== file still has SECOND and not THIRD: $(grep -c SECOND "$O/projects/live/live.kdenlive") / $(grep -c THIRD "$O/projects/live/live.kdenlive")"
 # 184412
 # 184818
+# 185201
