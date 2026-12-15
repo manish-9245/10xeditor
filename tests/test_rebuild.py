@@ -112,6 +112,11 @@ try:
                         f"fps=25,trim=end_frame={frames},setpts=PTS-STARTPTS", "-frames:v", str(frames),
                         "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", "-pix_fmt", "yuv420p",
                         str(normalized)], check=True)
+        frame_probe = subprocess.run([s.exe("ffprobe"), "-v", "error", "-count_frames", "-select_streams", "v:0",
+                                      "-show_entries", "stream=nb_read_frames", "-of", "default=nokey=1:noprint_wrappers=1",
+                                      str(normalized)], capture_output=True, text=True, check=True)
+        actual_frames = int(frame_probe.stdout.strip())
+        ok(actual_frames == frames, f"shot {i} normalized to {frames} frames, got {actual_frames}")
         parts.append(str(normalized))
     ref = str(SCRATCH / "reference.mp4")
     concat_inputs = [arg for part in parts for arg in ("-i", part)]
