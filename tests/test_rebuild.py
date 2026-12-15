@@ -150,6 +150,12 @@ try:
                            for i, sh in enumerate(r["shots"]))
     if not boundary_matches:
         print("detected boundaries:", [(x["start_s"], x["end_s"]) for x in r["shots"]])
+        samples = [(t, s._rgb(ref, t, 160)) for t in (14.84, 14.88, 14.92, 14.96, 15.0)]
+        for t, frame in samples:
+            print(f"frame at {t:.2f}s RGB mean:", frame.mean(axis=(0, 1)).round(1).tolist())
+        for (ta, a), (tb, b) in zip(samples, samples[1:]):
+            delta = abs(a.astype(float) - b.astype(float)).mean()
+            print(f"frame delta {ta:.2f}-{tb:.2f}s:", round(float(delta), 2))
         scores = subprocess.run([ff, "-ss", "14.8", "-t", "0.4", "-hide_banner", "-i", ref, "-vf",
                                  "scdet=threshold=0,metadata=print:file=-",
                                  "-an", "-f", "null", "-"], capture_output=True, text=True, check=True)
