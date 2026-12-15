@@ -31,9 +31,8 @@ except Exception as e:
     print("SYNC FAILED", repr(e))
 PY
 sleep 3; wins; shot 2-after-sync
-echo "== an edit in the window (Markers menu, first enabled item), then sync again (expect a refusal):"
-AS "tell application \"System Events\" to tell $P to get name of every menu item of menu 1 of menu bar item \"Markers\" of menu bar 1"
-AS "tell application \"System Events\" to tell $P to click (first menu item of menu 1 of menu bar item \"Markers\" of menu bar 1 whose enabled is true and name is not missing value)"
+echo "== an edit in the window (Markers > Add/Remove Timeline Marker), then sync again (expect a refusal):"
+AS "tell application \"System Events\" to tell $P to click menu item \"Add/Remove Timeline Marker\" of menu 1 of menu bar item \"Markers\" of menu bar 1"
 sleep 3; wins
 PYS <<'PY'
 import sys, json; sys.path.insert(0, sys.argv[1] + "/mcp/kdenlive-pro"); import server as s
@@ -44,3 +43,5 @@ except Exception as e:
     print("SYNC2 REFUSED", repr(e))
 PY
 wins; shot 3-refused
+echo "== file still has SECOND and not THIRD: $(grep -c SECOND "$O/projects/live/live.kdenlive") / $(grep -c THIRD "$O/projects/live/live.kdenlive")"
+# 184412
