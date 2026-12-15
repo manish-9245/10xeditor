@@ -6,6 +6,7 @@ Without a Mac a stand-in apple-vision makes the masks (it finds "no subject" on 
 Run: python tests/test_recipes.py
 """
 import json
+import re
 import os
 import shutil
 import stat
@@ -102,6 +103,12 @@ try:
         ok(Path(r["file"]).stat().st_size > 1000, f"{look}: empty file")
         d = mean_diff(clip, r["file"])
         ok(d > 0.5 or look in s._MOTION_LOOKS, f"{look} did not change the first frame (diff {d:.2f})")
+    for look in ("thermal", "neon_edges"):   # both looks are colour looks: a gray result means a filter dropped the colour
+        f = s.stylize("rc", im, look, 0, 1)["file"]
+        sat = subprocess.run([s.exe("ffmpeg"), "-v", "error", "-i", f, "-frames:v", "1", "-vf", "format=yuv444p,signalstats,metadata=print:file=-",
+                              "-f", "null", "-"], capture_output=True, text=True).stdout
+        avg = float(re.search(r"SATAVG=([\d.]+)", sat).group(1))
+        ok(avg > 15, f"{look} comes out in colour (saturation {avg:.1f})")
     for look in ("sketch", "duotone"):
         ok(Path(s.stylize("rc", im, look, 0, 1)["file"]).is_file(), f"{look} on a still")
 

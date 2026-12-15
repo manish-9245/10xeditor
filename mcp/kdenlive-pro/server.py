@@ -4458,9 +4458,13 @@ def behind_subject(project: str, clip: str, text: str, size: int = 150, geometry
 
 
 _LOOKS = {
-    "thermal": "format=gray,eq=contrast=1.3,pseudocolor=preset=heat,eq=saturation=1.2",
+    # pseudocolor needs colour planes to write into: on a gray frame it stays gray, so go back to yuv444p first
+    "thermal": "format=gray,eq=contrast=1.3,format=yuv444p,pseudocolor=preset=heat,eq=saturation=1.2",
     "sketch": "format=gray,edgedetect=low=0.08:high=0.25,negate,eq=contrast=1.2",
-    "neon_edges": "split[a][b];[a]edgedetect=low=0.06:high=0.2,hue=h=200:s=4,gblur=sigma=2[e];[b]eq=brightness=-0.35[d];[d][e]blend=all_mode=addition",
+    # edges found on luma, coloured cyan in RGB and added over a darkened picture (edgedetect on yuv turns the chroma planes to noise;
+    # extractplanes, not format=gray, so split does not hand the gray format to the picture branch too)
+    "neon_edges": ("format=yuv444p,split[a][b];[a]extractplanes=y,edgedetect=low=0.06:high=0.2,dilation,format=gbrp,lutrgb=r=val*0.15:g=val:b=val,gblur=sigma=1.2[e];"
+                   "[b]eq=brightness=-0.3:saturation=0.6,format=gbrp[d];[d][e]blend=all_mode=addition,format=yuv420p"),
     "echo": "split[a][b];[b]lagfun=decay=0.96[l];[a][l]blend=all_mode=lighten:all_opacity=0.8",
     "light_trails": "eq=brightness=-0.15:contrast=1.2,lagfun=decay=0.985,eq=saturation=1.4",
     "posterize": "lutyuv=y='floor(val/48)*48':u='floor(val/48)*48':v='floor(val/48)*48',eq=saturation=1.5",
