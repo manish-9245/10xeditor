@@ -21,6 +21,7 @@ export KDENLIVE_PRO_ROOT=$PWD/.scratch/projects TENX_HOME=$PWD/.scratch/tenx   #
 ```
 - Rendering needs Kdenlive's bundled `melt` and `ffmpeg` (macOS app at `/Applications/kdenlive.app`) or any `melt` + `ffmpeg` on PATH (`KDENLIVE_BIN` overrides). Where an issue says **needs-mac**, do the work you can test and say exactly what you could not run.
 - A project is `$KDENLIVE_PRO_ROOT/<name>/project.json`; tools load it, change it and `save()` it. Helpers to reuse: `load`, `save`, `place`, `ensure_track`, `find_clip`, `run`, `exe`, `probe`, `ingest`, `_frames_at`, `_public_https`.
+- Run the smoke tests with `python3 tests/run_all.py` (or `python3 tests/run_all.py layout` for one group). CI (`.github/workflows/ci.yml`) runs them and the secret scan on every push and PR.
 - Test by calling the tool function directly on a small generated clip (`ffmpeg -f lavfi -i testsrc ...`), then render and look at one frame (`extract_frame`). Add a runnable check for each new tool under `tests/` (plain `python tests/test_x.py` asserts; no framework needed).
 
 ## Rules (a PR that breaks these is sent back)
