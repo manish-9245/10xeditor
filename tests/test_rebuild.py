@@ -52,7 +52,7 @@ REEL = [(3.0, "live", [], "testsrc2=s=1280x720:r=25"),
         (2.0, "graphic", [], "graphic"),
         (2.48, "live", [("SUBSCRIBE", "10%/75%:80%x15%")],
          "color=c=white:s=1280x720:r=25[bg];color=c=black:s=640x720:r=25[fg];[bg][fg]overlay=x='min(t*250,640)':y=0"),
-        (2.48, "text", [("THE END", G_MID)], "#101010"),
+        (2.48, "text", [("THE END", G_MID)], "#9b1c1c"),
         (2.48, "live", [], "cellauto=s=1280x720:r=25:rule=110")]
 
 FAKE = '''#!/usr/bin/env python3
