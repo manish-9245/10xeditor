@@ -23,6 +23,7 @@ warn() { printf "  ${Y}!${N} %s\n" "$*"; }
 bad()  { printf "  ${R}✗${N} %s\n" "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 run()  { if [ "$DRY" = 1 ]; then printf "  ${D}[dry-run] %s${N}\n" "$*"; else "$@"; fi; }
+installed() { if [ "$DRY" = 1 ]; then ok "would install $1"; else ok "$1 installed${2:+ ($2)}"; fi; }   # a dry run creates nothing, so it never says "installed"
 ask()  { # ask "question" -> 0 yes / 1 no. --yes answers yes; no terminal answers no.
   [ "$YES" = 1 ] && return 0
   if { : </dev/tty; } 2>/dev/null; then printf "  ${B}?${N} %s [y/N] " "$1" >/dev/tty; read -r ans </dev/tty || ans=n; case "$ans" in y|Y|yes) return 0;; esac; fi
@@ -61,10 +62,13 @@ CLAUDE=""; if have claude; then CLAUDE="$(command -v claude)"; ok "Claude Code  
 # ------------------------------------------------------------------ 3. install missing tools
 if [ ${#MISSING[@]} -gt 0 ] || [ ${#CASKS[@]} -gt 0 ]; then
   step "Installing what is missing"
-  if ! have brew; then
+  if ! have brew && [ "$DRY" = 1 ]; then
+    warn "Homebrew is not installed; a real run needs it (https://brew.sh). It would run:"
+    [ ${#MISSING[@]} -gt 0 ] && run brew install "${MISSING[@]}"
+    [ ${#CASKS[@]} -gt 0 ] && run brew install --cask "${CASKS[@]}"
+  elif ! have brew; then
     bad "Homebrew is needed to install: ${MISSING[*]:-} ${CASKS[*]:-}"; say "  Install it from https://brew.sh then run this again."; exit 1
-  fi
-  if ask "Install with Homebrew: ${MISSING[*]:-} ${CASKS[*]:+(cask: ${CASKS[*]})}?"; then
+  elif ask "Install with Homebrew: ${MISSING[*]:-} ${CASKS[*]:+(cask: ${CASKS[*]})}?"; then
     [ ${#MISSING[@]} -gt 0 ] && run brew install "${MISSING[@]}"
     [ ${#CASKS[@]} -gt 0 ] && run brew install --cask "${CASKS[@]}"
   else
@@ -234,7 +238,8 @@ fi
 if [ "$ANIM" = 1 ]; then
   step "Animation skill pack (third party: artemnovitckii/claude-animation-skills)"
   AD="$HOME/claude-animation-skills"
-  [ -d "$AD" ] || run git clone --depth 1 https://github.com/artemnovitckii/claude-animation-skills "$AD"
+  [ -d "$AD" ] || have git || warn "git not found (xcode-select --install); skipping the animation skill pack"
+  [ -d "$AD" ] || ! have git || run git clone --depth 1 https://github.com/artemnovitckii/claude-animation-skills "$AD"
   if [ -f "$AD/.10x-installed" ] && { [ "$VOICE" != 1 ] || [ -f "$AD/kit/models/kokoro-v1.0.onnx" ]; }; then ok "animation skills already installed"
   elif [ "$DRY" != 1 ] && [ -d "$AD" ]; then
     FFD="$(mktemp -d)"   # their installer looks for ffmpeg on PATH; Kdenlive's own copy is enough
@@ -246,7 +251,8 @@ fi
 if [ "$ANIM" = 1 ]; then
   step "rea-video: shot-by-shot video breakdown (third party: JuneYaooo/rea-video)"
   RD="$HOME/rea-video"
-  [ -d "$RD" ] || run git clone --depth 1 https://github.com/JuneYaooo/rea-video "$RD"
+  [ -d "$RD" ] || have git || warn "git not found (xcode-select --install); skipping rea-video"
+  [ -d "$RD" ] || ! have git || run git clone --depth 1 https://github.com/JuneYaooo/rea-video "$RD"
   if [ -f "$RD/.10x-installed" ]; then ok "rea-video already installed"
   elif [ "$DRY" != 1 ] && [ -d "$RD" ]; then ( cd "$RD" && PYTHON_BIN="$PY" bash scripts/install_skill.sh ) >/dev/null 2>&1 && { touch "$RD/.10x-installed"; ok "rea-video ready"; } || warn "rea-video install failed; the editor works without it"; fi
 fi
@@ -266,7 +272,7 @@ if [ "$JUDGE" = 1 ]; then
       && run "$JV/bin/python" -m pip install -q -r "$KIT/requirements-judge.txt" \
       && run mkdir -p "$TENX_HOME/models" \
       && { jm_ok || { run curl -fsSL "$JM_URL" -o "$JM.part" && { [ "$DRY" = 1 ] || [ "$(shasum -a 256 "$JM.part" | awk '{print $1}')" = "$JM_SHA" ]; } && run mv "$JM.part" "$JM"; }; } \
-      && ok "music judge installed" \
+      && installed "music judge" \
       || { rm -f "$JM.part"; warn "music judge not installed (music still renders without it); retry with: 10x repair --judge"; }
   fi
 fi
@@ -275,16 +281,17 @@ if [ "$UPSCALE" = 1 ]; then
   UV="$TENX_HOME/upscale-venv"; UM="$TENX_HOME/models/realesr-general-x4v3.pth"
   UM_URL="https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth"
   UM_SHA="8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292"
+  um_ok() { [ -s "$UM" ] && [ "$(shasum -a 256 "$UM" | awk '{print $1}')" = "$UM_SHA" ]; }   # a truncated or stale model is downloaded again
   if [ "$OS" = Darwin ] && [ "$ARCH" != arm64 ]; then warn "AI upscaling needs an Apple Silicon Mac (PyTorch has no Intel Mac build for this version); skipped"
   elif [ ! -f "$KIT/requirements-upscale.txt" ] || [ ! -f "$KIT/mcp/kdenlive-pro/upscale.py" ]; then warn "this kit does not include AI upscaling yet; skipped (install from a checkout, or wait for the next kit release)"
-  elif [ -x "$UV/bin/python" ] && "$UV/bin/python" -c "import torch" >/dev/null 2>&1 && [ -s "$UM" ]; then ok "AI upscaling already installed"
+  elif [ -x "$UV/bin/python" ] && "$UV/bin/python" -c "import torch" >/dev/null 2>&1 && um_ok; then ok "AI upscaling already installed"
   else
     { [ -x "$UV/bin/python" ] || run "$PY" -m venv "$UV"; } \
       && run "$UV/bin/python" -m pip install -q --upgrade pip \
       && run "$UV/bin/python" -m pip install -q -r "$KIT/requirements-upscale.txt" \
       && run mkdir -p "$TENX_HOME/models" \
-      && { [ -s "$UM" ] || { run curl -fsSL "$UM_URL" -o "$UM.part" && { [ "$DRY" = 1 ] || [ "$(shasum -a 256 "$UM.part" | awk '{print $1}')" = "$UM_SHA" ]; } && run mv "$UM.part" "$UM"; }; } \
-      && ok "AI upscaling installed" \
+      && { um_ok || { run curl -fsSL "$UM_URL" -o "$UM.part" && { [ "$DRY" = 1 ] || [ "$(shasum -a 256 "$UM.part" | awk '{print $1}')" = "$UM_SHA" ]; } && run mv "$UM.part" "$UM"; }; } \
+      && installed "AI upscaling" \
       || { rm -f "$UM.part"; warn "AI upscaling not installed (the rest works without it); retry with: 10x repair --upscale"; }
   fi
 fi
@@ -298,7 +305,7 @@ if [ "$STEMS" = 1 ]; then
     { [ -x "$SV/bin/python" ] || run "$PY" -m venv "$SV"; } \
       && run "$SV/bin/python" -m pip install -q --upgrade pip \
       && run "$SV/bin/python" -m pip install -q -r "$KIT/requirements-stems.txt" \
-      && run "$SV/bin/python" -c "from demucs.pretrained import get_model; get_model('htdemucs')" && ok "stem separation installed (htdemucs model cached)" \
+      && run "$SV/bin/python" -c "from demucs.pretrained import get_model; get_model('htdemucs')" && installed "stem separation" "htdemucs model cached" \
       || warn "stem separation not installed (the rest works without it); retry with: 10x repair --stems"
   fi
 fi

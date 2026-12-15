@@ -2046,7 +2046,7 @@ UPSCALE_MODEL = _TENX / "models" / "realesr-general-x4v3.pth"
 def upscale(project: str, asset: str, scale: float = 2, start_s: float = 0, dur_s: float | None = None) -> dict:
     """AI-upscale a section of a low-resolution video (for example 576x1024 phone footage going into a 1080x1920 reel) with a local model
     (Real-ESRGAN compact, BSD-3-Clause, no key, runs on this machine). Only the section you use: start_s / dur_s in the asset's own time,
-    at most 30 s per call. scale 1.5-4. Adds the result as a new video asset (with the section's sound); put it on the timeline with add_clip
+    at most 30 s per call (3 to 5 minutes per second of video on a CPU; not yet timed on Apple Silicon). scale 1.5-4. Adds the result as a new video asset (with the section's sound); put it on the timeline with add_clip
     at in_s=0. Needs the optional install (Apple Silicon Mac): `10x repair --upscale`."""
     import time as _t
     def f3(x):
@@ -2076,10 +2076,11 @@ def upscale(project: str, asset: str, scale: float = 2, start_s: float = 0, dur_
         raise RuntimeError(f"the upscale model is missing ({UPSCALE_MODEL.name}). run: 10x repair --upscale")
     out_dir = pdir(project) / "upscaled"
     out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"{asset}-{f3(start_s)}s-{f3(dur)}s-x{f3(scale)}.mp4"
+    # a new name every run: a rerun never overwrites (or, if it fails, deletes) a file an earlier asset still uses
+    out = out_dir / f"{asset}-{f3(start_s)}s-{f3(dur)}s-x{f3(scale)}-{_t.strftime('%Y%m%d-%H%M%S')}-{os.getpid() % 10000}.mp4"
     t0 = _t.time()
     r = run([str(py), str(Path(__file__).with_name("upscale.py")), exe("ffmpeg"), a["path"], f3(start_s), f3(dur), str(out),
-             f3(scale), str(UPSCALE_MODEL), str(a["w"]), str(a["h"]), "/".join(map(str, a.get("fps") or [30, 1]))], 3600)
+             f3(scale), str(UPSCALE_MODEL), str(a["w"]), str(a["h"]), "/".join(map(str, a.get("fps") or [30, 1]))], max(3600, int(dur * 420) + 600))   # CPU runs at 3 to 5 min per second of video
     took = _t.time() - t0
     if r.returncode or not out.is_file():
         out.unlink(missing_ok=True)
@@ -2139,6 +2140,7 @@ def separate_audio(project: str, asset: str, stems: list[str] | None = None, mod
             r = run([exe("ffmpeg"), "-v", "error", "-y", "-f", "f32le", "-ar", "44100", "-ac", "2", "-i", f, "-c:a", "pcm_s24le", str(wav)], 600)
             if r.returncode:
                 raise RuntimeError(f"could not write the {name} stem: {r.stderr.strip()[-300:]}")
+            Path(f).unlink(missing_ok=True)   # each float stem is about 21 MB a minute: drop it as soon as its WAV exists
             aid = _ingest(p, str(wav), f"{Path(a['name']).stem} ({name})")
             made[name] = {"asset": aid, "dur": p["assets"][aid]["dur"]}
         save(p)
@@ -2544,7 +2546,7 @@ else if(FX=="exposure"){var lift=comp.layers.addSolid([1,1,1],"lift",W,H,1);addM
 else if(FX=="glow"){var g=ecFx(top,"ADBE Glo2");g.property(2).setValue(45);g.property(3).setValue(AM*0.6);g.property(4).setValue(AM/25);}
 else if(FX=="tint"){var tn=ecFx(top,"ADBE Tint");tn.property(1).setValue(ecC(P.color));tn.property(3).setValue(AM);}
 else if(FX=="glitch"){var td=ecFx(top,"ADBE Turbulent Displace");td.property(2).setValue(AM);td.property(3).setValue(50);}
-else if(FX=="pixelate"){var mo=ecFx(top,"ADBE Mosaic");hold(mo.property(1),Math.max(2,Math.round(W/AM)));hold(mo.property(2),Math.max(2,Math.round(H/AM)));}
+else if(FX=="pixelate"){var mo=ecFx(top,"ADBE Mosaic");var PX=Math.max(1,AM);hold(mo.property(1),Math.max(2,Math.round(W/PX)));hold(mo.property(2),Math.max(2,Math.round(H/PX)));}
 else if(FX=="zoom"){var tr=top.property("Transform"),an=tr.property("Anchor Point"),po=tr.property("Position");
   if(N){for(var j=0;j<=N;j++){var cz=ctr(j/N);an.setValueAtTime(DUR*j/N,cz);po.setValueAtTime(DUR*j/N,cz);}}else{hold(an,c0);hold(po,c0);}
   hold(tr.property("Scale"),[ZS*100,ZS*100]);}
@@ -2564,6 +2566,8 @@ def ec_region_fx(project: str, at_s: float, dur_s: float, effect: str, x_pct: fl
     Read the coordinates off a gridded frame first (extract_frame), then check with a contact sheet."""
     if effect not in _EC_REGION_FX:
         raise ValueError(f"effect must be one of {_EC_REGION_FX}")
+    if effect == "pixelate" and not amount > 0:
+        raise ValueError("pixelate needs amount > 0 (the size of a block is the frame width / amount; 60 is a good start)")
     p = load(project)
     base = render(project)["file"]
     total = probe(base)["dur"]
@@ -5059,7 +5063,7 @@ def _export_fcpxml(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
                 s0, s1 = it["in"], it["in"] + it["dur"]
                 retime = (f'{ind}  <timeMap><timept time="{_fcp_t(p, s0)}" value="{_fcp_t(p, s0)}" interp="linear"/>'
                           f'<timept time="{_fcp_t(p, s1)}" value="{_fcp_t(p, s0 + round(it["dur"] * it["speed"]))}" interp="linear"/></timeMap>\n')
-            else:
+            elif it["speed"] < 0:   # a still image has no speed to carry, so it gets no note
                 notes.append(f"{c['id']}: reverse speed {it['speed']:g}x exported forward at normal speed (same length, from the in-point)")
         timing = f'offset="{_fcp_t(p, offset)}" duration="{_fcp_t(p, it["dur"])}"'
         if c.get("text"):

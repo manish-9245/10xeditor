@@ -16,6 +16,8 @@ s._public_https("https://1.1.1.1/x")   # a public IP literal: no DNS needed
 ok(True, "_public_https accepts a public address")
 
 raises(s.ensure_track, {"tracks": []}, "Z1", contains="track must look like")
+for bad_amount in (0, -5):   # a block size of frame/amount: zero would divide by zero inside the render
+    raises(s.ec_region_fx, "no-such-project", 0, 1, "pixelate", amount=bad_amount, contains="amount > 0")
 ok(s.rate("30000/1001") == [30000, 1001] and s.rate("25") == [25, 1], "rate() parses frame rates")
 
 done(__file__)

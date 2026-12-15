@@ -48,12 +48,13 @@ def main():
     if half:
         net = net.half()
     # ffmpeg applies the rotation flag while decoding, so frames come out the way people see them
-    dec = subprocess.Popen([ffmpeg, "-v", "error", "-ss", start, "-t", dur, "-i", src, "-an", "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+    dec = subprocess.Popen([ffmpeg, "-v", "error", "-ss", start, "-t", dur, "-i", src, "-an", "-vf", f"fps={fps},scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                            stdout=subprocess.PIPE)
     W, H = int(round(w * scale / 2)) * 2, int(round(h * scale / 2)) * 2
     enc = subprocess.Popen([ffmpeg, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", fps, "-i", "-",
                             "-ss", start, "-t", dur, "-i", src, "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-preset", "medium", "-crf", "16",
-                            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", out], stdin=subprocess.PIPE)
+                            "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-pix_fmt", "yuv420p",
+                            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", out], stdin=subprocess.PIPE)
     n, t0, fb = 0, time.time(), w * h * 3
     with torch.inference_mode():
         while True:

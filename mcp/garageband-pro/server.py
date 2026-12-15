@@ -1086,7 +1086,8 @@ def score_for_video(name: str, duration_s: float, mood: str = "upbeat", genre: s
     """Compose background music of EXACTLY the video's length (ends on a resolved final chord with a fade), in the mood you name, and render it. Returns the file for the editor.
     mood: upbeat | chill | epic | sad | tense | happy | dreamy | funny | dark | romantic (or pass genre explicitly).
     With the optional music judge installed (10x repair --judge), it renders `variants` versions (1-6, different seeds), scores each with judge_music
-    and keeps the one with the best production quality plus enjoyment; all scores are returned. Without the judge it makes one version."""
+    and keeps the one with the best production quality plus enjoyment; all scores are returned. Without the judge it makes one version.
+    If the judge fails after rendering, the first version is kept unscored (no `variants`, the reason in `judge`)."""
     M = {"upbeat": ("pop", "major"), "chill": ("lofi", None), "epic": ("cinematic", None), "sad": ("cinematic", None), "tense": ("techno", None), "happy": ("pop", "major"),
          "dreamy": ("ambient", None), "funny": ("jazz", None), "dark": ("trap", None), "romantic": ("rnb", None)}
     gen = genre or M.get(mood, ("pop", None))[0]

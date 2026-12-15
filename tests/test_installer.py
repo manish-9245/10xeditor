@@ -178,4 +178,18 @@ with tempfile.TemporaryDirectory(prefix="10x-installer-") as tmp:
     ok("gdown" in import_log.read_text() and "youtube_transcript_api" in import_log.read_text(),
        "doctor checks every required module")
 
+
+with tempfile.TemporaryDirectory(prefix="10x-installer-") as tmp:   # a dry run of the optional extras never says they are installed
+    root = Path(tmp)
+    env, _, tenx = environment(root)
+    kit = tenx / "kit"
+    for relative in ("requirements.txt", "requirements-judge.txt", "requirements-upscale.txt", "requirements-stems.txt",
+                     "mcp/garageband-pro/judge.py", "mcp/kdenlive-pro/upscale.py", "mcp/kdenlive-pro/stems.py"):
+        (kit / relative).parent.mkdir(parents=True, exist_ok=True)
+        (kit / relative).write_text("x\n")
+    result = run_installer(INSTALL, env, "--dry-run", "--no-claude", "--judge", "--upscale", "--stems")
+    for extra in ("music judge", "AI upscaling", "stem separation"):
+        ok(f"would install {extra}" in result.stdout, f"dry-run says it would install {extra}:\n{result.stdout[-1500:]}")
+        ok(f"{extra} installed" not in result.stdout, f"dry-run does not report {extra} as installed")
+
 done(__file__)
