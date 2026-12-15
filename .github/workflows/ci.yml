@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Secret and personal-path scan
+        run: |
+          hits=$(grep -rIlE "AIza[0-9A-Za-z_-]{30}|/Users/[A-Za-z0-9._-]+" . --exclude-dir=.git || true)
+          if [ -n "$hits" ]; then
+            echo "::error::key-shaped string or personal path found in:"
+            echo "$hits"
+            exit 1
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install ffmpeg and melt
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg melt
+
+      - name: Install Python requirements
+        run: |
+          pip install -r requirements.txt
+          if [ -f tests/requirements.txt ]; then pip install -r tests/requirements.txt; fi
+
+      - name: Tools load
+        run: python -c "import sys, asyncio; sys.path.insert(0, 'mcp/kdenlive-pro'); import server as s; print(len(asyncio.run(s.mcp.list_tools())), 'tools load')"
+
+      - name: Smoke tests
+        run: python tests/run_all.py
