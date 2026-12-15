@@ -1,7 +1,7 @@
 """rebuild_video (issue #3): a 20 s, 8-shot reel goes back into an editable project.
 
 The reel uses generated footage, a photo-like still, a flat graphic, text cards and text over footage. Each shot is rendered in its
-own project and normalized to its exact frame count before concatenation, keeping cut positions independent of MLT timeline behavior.
+own project and normalized to its exact frame count before frame-based concatenation, keeping cut positions independent of MLT timestamps.
 Without a Mac, a stand-in apple-vision answers OCR from the known layout, so cutting, classifying, lifting text and measuring are
 checked; with REAL_APPLE_VISION=/path/to/apple-vision the real Vision OCR is used.
 SHEET=path.jpg also writes a reference-vs-rebuild contact sheet (same timestamps).
@@ -113,10 +113,14 @@ try:
                         "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", "-pix_fmt", "yuv420p",
                         str(normalized)], check=True)
         parts.append(str(normalized))
-    concat_list = SCRATCH / "reference.txt"
-    concat_list.write_text("".join(f"file '{part}'\n" for part in parts))
     ref = str(SCRATCH / "reference.mp4")
-    subprocess.run([ff, "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", ref], check=True)
+    concat_inputs = [arg for part in parts for arg in ("-i", part)]
+    concat_streams = "".join(f"[{i}:v]" for i in range(len(parts)))
+    concat_filter = f"{concat_streams}concat=n={len(parts)}:v=1:a=0[v]"
+    frame_count = sum(round(dur * 25) for dur, _, _, _ in REEL)
+    subprocess.run([ff, "-v", "error", "-y", *concat_inputs, "-filter_complex", concat_filter, "-map", "[v]", "-an",
+                    "-frames:v", str(frame_count), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0",
+                    "-pix_fmt", "yuv420p", ref], check=True)
     ok(abs(s.probe(ref)["dur"] - 19.88) < 0.1, "reference reel is about 20 s")
 
     real = os.environ.get("REAL_APPLE_VISION")
