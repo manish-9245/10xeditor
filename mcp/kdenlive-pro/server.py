@@ -983,12 +983,18 @@ def sync_to_kdenlive(project: str, wait_s: float = 15) -> dict:
     name = f"{project}.kdenlive"
     if not _osa('tell application "System Events" to (exists (first process whose name contains "denlive"))') == "true":
         raise RuntimeError(f"Kdenlive is not open. Call export_kdenlive('{project}', open_app=True) to open the project in it.")
+    # Kdenlive's window title is "<project> / <profile>", with "*" after the name while the window has unsaved edits
+    is_main = lambda w: name in w or re.match(rf"^{re.escape(project)}\*?( / |$)", w)  # noqa: E731
     wins = _kd_windows()
-    if not any(name in w for w in wins):
+    mains = [w for w in wins if is_main(w)]
+    if not mains:
         raise RuntimeError(f"the Kdenlive window does not show {name} (open windows: {wins or 'none'}). "
                            f"Open it with export_kdenlive('{project}', open_app=True), or switch Kdenlive to it.")
-    if len(wins) > 1:
-        raise RuntimeError(f"Kdenlive has a dialog open ({[w for w in wins if name not in w]}). Close it in Kdenlive, then call again.")
+    if len(wins) > len(mains):
+        raise RuntimeError(f"Kdenlive has a dialog open ({[w for w in wins if not is_main(w)]}). Close it in Kdenlive, then call again.")
+    if any(re.match(rf"^{re.escape(project)}\*", w) for w in mains):
+        raise RuntimeError("the Kdenlive window has unsaved edits (its title shows *), and the reload would discard them. Save them with "
+                           "File > Save As under another name, or undo them, then call again. Nothing was changed.")
     if _kd_undo_enabled():
         raise RuntimeError("the Kdenlive window has edits made there since the file was opened (Edit > Undo is available), and the reload "
                            "would discard them. Undo them, or save them with File > Save As under another name, then call again. "
@@ -1004,7 +1010,7 @@ def sync_to_kdenlive(project: str, wait_s: float = 15) -> dict:
     while _time.time() - t0 < wait_s:
         _time.sleep(0.5)
         wins = _kd_windows()
-        extra = [w for w in wins if name not in w]
+        extra = [w for w in wins if not is_main(w)]
         if extra and not confirmed:   # Kdenlive asks before reverting; the window was checked clean above, so nothing is lost
             for label in ("Continue", "Yes", "Revert", "OK"):
                 if _osa('tell application "System Events" to tell (first process whose name contains "denlive")\n'
@@ -1013,7 +1019,7 @@ def sync_to_kdenlive(project: str, wait_s: float = 15) -> dict:
                     confirmed = True
                     break
             continue
-        if any(name in w for w in wins) and not extra and _time.time() - t0 > 2 and click.poll() is not None and not _kd_undo_enabled():
+        if any(is_main(w) for w in wins) and not extra and _time.time() - t0 > 2 and click.poll() is not None and not _kd_undo_enabled():
             shown = True
             break
     if click.poll() is None:
