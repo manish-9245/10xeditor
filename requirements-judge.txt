@@ -1,0 +1,6 @@
+# Optional music judge for garageband-pro (judge_music, score_for_video variants). Installed by: 10x repair --judge
+audiobox_aesthetics==0.0.4
+torch==2.8.0
+torchaudio==2.8.0
+numpy<2.3
+requests>=2.31  # audiobox_aesthetics 0.0.4 imports it but does not declare it
