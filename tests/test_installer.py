@@ -62,7 +62,9 @@ with tempfile.TemporaryDirectory(prefix="10x-installer-") as tmp:
     env, _, _ = environment(root)
     result = run_installer(SITE_INSTALL, env, "--dry-run", "--no-claude")
     curl_log = Path(env["CURL_LOG"])
-    ok(result.returncode == 0, "remote dry-run succeeds when the checksum endpoint is unavailable")
+    ok(result.returncode == 0,
+       f"remote dry-run succeeds when the checksum endpoint is unavailable "
+       f"(exit {result.returncode}):\n{result.stdout}\n{result.stderr}")
     ok(not curl_log.exists() or "kit.sha256" not in curl_log.read_text(), "remote dry-run skips the checksum request")
     ok("10xeditor-kit.tar.gz" in result.stdout, "remote dry-run still lists the planned kit download")
     ok(INSTALL.read_bytes() == SITE_INSTALL.read_bytes(), "published installer matches install.sh")
