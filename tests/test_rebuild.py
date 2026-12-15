@@ -51,7 +51,7 @@ REEL = [(3.0, "live", [], "testsrc2=s=1280x720:r=25"),
         (2.48, "still", [], "photo"),
         (2.0, "graphic", [], "graphic"),
         (2.48, "live", [("SUBSCRIBE", "10%/75%:80%x15%")], "testsrc=s=1280x720:r=25"),
-        (2.48, "text", [("THE END", G_MID)], "#101010"),
+        (2.48, "text", [("THE END", G_MID)], "#e600e6"),
         (2.48, "live", [], "cellauto=s=1280x720:r=25:rule=110")]
 
 FAKE = '''#!/usr/bin/env python3
@@ -97,7 +97,7 @@ try:
                             "-frames:v", "1", str(f)], check=True)
         a = s.ingest(project, str(f))["asset"]
         s.add_clip(project, a, "V1", 0, dur_s=dur, with_audio=False)
-        color = "#ffffff"
+        color = "#111111" if i == 7 else "#ffffff"
         boxes = []
         for txt, geom in lines:
             s.add_text(project, txt, 0, dur, track="V2", size=96, color=color, geometry=geom)
@@ -157,7 +157,7 @@ try:
         scores = subprocess.run([ff, "-hide_banner", "-i", ref, "-vf",
                                  "select='gte(scene,0)*between(t,14.8,15.1)+gte(scene,0)*between(t,17.3,17.6)',metadata=print:file=-",
                                  "-an", "-f", "null", "-"], capture_output=True, text=True, check=True)
-        print("scene scores near the fixture's failing boundaries:\n" + scores.stdout)
+        print("scene scores near the fixture's failing boundaries:\n" + scores.stdout + scores.stderr)
     ok(boundary_matches, f"shot boundaries match the fixture: {[(x['start_s'], x['end_s']) for x in r['shots']]}")
     P = s.load("rb")
     texts = [c["text"]["text"] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
