@@ -36,7 +36,7 @@ Priority: **H** = clear win for reels and explainers, **M** = useful, **L** = ni
 | 11 | Shot color matching | general editor need | Match the grade of consecutive shots | Not built | L |
 | 12 | AI music with vocals | `acestep` | Generate songs with lyrics | Instrumental MIDI and soundfont only. ACE-Step on this Mac is unchecked | L |
 | 13 | AI upscaling | general editor need | Sharpen low-res sources | Built: `upscale` (Real-ESRGAN compact, optional install); speed on Apple Silicon not measured yet | L |
-| 14 | Translation and dubbing | general | Translate captions or dub | Parakeet is English-oriented; not checked | L |
+| 14 | Translation and dubbing | general | Translate captions or dub | Design measured in docs/dubbing-design.md: Hindi works locally (Whisper, NLLB, Kokoro); Punjabi translation and voice are not good enough yet. Parakeet is English-oriented. | L |
 | 15 | Generative video and restyle | `ai-video-generation`, `video-edit` | Text-to-video, restyle, outfit swap | **Deliberately not pursued**: cloud, paid, key-gated | n/a |
 
 ## Process gaps (not features)
@@ -72,7 +72,7 @@ Built and tested on real files. "Tested" means run and the output checked; where
 | 11 | Colour match | Built: `match_color` | Brightness, contrast and saturation adjusted toward a reference photo. A simple three-number match, not a full grade transfer. |
 | 12 | AI music with vocals | Not built | |
 | 13 | AI upscaling | Built: `upscale` | Real-ESRGAN realesr-general-x4v3 (BSD-3-Clause, 4.9 MB) in its own venv. On a 576x1024 clip made from a 1152x2048 original, 2x came out with 1.4x (test pattern) to 1.8x (text) the edge detail of a lanczos resize, at the same distance from the original (tests/test_upscale.py, Linux CPU, 3 to 5 minutes per second of video). Not yet timed on Apple Silicon. |
-| 14 | Translation and dubbing | Not built | |
+| 14 | Translation and dubbing | Not built | Design note with measurements: docs/dubbing-design.md. |
 | 15 | Generative video | Not pursued | Paid and keyed. |
 
 Also added: free on-device analysis through Apple's own frameworks (`apple_analyze`, `apple_sound`, `apple_ask`), compiled from `mcp/kdenlive-pro/apple/main.swift` by the installer.
