@@ -3052,6 +3052,148 @@ def rank_shots(paths: list[str], samples: int = 3) -> dict:
     return {"ranked": sorted(out, key=lambda r: -r["score"])}
 
 
+# ============================================================ hand, body and face tracking (Apple Vision)
+def _anchor(kind: str, pts: dict):
+    """One (x, y) per frame to follow: the face centre, the nose (else neck) of a body, the point between thumb and index tips of a hand.
+    When those joints are hidden (a hand half out of frame, a body seen from behind), the middle of the joints that were found."""
+    g = lambda k: pts[k][:2] if k in pts else None
+    if kind == "face":
+        return g("center")
+    if kind == "body":
+        hit = g("nose") or g("neck")
+    else:
+        a, b = g("thumb_tip"), g("index_tip")
+        hit = [round((a[0] + b[0]) / 2, 3), round((a[1] + b[1]) / 2, 3)] if a and b else (b or g("wrist"))
+    if hit or not pts:
+        return hit
+    xy = [v[:2] for v in pts.values()]
+    return [round(sum(x for x, _ in xy) / len(xy), 3), round(sum(y for _, y in xy) / len(xy), 3)]
+
+
+@mcp.tool()
+def track_points(project: str, asset: str, kind: str = "hand", fps: float = 10, start_s: float = 0, dur_s: float | None = None, detail: bool = False) -> dict:
+    """Per-frame tracking with Apple Vision (free, on-device): kind = hand (21 finger joints) | body (19 joints: nose, shoulders, wrists...) | face (box).
+    Returns `anchor` = [[t, x, y] or [t, null, null]] (t in seconds of the asset, x/y 0..1 of the upright picture, y from the top): the point between
+    thumb and index tips for a hand, the nose for a body, the face centre for a face (the middle of the joints found when those are hidden). coverage = share of sampled frames with a point.
+    detail=True also returns every joint per frame. The full track is saved beside the project (tracks/) and its path returned; a later call
+    with the same asset and settings reuses it while the source file is unchanged."""
+    if kind not in ("hand", "body", "face"):
+        raise ValueError("kind must be hand, body or face")
+    if not 1 <= fps <= 30:
+        raise ValueError("fps must be 1-30")
+    if start_s < 0 or (dur_s is not None and dur_s <= 0):
+        raise ValueError("start_s must be >= 0 and dur_s > 0")
+    p = load(project)
+    if asset not in p["assets"]:
+        raise ValueError(f"no asset {asset}")
+    a = p["assets"][asset]
+    if a["kind"] != "video":
+        raise ValueError("track_points needs a video asset")
+    if start_s >= a["dur"]:
+        raise ValueError(f"start_s is past the end of the asset ({a['dur']:.2f}s)")
+    out_f = pdir(project) / "tracks" / f"{safe(asset)}-{kind}-{fps:g}fps-{start_s:g}-{dur_s or 0:g}.json"
+    src = Path(a["path"])
+    stamp = {"path": str(src), "size": src.stat().st_size, "mtime": src.stat().st_mtime} if src.is_file() else None
+    res = None
+    if stamp and out_f.is_file():   # same asset, same settings, same file on disk: reuse the saved track (tracked_caption calls this every time)
+        try:
+            old = json.loads(out_f.read_text())
+            if old.get("source") == stamp and isinstance(old.get("track"), list):
+                res = old
+        except (OSError, ValueError):
+            pass
+    if res is None:
+        try:
+            res = _apple("track", a["path"], kind, fps, start_s, dur_s or 0, timeout=1800)
+        except RuntimeError as e:
+            if "unknown command" in str(e):
+                raise RuntimeError("this apple-vision helper predates tracking: run `10x repair` to rebuild it") from None
+            raise
+        if not isinstance(res, dict) or "track" not in res:
+            raise RuntimeError("this apple-vision helper predates tracking: run `10x repair` to rebuild it")
+        res["source"] = stamp
+        out_f.parent.mkdir(exist_ok=True)
+        out_f.write_text(json.dumps(res))
+    anchor = [[f["t"], *(_anchor(kind, f["points"]) or [None, None])] for f in res["track"]]
+    n = len(anchor)
+    hit = sum(1 for x in anchor if x[1] is not None)
+    r = {"asset": asset, "kind": kind, "fps": res["fps"], "frames": n, "found": hit, "coverage": round(hit / n, 3) if n else 0,
+         "anchor": anchor, "file": str(out_f)}
+    if detail:
+        r["track"] = res["track"]
+    if n and hit / n < 0.9:
+        r["note"] = f"a {kind} was found in {hit} of {n} sampled frames; gaps hold the last known point when followed"
+    return r
+
+
+@mcp.tool()
+def tracked_caption(project: str, clip: str, text: str, follow: str = "face", side: str = "right", gap_pct: float = 4, size: int = 64,
+                    color: str = "#ffffff", track: str | None = None, fps: float = 10, smooth: int = 3, font: str = "Helvetica Neue") -> dict:
+    """A caption that stays beside a moving head or hand for the whole clip (tracked with Apple Vision, free). follow = face | body | hand;
+    side = right | left | above | below of the tracked point; gap_pct = distance from the point in % of the frame. The text is a normal text clip
+    with position keyframes, so it stays editable in Kdenlive. Assumes the video clip fills the frame without its own transform or crop."""
+    if side not in ("right", "left", "above", "below"):
+        raise ValueError("side must be right, left, above or below")
+    if not 1 <= smooth <= 15:
+        raise ValueError("smooth must be 1-15 samples")
+    p = load(project)
+    t, c = find_clip(p, clip)
+    if t["kind"] != "video" or not c.get("asset") or p["assets"][c["asset"]]["kind"] != "video":
+        raise ValueError("tracked_caption follows a video clip")
+    sp = c.get("speed") or 1
+    if sp <= 0:
+        raise ValueError("tracked_caption does not follow reversed clips")
+    a = p["assets"][c["asset"]]
+    fr = p["fps"][0] / p["fps"][1]
+    in_s, src_dur = c["in"] / fr, c["dur"] / fr * sp
+    tr = track_points(project, c["asset"], follow, fps, in_s, src_dur)
+    W, H = p["width"], p["height"]
+    sc = min(W / a["w"], H / a["h"])                       # the clip is fitted inside the frame (letterboxed if the shapes differ)
+    ox, oy = (W - a["w"] * sc) / 2, (H - a["h"] * sc) / 2
+    pts, last = [], None
+    for tt, x, y in tr["anchor"]:
+        if x is not None:
+            last = (x, y)
+        if last:
+            pts.append((tt, ox + last[0] * a["w"] * sc, oy + last[1] * a["h"] * sc))
+    if not pts:
+        raise ValueError(f"no {follow} was found in {clip}; nothing to follow")
+    k = smooth // 2
+    sm = [(pts[i][0], sum(q[1] for q in pts[max(0, i - k):i + k + 1]) / len(pts[max(0, i - k):i + k + 1]),
+           sum(q[2] for q in pts[max(0, i - k):i + k + 1]) / len(pts[max(0, i - k):i + k + 1])) for i in range(len(pts))]
+    bw, bh = W * 0.42, max(size * 1.6, H * 0.06)            # the caption box, centred on the frame before it is moved
+    g = gap_pct / 100 * W
+    dx = {"right": g + bw / 2, "left": -(g + bw / 2), "above": 0, "below": 0}[side]
+    dy = {"right": 0, "left": 0, "above": -(gap_pct / 100 * H + bh / 2), "below": gap_pct / 100 * H + bh / 2}[side]
+    kfs, seen = [], set()
+    for tt, x, y in sm:
+        f = max(0, min(c["dur"] - 1, round((tt - in_s) / sp * fr)))
+        if f in seen:
+            continue
+        seen.add(f)
+        cx = min(max(x + dx, bw / 2), W - bw / 2)              # keep the whole caption on screen
+        cy = min(max(y + dy, bh / 2), H - bh / 2)
+        kfs.append(f"{f}={_rect(W, H, cx - W / 2, cy - H / 2, W, H)}")
+    if not kfs[0].startswith("0="):
+        kfs.insert(0, "0=" + kfs[0].split("=", 1)[1])
+    geom = f"{(W - bw) / 2 / W * 100:.2f}%/{(H - bh) / 2 / H * 100:.2f}%:{bw / W * 100:.2f}%x{bh / H * 100:.2f}%"
+    n = int(track[1:]) if track else int(t["name"][1:]) + 1
+    while True:
+        try:
+            cap = add_text(project, text, secs(p, c["start"]), secs(p, c["dur"]), f"V{n}", size, color, geom, max(3, size // 12), "#000000", 800, font)["clip"]
+            break
+        except ValueError as e:
+            if track or "overlaps" not in str(e) or n > 30:
+                raise
+            n += 1
+    p = load(project)
+    _, cc = find_clip(p, cap)
+    cc["filters"].append(_affine(";".join(kfs)))
+    save(p)
+    return {"clip": cap, "track": f"V{n}", "follow": follow, "coverage": tr["coverage"], "keyframes": len(kfs),
+            **({"note": tr["note"]} if "note" in tr else {})}
+
+
 # ============================================================ karaoke captions (EffectCraft)
 @mcp.tool()
 def karaoke_captions(project: str, words: list[dict], offset_s: float = 0, words_per_line: int = 4, size: int = 88, y_pct: float = 68,

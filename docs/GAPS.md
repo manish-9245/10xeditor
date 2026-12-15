@@ -25,7 +25,7 @@ Priority: **H** = clear win for reels and explainers, **M** = useful, **L** = ni
 |---|---|---|---|---|---|
 | 1 | Save and reuse a style | `style-sampling` (installed locally) | Store a reference reel's pacing, grade, transition set and effect recipe as a named profile, then apply it to new footage | Every clone starts from the sample again | H |
 | 2 | Highlights and cut-by-transcript | `video-editing` (ecc) | From a long recording: transcript, pick the strongest segments, build an edit decision list, cut | We have `transcribe`, `remove_silence` and `analyze_video` (reads cut points); no tool picks segments or cuts from a transcript | H |
-| 3 | Subject-aware reframing | `video-editing` (reframe) | Keep the person in frame when going 16:9 to 9:16 | `portrait_fit` has a manual pan only; no face or person tracking | H |
+| 3 | Subject-aware reframing | `video-editing` (reframe) | Keep the person in frame when going 16:9 to 9:16 | `portrait_fit` has a manual pan; `track_points` detects faces and bodies for tracked captions but does not drive the reframe crop | H |
 | 4 | Karaoke captions | `remotion-captions`, social-style captions | Highlight the word being spoken inside the visible line | `add_captions` has `pop`, `word` and `line`; no active-word highlight inside a line | H |
 | 5 | Automated render QC and repair loop | `motion-graphics` (Verify, Resume) | After render, check black frames, silent gaps, clipping, loudness, resolution, caption overlap, and report or repair | We rely on a manual `storyboard` look and `set_target_loudness` | H |
 | 6 | Shot ranking | `beat-sync-video-editing` (clip analysis) | Score clips for motion, sharpness and faces so the best moments land on the beats | Claude judges from a contact sheet | M |
