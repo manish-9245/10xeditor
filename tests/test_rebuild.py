@@ -142,12 +142,6 @@ try:
     print(json.dumps({k: v for k, v in r.items() if k != "shots"}))
     for sh in r["shots"]:
         print(f"  shot {sh['shot']}: {sh['start_s']:>5}-{sh['end_s']:<5} {sh['kind']:<8} sim {sh.get('similarity')} motion {sh['motion']} flat {sh['flat']} few {sh['few_colours']}  {sh['rebuilt_as']}  text={sh['text']}")
-    ok(r["shot_count"] == 8, f"8 shots found, got {r['shot_count']}")
-    want = [k for _, k, _, _ in REEL]
-    got = [x["kind"] for x in r["shots"]]
-    ok(got == want, f"kinds {got} vs {want}")
-    ok(abs(r["length_diff_s"]) <= 0.3, f"render length within 0.3 s: {r['length_diff_s']}")
-    ok(all(x["similarity"] is not None for x in r["shots"]), "every shot has a measured similarity")
     bounds = [0.0]
     for dur, _, _, _ in REEL:
         bounds.append(bounds[-1] + dur)
@@ -158,6 +152,12 @@ try:
                                  "select='gte(scene,0)*between(t,14.8,15.1)+gte(scene,0)*between(t,17.3,17.6)',metadata=print:file=-",
                                  "-an", "-f", "null", "-"], capture_output=True, text=True, check=True)
         print("scene scores near the fixture's failing boundaries:\n" + scores.stdout + scores.stderr)
+    ok(r["shot_count"] == 8, f"8 shots found, got {r['shot_count']}")
+    want = [k for _, k, _, _ in REEL]
+    got = [x["kind"] for x in r["shots"]]
+    ok(got == want, f"kinds {got} vs {want}")
+    ok(abs(r["length_diff_s"]) <= 0.3, f"render length within 0.3 s: {r['length_diff_s']}")
+    ok(all(x["similarity"] is not None for x in r["shots"]), "every shot has a measured similarity")
     ok(boundary_matches, f"shot boundaries match the fixture: {[(x['start_s'], x['end_s']) for x in r['shots']]}")
     P = s.load("rb")
     texts = [c["text"]["text"] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
