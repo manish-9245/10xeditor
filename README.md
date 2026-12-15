@@ -8,7 +8,7 @@
 
 [Website and flows](https://10xeditor.buildwithmanish.com) · [Install](#install) · [What it does](#what-it-does) · [FAQ](#faq) · [Gaps and roadmap](docs/GAPS.md)
 
-![Platform](https://img.shields.io/badge/platform-macOS-lightgrey) ![MCP tools](https://img.shields.io/badge/MCP%20tools-173-d4ff3a) ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)
+![Platform](https://img.shields.io/badge/platform-macOS-lightgrey) ![MCP tools](https://img.shields.io/badge/MCP%20tools-174-d4ff3a) ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)
 
 </div>
 
@@ -17,9 +17,9 @@
 
 | Component | Tools | Purpose |
 |---|---|---|
-| `kdenlive-pro` MCP server + skill | 123 | Edit video in a real, non-destructive [Kdenlive](https://kdenlive.org) project and render with Kdenlive's own melt engine |
+| `kdenlive-pro` MCP server + skill | 124 | Edit video in a real, non-destructive [Kdenlive](https://kdenlive.org) project and render with Kdenlive's own melt engine |
 | `garageband-pro` MCP server + skill | 50 | Compose, mix and master music in 16 genres, open it in GarageBand, score to a video's exact length |
-| EffectCraft integration (`ec_*` tools) | in the 123 | After-Effects-style custom light traces, flares, masked effects and cut transitions, previewed on your footage |
+| EffectCraft integration (`ec_*` tools) | in the 124 | After-Effects-style custom light traces, flares, masked effects and cut transitions, previewed on your footage |
 
 The result is a real `.kdenlive` project you can open and keep editing by hand, plus rendered MP4, GIF, ProRes, MP3 or WAV.
 
