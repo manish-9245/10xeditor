@@ -40,7 +40,7 @@ Priority: **H** = clear win for reels and explainers, **M** = useful, **L** = ni
 | 15 | Generative video and restyle | `ai-video-generation`, `video-edit` | Text-to-video, restyle, outfit swap | **Deliberately not pursued**: cloud, paid, key-gated | n/a |
 
 ## Process gaps (not features)
-- **Judging by ear.** Music quality is only measured. Audiobox Aesthetics could add a proxy score; not installed.
+- **Judging by ear.** Music quality is measured; `judge_music` (optional, Audiobox Aesthetics) adds a learned proxy score. It is not taste.
 - **Unchecked effects.** Seven of the ten EffectCraft transition styles and eight of the nine masked effects have not been looked at frame by frame.
 - **Resumable runs.** The top motion-graphics skill keeps a resume table so a failed run restarts from the last good step. Our chains restart from scratch.
 - **Skill triggers.** Our descriptions list trigger phrases, as the top skills do. They could add more spoken variants ("sync cuts to the beat", "make a montage", "cut this podcast").
