@@ -46,7 +46,7 @@ def raises(fn, *a, contains="", **kw):
 G_MID = "10%/40%:80%x20%"
 # durations are whole frames at 25 fps, so the reel has no one-frame gaps between shots
 REEL = [(3.0, "live", [], "testsrc2=s=1280x720:r=25"),
-        (2.48, "text", [("TEN TIPS", G_MID)], "#1d2b64"),
+        (2.48, "text", [("TEN TIPS", "10%/20%:80%x20%"), ("FOR EDITORS", "10%/55%:80%x20%")], "#1d2b64"),   # two lines on screen together
         (2.48, "live", [], "mandelbrot=s=1280x720:r=25"),
         (2.48, "still", [], "photo"),
         (2.0, "graphic", [], "graphic"),
@@ -100,8 +100,8 @@ try:
         s.add_clip(project, a, "V1", 0, dur_s=dur, with_audio=False)
         color = "#ffffff"
         boxes = []
-        for txt, geom in lines:
-            s.add_text(project, txt, 0, dur, track="V2", size=96, color=color, geometry=geom)
+        for j, (txt, geom) in enumerate(lines):
+            s.add_text(project, txt, 0, dur, track=f"V{2 + j}", size=96, color=color, geometry=geom)
             x, y, w, h = (float(v) for v in geom.replace("%", "").replace("/", " ").replace(":", " ").replace("x", " ").split())
             cw = len(txt) * 96 * 0.62 / 1280      # about where the words land inside the centred box
             boxes.append({"text": txt, "box": [round(x / 100 + (w / 100 - cw) / 2, 3), round(y / 100 + (h / 100 - 0.1) / 2, 3), round(cw, 3), 0.1]})
@@ -173,15 +173,23 @@ try:
     ok(boundary_matches, f"shot boundaries match the fixture: {[(x['start_s'], x['end_s']) for x in r['shots']]}")
     P = s.load("rb")
     texts = [c["text"]["text"] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
-    ok(sorted(texts) == sorted(["TEN TIPS", "SUBSCRIBE", "THE END"]), f"text came back as text clips: {texts}")
+    ok(sorted(texts) == sorted(["TEN TIPS", "FOR EDITORS", "SUBSCRIBE", "THE END"]), f"text came back as text clips, two lines in one shot included: {texts}")
     sizes = [c["text"]["size"] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
     ok(all(abs(z - 96) <= 24 for z in sizes), f"text size within a quarter of the original 96 px: {sizes}")
     v1 = next(tr for tr in P["tracks"] if tr["name"] == "V1")
     ok(len(v1["clips"]) == 8, "one V1 clip per shot")
+    clips = sorted(v1["clips"], key=lambda c: c["start"])
+    spans = [(round(x["start_s"] * 25), round((x["end_s"] - x["start_s"]) * 25)) for x in r["shots"]]
+    ok([(c["start"], c["dur"]) for c in clips] == spans, f"each V1 clip starts and lasts as its shot: {[(c['start'], c['dur']) for c in clips]} vs {spans}")
+    ok(r["similarity_avg"] is not None and 0 < r["similarity_avg"] <= 1, f"average similarity over measured shots: {r['similarity_avg']}")
     ok(all(x["similarity"] > 0.6 for x in r["shots"]), f"every shot looks like the reference: {[x['similarity'] for x in r['shots']]}")
     ok(all(x["similarity"] > 0.97 for x in r["shots"] if x["kind"] == "live" and not x["text"]), "footage shots are near identical")
     ok("placeholder" in next(x for x in r["shots"] if x["kind"] == "graphic")["rebuilt_as"], "graphic reported as a placeholder")
     raises(s.rebuild_video, "rb", ref, contains="exists")
+    if not real:   # a helper that fails is reported, not read as "no text"
+        s.APPLE.write_text('#!/bin/sh\necho \'{"error": "vision request failed"}\'\n')
+        errs: list = []
+        ok(s._ocr_lines(ref, errs) == [] and "vision request failed" in errs[0], f"OCR failure is kept for the report: {errs}")
     if os.environ.get("SHEET"):
         times = [round(x["start_s"] + (x["end_s"] - x["start_s"]) / 2, 2) for x in r["shots"]]
         sel = "+".join(f"eq(n\\,{round(t * 25)})" for t in times)

@@ -5226,10 +5226,13 @@ def _rgb(path: str, t: float, w: int = 0):
     return np.frombuffer(r.stdout, np.uint8).reshape(H, W, 3)
 
 
-def _ocr_lines(img_path: str) -> list[dict]:
+def _ocr_lines(img_path: str, errors: list | None = None) -> list[dict]:
+    """Text lines Apple Vision reads in an image. A failure reads as no text, and its reason goes into `errors` so the caller can report it."""
     try:
         res = _apple("ocr", img_path)
-    except Exception:  # noqa: BLE001  (no helper, or Vision failed: treat as no text)
+    except Exception as e:  # noqa: BLE001
+        if errors is not None:
+            errors.append(str(e)[:160])
         return []
     return [r for r in res if r.get("text", "").strip() and r["box"][3] > 0.015]
 
@@ -5297,14 +5300,14 @@ def rebuild_video(project: str, reference_path: str, scene_threshold: float = 0.
         mid = _rgb(src, t_mid)
         mid_png = d / f"shot{i:02d}_mid.png"
         run([exe("ffmpeg"), "-y", "-v", "error", "-ss", f"{t_mid:.3f}", "-i", src, "-frames:v", "1", str(mid_png)], 120)
-        lines = _ocr_lines(str(mid_png)) if ocr_ok else []
-        if lines and dur > 0.5:   # keep only text that is there for the whole shot
+        ocr_err: list = []
+        lines = _ocr_lines(str(mid_png), ocr_err) if ocr_ok else []
+        static = False
+        if lines:   # keep only text that is there for the whole shot, short shots included
             fa, fb = d / f"shot{i:02d}_a.png", d / f"shot{i:02d}_b.png"
             run([exe("ffmpeg"), "-y", "-v", "error", "-ss", f"{ta:.3f}", "-i", src, "-frames:v", "1", str(fa)], 120)
             run([exe("ffmpeg"), "-y", "-v", "error", "-ss", f"{tb:.3f}", "-i", src, "-frames:v", "1", str(fb)], 120)
-            static = _same_text(lines, _ocr_lines(str(fa))) and _same_text(lines, _ocr_lines(str(fb)))
-        else:
-            static = bool(lines)
+            static = _same_text(lines, _ocr_lines(str(fa), ocr_err)) and _same_text(lines, _ocr_lines(str(fb), ocr_err))
         small = _rgb(src, t_mid, 160).astype(float)
         mask = np.ones(small.shape[:2], bool)
         for ln in lines:
@@ -5320,7 +5323,6 @@ def rebuild_video(project: str, reference_path: str, scene_threshold: float = 0.
                 else "live" if moving else "still")
         entry = {"shot": i, "start_s": round(a, 3), "end_s": round(b, 3), "kind": kind, "motion": round(motion, 2), "flat": round(flat, 2), "few_colours": round(few, 2),
                  "text": [ln["text"] for ln in lines], "clips": [], "approximated": []}
-        st = frames(load(project), a)
         lift = [ln for ln in lines if static] if kind in ("live", "still") else []
         if kind in ("text", "graphic", "still"):
             if kind == "text" and flat > 0.85:
@@ -5356,16 +5358,19 @@ def rebuild_video(project: str, reference_path: str, scene_threshold: float = 0.
             if lines and not static:
                 entry["approximated"].append("text moves or changes during the shot, so it stays inside the footage")
         if kind == "text" or lift:
-            for ln in (lines if kind == "text" else lift):
+            for j, ln in enumerate(lines if kind == "text" else lift):
                 sty = _text_style(mid, ln["box"], ln["text"])
                 x, y, w, h = ln["box"]
                 pad = 0.25 * h
                 geom = f"{max(0, x - pad) * 100:.1f}%/{max(0, y - pad) * 100:.1f}%:{min(1, w + 2 * pad) * 100:.1f}%x{min(1, h + 2 * pad) * 100:.1f}%"
-                c = add_text(project, ln["text"], a, dur, track="V2", size=sty["size"], color=sty["color"], geometry=geom)["clip"]
+                # one track per line: lines on screen together overlap in time, and a track holds one clip at a time
+                c = add_text(project, ln["text"], a, dur, track=f"V{2 + j}", size=sty["size"], color=sty["color"], geometry=geom)["clip"]
                 entry["clips"].append(c)
             entry["approximated"].append("font family and weight are guessed (Helvetica Neue, bold)")
         if not ocr_ok:
             entry["approximated"].append("no apple-vision helper: text was not read")
+        elif ocr_err:
+            entry["approximated"].append(f"apple-vision could not read text ({ocr_err[0]}), so any text stays inside the footage")
         report.append(entry)
     if pr["has_audio"]:
         p = load(project)
@@ -5383,7 +5388,8 @@ def rebuild_video(project: str, reference_path: str, scene_threshold: float = 0.
         res["length_diff_s"] = round(res["rebuild_s"] - res["reference_s"], 3)
         for r in report:
             r["similarity"] = _ssim(src, out, r["start_s"], r["end_s"] - r["start_s"])
-        res["similarity_avg"] = round(sum(r["similarity"] for r in report if r["similarity"] is not None) / max(1, len(report)), 3)
+        measured = [r["similarity"] for r in report if r["similarity"] is not None]
+        res["similarity_avg"] = round(sum(measured) / len(measured), 3) if measured else None
         res["render"] = out
     return res
 
