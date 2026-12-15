@@ -7,15 +7,20 @@ The measurements come from `docs/dubbing-bench/bench.py`, run once on a GitHub A
 ## What was measured
 
 - **Machine:** GitHub `macos-latest` runner: Apple M1, virtualised, 3 cores, macOS 26. PyTorch used the GPU (`mps`) for
-  translation. Whisper and both voice engines ran on the CPU. A desk Mac with more cores should be faster; this was not measured.
+  NLLB. M2M100, Whisper and both voice engines ran on the CPU (M2M100 returned empty text on `mps` in an earlier run). A
+  desk Mac with more cores should be faster; this was not measured.
 - **Clip:** 18.2 s of English speech made with Kokoro (`af_heart`) from a short cooking script. It is synthetic, so it is
   free to share. It is not a real, noisy recording.
 - **Pipeline:** English speech → English text → Hindi and Punjabi text → Hindi and Punjabi speech.
-- **Voice check:** each Hindi or Punjabi voice was transcribed back with Whisper and compared with the text it was given
-  (character error rate, lower is better). This is a rough "can a machine understand it" check, not a listening test.
-  Whisper's own Punjabi is weak, so the Punjabi number mixes the voice's errors with Whisper's.
-- **Times:** every model was downloaded during the run, so "load" includes the download. The first translation and the first
-  voice include warm-up; the second of each is closer to the steady speed.
+- **Translation settings:** NLLB was run two ways: the whole transcript at once, and sentence by sentence with
+  `no_repeat_ngram_size=3` (the settings recommended below). The voices read the sentence-by-sentence text.
+- **Voice check:** each Hindi or Punjabi voice was cut at its pauses into pieces of about 8 s, transcribed back with
+  Whisper and compared with the text it was given (character error rate, lower is better). One Whisper pass over the
+  whole voice dropped the last sentence, so the earlier run's error rates were too high. This is a rough "can a machine
+  understand it" check, not a listening test. Whisper's own Punjabi is weak, so the Punjabi number mixes the voice's errors
+  with Whisper's.
+- **Times:** every model load is its own step, timed separately from the work, and includes the download on this fresh
+  runner. The work times include each model's first-call warm-up.
 
 ## Comparison
 
@@ -23,7 +28,7 @@ The measurements come from `docs/dubbing-bench/bench.py`, run once on a GitHub A
 
 | Model | Size (download) | Licence | Login needed | Time on the 18.2 s clip | Measured quality |
 |---|---|---|---|---|---|
-| Whisper large-v3-turbo (`openai-whisper`) | about 1.5 GB | MIT | no | 18.1 s (CPU), load and download 53 s | 2.6% character errors against the script |
+| Whisper large-v3-turbo (`openai-whisper`) | about 1.5 GB | MIT | no | 12.4 s (CPU), load 57.8 s | 2.6% character errors against the script |
 | Parakeet (already in 10xeditor) | already installed | CC-BY-4.0 | no | not run | English and European languages only, no Hindi or Punjabi |
 | AI4Bharat IndicConformer 600M | not checked | not checked | **yes** (gated on Hugging Face) | not run | built for Indian languages |
 
@@ -33,8 +38,9 @@ For an English source, Parakeet is already enough; Whisper is needed when the *s
 
 | Model | Size | Licence | Login | Hindi | Punjabi |
 |---|---|---|---|---|---|
-| NLLB-200 distilled 600M | about 2.5 GB | **CC-BY-NC-4.0 (non-commercial)** | no | 27.3 s with warm-up. Readable, with errors: "lentils" became "lens", "onion" became "garlic", one phrase repeated | 10.6 s. **Fell into a loop**: "some light" repeated five times |
-| M2M100 418M | about 1.9 GB | MIT | no | 100.5 s. Readable, with errors: "lentils" became "lens", "cup" became "glass" | 103 s. **Unusable**: the output is an unrelated sentence about price lists |
+| NLLB-200 distilled 600M, whole transcript | about 2.5 GB, load 63.7 s | **CC-BY-NC-4.0 (non-commercial)** | no | 15.7 s. Readable, with errors: "lentils" became "lens", "onion" became "garlic", one phrase repeated | 6.5 s. **Fell into a loop**: "some light" repeated five times |
+| NLLB-200 600M, sentence by sentence, `no_repeat_ngram_size=3` | same | same | no | 8.8 s. No repeats, other errors: "welcome back" became "welcome, but the channel came back", "chop" became "beggar" | 5.2 s. No loop, but it dropped the tomatoes, ginger and cumin, and the last sentence lost its meaning |
+| M2M100 418M | about 1.9 GB, load 43.3 s | MIT | no | 31.2 s (CPU). Readable, with errors: "lentils" became "lens", "cup" became "glass", "onion" became "grain" | 13.5 s. **Unusable**: the output is an unrelated sentence about price lists |
 | AI4Bharat IndicTrans2 en-indic dist-200M | not checked | MIT | **yes** (gated) | not run | not run |
 | MADLAD-400 3B | 3 billion parameters, not downloaded | Apache-2.0 | no | not run | not run |
 
@@ -44,16 +50,18 @@ The full Hindi and Punjabi outputs are in the results file.
 
 | Model | Size | Licence | Login | Hindi | Punjabi |
 |---|---|---|---|---|---|
-| Kokoro 82M, voice `hf_alpha` (female) | about 0.3 GB, already installed with `--voice` | Apache-2.0 | no | 59.1 s for 21.1 s of speech (with warm-up), 1.9% errors when read back | no Punjabi voice |
-| Kokoro 82M, voice `hm_omega` (male) | same | Apache-2.0 | no | 38.7 s for 21.5 s of speech, 3.2% errors | no Punjabi voice |
-| MMS-TTS (`facebook/mms-tts-hin`, `-pan`) | about 0.15 GB each | **CC-BY-NC-4.0** | no | 14.6 s for 24.9 s of speech, 9.6% errors | 27.1 s for 30.6 s of speech, 69.7% errors (from the looping translation, and Whisper reads Punjabi poorly) |
+| Kokoro 82M, voice `hf_alpha` (female) | about 0.3 GB, already installed with `--voice`; load 3.1 s | Apache-2.0 | no | 29.6 s for 22.7 s of speech (with warm-up), 5.4% errors when read back | no Punjabi voice |
+| Kokoro 82M, voice `hm_omega` (male) | same | Apache-2.0 | no | 23.3 s for 22.9 s of speech, 7.1% errors | no Punjabi voice |
+| MMS-TTS (`facebook/mms-tts-hin`, `-pan`) | about 0.15 GB each; load 8.6 s and 6.3 s | **CC-BY-NC-4.0** | no | 12.8 s for 27.1 s of speech, 17.4% errors | 5.0 s for 16.5 s of speech, 34% errors (Whisper reads Punjabi poorly, and the text had already lost content) |
 | AI4Bharat Indic Parler-TTS | not checked | Apache-2.0 | **yes** (gated) | not run | listed as unofficial |
 
 ### What the numbers mean for a dub
 
-- The Hindi voice runs **16 to 18% longer** than the English it replaces (21.1 to 21.5 s against 18.2 s). A dub has to fit
+- The Hindi voice runs **about 25% longer** than the English it replaces (22.7 to 22.9 s against 18.2 s). A dub has to fit
   each line back into its slot, by speeding it up a little or by letting it run into the next pause.
-- On this machine, one 18 s clip took about 2 minutes once the models were downloaded, and about 6 minutes on first use.
+- On this machine, one 18 s clip took under a minute of work once the models were loaded (12 s to hear it, 9 s to
+  translate, 23 to 30 s to voice it), and about 3 minutes on first use, when Whisper and NLLB load (and download) for
+  about 2 minutes.
 - The licences differ. NLLB and MMS-TTS are non-commercial only. Anyone making reels for a client or a paying channel
   could not use them, so they cannot be the silent default.
 
@@ -64,9 +72,10 @@ Build **Hindi first, with Whisper (or Parakeet for English sources), NLLB-200 60
 1. **Hearing the speech:** Parakeet when the source is English (already installed, gives word times). Whisper turbo when
    the source is another language.
 2. **Translation:** NLLB-200 600M, run line by line (one caption line at a time, not the whole transcript), with
-   `no_repeat_ngram_size=3` against loops. It needs a clear opt-in during installation that says it is for
-   non-commercial use. M2M100 (MIT) can be the commercial fallback for Hindi only; its Hindi was close to NLLB's but four
-   times slower here.
+   `no_repeat_ngram_size=3` against loops. Measured: this stopped the Punjabi loop and the Hindi repeat, but it still makes
+   word errors, so every translated line needs review. It needs a clear opt-in during installation that says it is for
+   non-commercial use. M2M100 (MIT) can be the commercial fallback for Hindi only; its Hindi was close to NLLB's but about
+   twice as slow here (on the CPU).
 3. **Voice:** Kokoro `hf_alpha` or `hm_omega`. They were the clearest Hindi voices measured, Apache-licensed, and already
    installed with `--voice`.
 4. **Fitting:** keep each translated line inside the time of the line it replaces: speed it up by at most 15%, and if it is
@@ -74,7 +83,7 @@ Build **Hindi first, with Whisper (or Parakeet for English sources), NLLB-200 60
 5. **Music and room sound:** split the original into voice and the rest with `separate_audio` (issue #1), mute the
    original voice, and put the dub on its own audio track, so the music stays.
 6. **Punjabi:** captions only for now, always flagged for review. No measured local option gives a usable Punjabi
-   voice, and the Punjabi translation looped. Revisit when IndicTrans2 and Indic Parler-TTS can be fetched without a login,
+   voice, and the Punjabi translation either looped (whole transcript) or dropped content (line by line). Revisit when IndicTrans2 and Indic Parler-TTS can be fetched without a login,
    or when MADLAD-400 has been measured.
 
 Captions are the cheaper first step: translated captions need only steps 1 and 2 and are useful on their own.
