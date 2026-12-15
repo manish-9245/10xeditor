@@ -68,7 +68,8 @@ else:
 try:
     ff = s.exe("ffmpeg")
     mv = subprocess.run([s.exe("melt"), "-version"], capture_output=True, text=True).stdout.split()
-    if mv and mv[0] == "melt" and tuple(int(x) for x in mv[1].split(".")[:2]) < (7, 30):
+    old_mlt = sys.platform.startswith("linux") and bool(mv) and mv[0] == "melt" and tuple(int(x) for x in mv[1].split(".")[:2]) < (7, 30)
+    if old_mlt:
         # MLT 7.22 (Ubuntu 24.04) composites a transparent colour clip as opaque black through qtblend; Kdenlive's own MLT (7.42 on the Mac)
         # does not. Swap in affine on old MLT so the text-over-footage shots render as they do on the Mac.
         _bx = s.build_xml
@@ -81,8 +82,8 @@ try:
     # ---- make the reference reel
     ocr_map = {}
     parts = []
-    expect = [k for _, k, _, _ in REEL]
-    no_ink: set = set()                   # text lines this machine's MLT did not draw at all   # what each shot should read as, given what this machine's MLT actually rendered
+    expect = [k for _, k, _, _ in REEL]   # what each shot should read as; changed only for the old Linux MLT below
+    no_ink: set = set()                   # text lines the old Linux MLT did not draw at all
     for i, (dur, kind, lines, srcd) in enumerate(REEL, 1):
         project = f"reel{i}"
         s.new_project(project, 1280, 720, "25/1")
@@ -121,14 +122,19 @@ try:
         actual_frames = int(frame_probe.stdout.strip())
         ok(actual_frames == frames, f"shot {i} normalized to {frames} frames, got {actual_frames}")
         parts.append(str(normalized))
-        if kind == "live" and lines:   # some Linux MLT builds draw a text track over black instead of over the footage (no working qtblend)
-            still_part = float(abs(s._rgb(str(normalized), 0.4, 160).astype(float) - s._rgb(str(normalized), dur - 0.4, 160).astype(float)).mean()) < 1
-            if still_part:
+        if old_mlt and lines:
+            # MLT 7.22 on Linux can draw a text track's transparent background as opaque black, hiding the footage (and any text track
+            # below it). Only on that MLT: expect a live shot drawn that way to read as a text card, and skip the colour check for a
+            # line that was not drawn at all.
+            mid = s._rgb(str(normalized), dur / 2, 1280)
+            for txt, geom in lines:
+                x, y, w, h = (float(v) / 100 for v in geom.replace("%", "").replace("/", " ").replace(":", " ").replace("x", " ").split())
+                if float(mid[int(y * 720):int((y + h) * 720), int(x * 1280):int((x + w) * 1280)].max()) < 128:
+                    no_ink.add(txt)
+                    print(f"  NOTE: this MLT did not draw '{txt}' on shot {i}, so its colour is not checked")
+            if kind == "live" and float(abs(s._rgb(str(normalized), 0.4, 160).astype(float) - s._rgb(str(normalized), dur - 0.4, 160).astype(float)).mean()) < 1:
                 expect[i - 1] = "text"
-                print(f"  NOTE: this MLT rendered shot {i}'s footage as black under its text, so the shot is expected to read as a text card")
-                if float(s._rgb(str(normalized), dur / 2, 160).max()) < 60:   # and drew no text either: there is no ink to take a colour from
-                    no_ink.update(t for t, _ in lines)
-                    print(f"  NOTE: this MLT drew no text on shot {i} either, so its text colour is not checked")
+                print(f"  NOTE: this MLT drew shot {i}'s footage as black under its text, so the shot is expected to read as a text card")
     ref = str(SCRATCH / "reference.mp4")
     concat_inputs = [arg for part in parts for arg in ("-i", part)]
     concat_streams = "".join(f"[{i}:v]" for i in range(len(parts)))
