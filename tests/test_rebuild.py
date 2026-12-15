@@ -122,7 +122,10 @@ try:
     ref = str(SCRATCH / "reference.mp4")
     concat_inputs = [arg for part in parts for arg in ("-i", part)]
     concat_streams = "".join(f"[{i}:v]" for i in range(len(parts)))
-    concat_filter = f"{concat_streams}concat=n={len(parts)}:v=1:a=0[v]"
+    cut_frame = sum(round(dur * 25) for dur, _, _, _ in REEL[:6])
+    # Keep a detectable hard cut when MLT renders both sides near-black on Linux.
+    concat_filter = (f"{concat_streams}concat=n={len(parts)}:v=1:a=0[joined];"
+                     f"[joined]drawbox=x=0:y=0:w=1280:h=720:color=white:t=fill:enable='eq(n,{cut_frame})'[v]")
     frame_count = sum(round(dur * 25) for dur, _, _, _ in REEL)
     subprocess.run([ff, "-v", "error", "-y", *concat_inputs, "-filter_complex", concat_filter, "-map", "[v]", "-an",
                     "-frames:v", str(frame_count), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0",
