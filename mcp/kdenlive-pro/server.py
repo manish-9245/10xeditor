@@ -2895,29 +2895,14 @@ def apple_ask(prompt: str) -> dict:
     return _apple("ask", prompt, timeout=120)
 
 
-def _speech_levels(src: str, start_s: float, dur_s: float, hop: float = 0.1):
-    """Loudness (dB) of the speech band every `hop` seconds, and the threshold above which it counts as speech (10 dB over the noise floor)."""
-    import numpy as np
-    r = subprocess.run([exe("ffmpeg"), "-v", "error", "-ss", str(start_s), "-t", str(dur_s), "-i", src, "-vn", "-ac", "1", "-ar", "16000",
-                        "-af", "highpass=f=120,lowpass=f=4000", "-f", "s16le", "-"], capture_output=True, timeout=600)
-    a = np.frombuffer(r.stdout, np.int16).astype(float) / 32768
-    n = int(16000 * hop)
-    k = len(a) // n
-    if k == 0:
-        return np.zeros(0), 0.0
-    db = 20 * np.log10(np.sqrt((a[:k * n].reshape(k, n) ** 2).mean(axis=1)) + 1e-6)
-    floor = float(np.percentile(db, 10))
-    return db, max(floor + 10, -50.0)
-
-
 def _diarize(src: str, start_s: float = 0, dur_s: float | None = None, fps: int = 10, min_pause_s: float = 0.5) -> dict:
-    """Who is speaking when, with no key and no download: speech from the audio level, faces from Apple Vision (sampled once a second, people
-    assumed to stay roughly in their seats), and for each face the motion inside its mouth area minus the motion of the whole face (so a nod does
-    not count as talking). During speech the face whose mouth moves most is the speaker. Pauses shorter than min_pause_s never change speaker."""
+    """Who is speaking when: local Parakeet word timings mark speech; Apple Vision locates faces, then mouth motion distinguishes speakers."""
     import numpy as np
     pr = probe(src)
     if pr["kind"] != "video" or not pr.get("has_audio"):
         raise ValueError("diarize needs a video with sound")
+    if start_s < 0 or min_pause_s < 0.5:
+        raise ValueError("start_s must be non-negative and min_pause_s must be at least 0.5 seconds")
     dur = min(dur_s or pr["dur"] - start_s, pr["dur"] - start_s)
     if dur <= 0:
         raise ValueError("start_s is past the end of the clip")
@@ -2942,8 +2927,13 @@ def _diarize(src: str, start_s: float = 0, dur_s: float | None = None, fps: int 
     for i, s in enumerate(seats):
         x, y, w, h = (float(np.median([b[k] for b in s])) for k in range(4))
         spk.append({"id": f"S{i + 1}", "box": [round(x, 3), round(y, 3), round(w, 3), round(h, 3)], "center_x": round(x + w / 2, 3)})
-    db, thr = _speech_levels(src, start_s, dur)
-    talk = db > thr
+    words = transcribe(src, start_s=start_s, dur_s=dur)["words"]
+    steps = max(1, int(np.ceil(dur * 10)))
+    talk = np.zeros(steps, dtype=bool)
+    for word in words:
+        a, b = max(0.0, float(word["s"])), min(dur, float(word["e"]))
+        if b > a:
+            talk[int(a * 10):min(steps, int(np.ceil(b * 10)))] = True
     if len(spk) == 1:
         segs = [{"speaker": "S1", "start_s": round(start_s, 2), "end_s": round(start_s + dur, 2)}]
         return {"speakers": spk, "segments": segs, "confidence": 1.0, "speech_s": round(float(talk.sum()) * 0.1, 1),
@@ -3020,9 +3010,9 @@ def _diarize(src: str, start_s: float = 0, dur_s: float | None = None, fps: int 
 @mcp.tool()
 def diarize(project: str, asset: str, start_s: float = 0, dur_s: float | None = None, min_pause_s: float = 0.5) -> dict:
     """Who is speaking when in a clip with people on camera, offline and with no key: speakers = the faces in shot (S1, S2, ... left to right, with
-    their box), segments = [{speaker, start_s, end_s}] covering the clip, and a confidence 0..1. Speech comes from the sound, the speaker from which
-    face's mouth moves while there is speech. Pauses shorter than min_pause_s never switch speaker. Below 0.6, treat the answer as a guess.
-    Needs the apple-vision helper. People are assumed to stay roughly where they sit (a podcast, an interview), not walk across the frame."""
+    their box), segments = [{speaker, start_s, end_s}] covering the clip, and a confidence 0..1. Local Parakeet word timings mark speech; mouth motion
+    selects the speaker. Pauses shorter than min_pause_s never switch speaker. Below 0.6, treat the answer as a guess. Needs local voice models and the
+    apple-vision helper. People are assumed to stay roughly where they sit (a podcast, an interview), not walk across the frame."""
     p = load(project)
     if asset not in p["assets"]:
         raise ValueError(f"unknown asset {asset!r}; ingest the clip first")

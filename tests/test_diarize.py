@@ -1,8 +1,7 @@
 """Speaker detection (issue #4): diarize, smart_reframe(follow="speaker") and layout(..., "speaker_grid").
 
-Test clips are generated: faces are flat ovals with a mouth that opens and closes while that person talks, every head bobs a little (so a
-nod must not count as talking), and the sound is speech-like noise in syllables, with short pauses inside turns. The hand-labelled sheet is the
-script the clip is made from. Without a Mac a stand-in apple-vision returns the known face boxes; REAL_APPLE_VISION=/path uses the real one.
+Generated clips have mouths that move on hand-labelled turns and silent audio; a deterministic transcriber stub supplies word timings. Without a Mac
+a stand-in apple-vision returns the known face boxes; REAL_APPLE_VISION=/path uses the real one.
 Run: python tests/test_diarize.py
 """
 import json
@@ -43,26 +42,15 @@ def raises(fn, *a, contains="", **kw):
     ok(False, f"{fn.__name__} did not raise")
 
 
-def make_clip(path, n_faces, turns, dur, mouths=True, seed=1):
+def make_clip(path, n_faces, turns, dur, mouths=True):
     """turns = [(speaker index, start, end, [(pause start, pause end), ...])]. Returns the face boxes [x, y_top, w, h] in 0..1."""
-    rng = np.random.default_rng(seed)
     boxes = []
     for i in range(n_faces):
         cx = (i + 0.5) / n_faces
         boxes.append([round(cx - 0.08, 3), 0.25, 0.16, 0.4])
     yy, xx = np.mgrid[0:H, 0:W]
-    # sound first (ffmpeg reads it as the second input)
-    a = np.zeros(int(dur * SR))
-    for who, t0, t1, pauses in turns:
-        tt = np.arange(int(t0 * SR), int(t1 * SR)) / SR
-        env = (0.55 + 0.45 * np.sin(2 * np.pi * 4.2 * tt + who)) * (rng.random(len(tt)) * 0.0 + 1)
-        for p0, p1 in pauses:
-            env[(tt >= p0) & (tt < p1)] = 0
-        noise = rng.standard_normal(len(tt))
-        noise = np.convolve(noise, np.ones(6) / 6, mode="same")
-        a[int(t0 * SR):int(t0 * SR) + len(tt)] += 0.3 * env * noise
-    a += 0.002 * rng.standard_normal(len(a))
-    Path(str(path) + ".pcm").write_bytes((np.clip(a, -1, 1) * 32767).astype(np.int16).tobytes())
+    pcm = np.zeros(int(dur * SR), dtype=np.int16)
+    Path(str(path) + ".pcm").write_bytes(pcm.tobytes())
     ff = subprocess.Popen([s.exe("ffmpeg"), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
                            "-f", "s16le", "-ar", str(SR), "-ac", "1", "-i", str(path) + ".pcm", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p",
                            "-c:a", "aac", "-shortest", str(path)], stdin=subprocess.PIPE)
@@ -102,6 +90,31 @@ def use_boxes(boxes):
     if os.environ.get("REAL_APPLE_VISION"):
         return
     (SCRATCH / "boxes.json").write_text(json.dumps(boxes))
+
+
+TRANSCRIPT_TURNS = {}
+
+
+def stub_transcribe(path, script=None, start_s=0, dur_s=None):
+    clip_end = start_s + dur_s if dur_s is not None else float("inf")
+    words = []
+    for _, t0, t1, pauses in TRANSCRIPT_TURNS[Path(path).name]:
+        spans = []
+        cursor = t0
+        for p0, p1 in sorted(pauses):
+            if cursor < p0:
+                spans.append((cursor, p0))
+            cursor = max(cursor, p1)
+        if cursor < t1:
+            spans.append((cursor, t1))
+        for a, b in spans:
+            a, b = max(a, start_s), min(b, clip_end)
+            if b > a:
+                words.append({"w": "speech", "s": round(a - start_s, 2), "e": round(b - start_s, 2)})
+    return {"text": " ".join(w["w"] for w in words), "words": words}
+
+
+s.transcribe = stub_transcribe
 
 
 def per_second(turns, dur):
@@ -144,6 +157,7 @@ try:
     T2 = [(0, 0.5, 4.0, [(2.0, 2.3)]), (1, 4.6, 8.0, [(6.1, 6.45)]), (0, 8.8, 11.5, [(10.0, 10.35)]), (1, 11.9, 15.5, []), (0, 16.0, 19.5, [(17.5, 17.8)])]
     two = SCRATCH / "two.mp4"
     use_boxes(make_clip(two, 2, T2, 20))
+    TRANSCRIPT_TURNS[two.name] = T2
     s.new_project("dz", 1080, 1920, "25/1")
     a2 = s.ingest("dz", str(two))["asset"]
     d = s.diarize("dz", a2)
@@ -153,6 +167,7 @@ try:
     print("  per-second agreement with the sheet:", round(acc, 3))
     ok(acc >= 0.85, f"active speaker matches the sheet in at least 85% of seconds: {acc}")
     ok(d["confidence"] >= 0.6, f"confident on a clear clip: {d['confidence']}")
+    ok(abs(d["speech_s"] - 15.4) < 0.2, f"silent audio uses Parakeet word timings for speech duration: {d['speech_s']}")
     cuts = [g["start_s"] for g in d["segments"][1:]]
     starts = [t0 for _, t0, _, _ in T2[1:]]
     ok(all(min(abs(c - t) for t in starts) <= 0.6 for c in cuts), f"every cut is at a change of speaker: {cuts}")
@@ -180,6 +195,7 @@ try:
     one = SCRATCH / "one.mp4"
     T1 = [(0, 0.5, 5.5, [(2.0, 2.3)])]
     use_boxes(make_clip(one, 1, T1, 6))
+    TRANSCRIPT_TURNS[one.name] = T1
     a1 = s.ingest("dz", str(one))["asset"]
     d1 = s.diarize("dz", a1)
     ok(len(d1["speakers"]) == 1 and len(d1["segments"]) == 1 and d1["confidence"] == 1.0, f"one speaker is a no-op: {d1}")
@@ -190,6 +206,7 @@ try:
     T3 = [(0, 0.4, 3.6, [(1.8, 2.1)]), (2, 4.2, 7.5, []), (1, 8.1, 11.4, [(9.5, 9.8)]), (0, 12.0, 14.6, []), (2, 15.2, 17.8, []), (1, 18.3, 21.5, [])]
     three = SCRATCH / "three.mp4"
     use_boxes(make_clip(three, 3, T3, 22))
+    TRANSCRIPT_TURNS[three.name] = T3
     a3 = s.ingest("dz", str(three))["asset"]
     d3 = s.diarize("dz", a3)
     acc3 = accuracy(d3, T3, 22)
@@ -199,6 +216,7 @@ try:
     # ---- sound but no mouth moves: low confidence, falls back and says so
     still = SCRATCH / "still.mp4"
     use_boxes(make_clip(still, 2, T2[:3], 12, mouths=False))
+    TRANSCRIPT_TURNS[still.name] = T2[:3]
     rs = s.smart_reframe(still, in_s=0, dur_s=12, follow="speaker")
     ok(rs["reframe"]["follow"] == "subject" and "under 0.6" in rs["reframe"]["why"], f"low confidence falls back: {rs['reframe']}")
     ag = s.ingest("dz", str(still))["asset"]
@@ -209,6 +227,7 @@ try:
     raises(s.diarize, "dz", "nope", contains="unknown asset")
     raises(s.layout, "dz", [a1, a2], "speaker_grid", contains="one asset")
     raises(s.smart_reframe, str(two), follow="mouth", contains="follow must be")
+    raises(s.diarize, "dz", a2, min_pause_s=0.3, contains="at least 0.5 seconds")
     img = SCRATCH / "i.png"
     subprocess.run([s.exe("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=64x64", "-frames:v", "1", str(img)], check=True)
     ai = s.ingest("dz", str(img))["asset"]
