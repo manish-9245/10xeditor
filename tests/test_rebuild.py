@@ -148,8 +148,9 @@ try:
     boundary_matches = all(abs(sh["start_s"] - bounds[i]) <= 0.08 and abs(sh["end_s"] - bounds[i + 1]) <= 0.08
                            for i, sh in enumerate(r["shots"]))
     if not boundary_matches:
+        print("detected boundaries:", [(x["start_s"], x["end_s"]) for x in r["shots"]])
         scores = subprocess.run([ff, "-hide_banner", "-i", ref, "-vf",
-                                 "select='gte(scene,0)*between(t,14.8,15.1)+gte(scene,0)*between(t,17.3,17.6)',metadata=print:file=-",
+                                 "scdet=threshold=0,select='between(t,14.8,15.1)',metadata=print:file=-",
                                  "-an", "-f", "null", "-"], capture_output=True, text=True, check=True)
         print("scene scores near the fixture's failing boundaries:\n" + scores.stdout + scores.stderr)
     ok(r["shot_count"] == 8, f"8 shots found, got {r['shot_count']}")
