@@ -25,7 +25,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 run()  { if [ "$DRY" = 1 ]; then printf "  ${D}[dry-run] %s${N}\n" "$*"; else "$@"; fi; }
 ask()  { # ask "question" -> 0 yes / 1 no. --yes answers yes; no terminal answers no.
   [ "$YES" = 1 ] && return 0
-  if [ -r /dev/tty ] && [ -w /dev/tty ]; then printf "  ${B}?${N} %s [y/N] " "$1" >/dev/tty; read -r ans </dev/tty || ans=n; case "$ans" in y|Y|yes) return 0;; esac; fi
+  if { : </dev/tty; } 2>/dev/null; then printf "  ${B}?${N} %s [y/N] " "$1" >/dev/tty; read -r ans </dev/tty || ans=n; case "$ans" in y|Y|yes) return 0;; esac; fi
   return 1; }
 
 cat <<'EOF'
@@ -84,35 +84,68 @@ step "Fetching the kit"
 KIT="$TENX_HOME/kit"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
 run mkdir -p "$TENX_HOME"
+if [ -L "$KIT" ] || { [ -e "$KIT" ] && [ ! -d "$KIT" ]; }; then run rm -f "$KIT"; fi
 if [ -n "$HERE" ] && [ -f "$HERE/mcp/kdenlive-pro/server.py" ]; then
   ok "using local checkout $HERE"
-  run rm -rf "$KIT"; run mkdir -p "$KIT"
-  run rsync -a --exclude .git --exclude site --exclude '*.tar.gz' "$HERE/" "$KIT/"
+  RS=(-a --delete --exclude .git --exclude site --exclude '*.tar.gz' --exclude '__pycache__' --exclude .venv)
+  if [ -d "$KIT" ]; then
+    if ! RSYNC_DIFF="$(rsync "${RS[@]}" --dry-run --itemize-changes "$HERE/" "$KIT/")"; then
+      bad "could not compare local kit; refusing to skip synchronization"; exit 1
+    fi
+  else RSYNC_DIFF="new kit"; fi
+  if [ -z "$RSYNC_DIFF" ]; then KIT_STATE="already installed, unchanged"
+  else run mkdir -p "$KIT"; run rsync "${RS[@]}" "$HERE/" "$KIT/"; KIT_STATE="copied"; fi
 else
-  TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-  run curl -fsSL "$SITE/10xeditor-kit.tar.gz" -o "$TMP/kit.tgz"
+  WANT=""
   if [ "$DRY" != 1 ]; then
-    WANT="$(curl -fsSL "$SITE/kit.sha256" | awk '{print $1}')"; GOT="$(shasum -a 256 "$TMP/kit.tgz" | awk '{print $1}')"
-    [ -n "$WANT" ] && [ "$WANT" = "$GOT" ] || { bad "checksum mismatch, refusing to install"; exit 1; }
-    ok "checksum verified"
+    if ! WANT="$(curl -fsSL "$SITE/kit.sha256" | awk '{print $1}')"; then
+      bad "could not fetch kit checksum"; exit 1
+    fi
+    [ -n "$WANT" ] || { bad "kit checksum response was empty"; exit 1; }
   fi
-  run rm -rf "$KIT"; run mkdir -p "$KIT"; run tar -xzf "$TMP/kit.tgz" -C "$KIT"
+  KIT_VALID=1
+  for f in requirements.txt bin/10x mcp/kdenlive-pro/server.py mcp/garageband-pro/server.py \
+           skills/kdenlive-pro/SKILL.md skills/garageband-pro/SKILL.md; do
+    [ -s "$KIT/$f" ] || KIT_VALID=0
+  done
+  [ -x "$KIT/bin/10x" ] || KIT_VALID=0
+  if [ "$DRY" != 1 ] && [ "$KIT_VALID" = 1 ] && [ -f "$KIT/.kit.sha256" ] \
+     && [ "$(cat "$KIT/.kit.sha256")" = "$WANT" ]; then KIT_STATE="already installed, unchanged"
+  else
+    TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+    run curl -fsSL "$SITE/10xeditor-kit.tar.gz" -o "$TMP/kit.tgz"
+    if [ "$DRY" != 1 ]; then
+      GOT="$(shasum -a 256 "$TMP/kit.tgz" | awk '{print $1}')"
+      [ -n "$WANT" ] && [ "$WANT" = "$GOT" ] || { bad "checksum mismatch, refusing to install"; exit 1; }
+      ok "checksum verified"
+    fi
+    run rm -rf "$KIT"; run mkdir -p "$KIT"; run tar -xzf "$TMP/kit.tgz" -C "$KIT"
+    [ "$DRY" = 1 ] || echo "$WANT" > "$KIT/.kit.sha256"
+    KIT_STATE="downloaded"
+  fi
 fi
-ok "kit at $KIT"
+ok "kit at $KIT ($KIT_STATE)"
 
 # ------------------------------------------------------------------ 5. python env
 step "Setting up the Python environment"
 VENV="$TENX_HOME/venv"
-if [ ! -x "$VENV/bin/python" ]; then run "$PY" -m venv "$VENV"; fi
-run "$VENV/bin/python" -m pip install -q --upgrade pip
-run "$VENV/bin/python" -m pip install -q -r "$KIT/requirements.txt"
-ok "mcp · numpy · yt-dlp installed in $VENV"
+REQ_SHA="$(shasum -a 256 "$KIT/requirements.txt" 2>/dev/null | awk '{print $1}' || true)"   # no kit yet in a dry run on a fresh machine
+if [ -x "$VENV/bin/python" ] && [ -n "$REQ_SHA" ] && [ "$(cat "$VENV/.10x-requirements.sha256" 2>/dev/null)" = "$REQ_SHA" ] \
+   && "$VENV/bin/python" -c "import mcp, numpy, yt_dlp, gdown, youtube_transcript_api" 2>/dev/null; then
+  ok "mcp · numpy · yt-dlp · gdown · youtube-transcript-api already installed in $VENV"
+else
+  if [ ! -x "$VENV/bin/python" ]; then run "$PY" -m venv "$VENV"; fi
+  run "$VENV/bin/python" -m pip install -q --upgrade pip
+  run "$VENV/bin/python" -m pip install -q -r "$KIT/requirements.txt"
+  if [ "$DRY" = 1 ]; then ok "would install mcp · numpy · yt-dlp · gdown · youtube-transcript-api in $VENV"
+  else echo "$REQ_SHA" > "$VENV/.10x-requirements.sha256"; ok "mcp · numpy · yt-dlp · gdown · youtube-transcript-api installed in $VENV"; fi
+fi
 
 # ------------------------------------------------------------------ 6. soundfont
 step "Instrument sounds for the music studio"
 SF2="$TENX_HOME/soundfonts/GeneralUser-GS.sf2"
 if [ -s "$SF2" ]; then ok "GeneralUser GS soundfont already there"
-else run mkdir -p "$TENX_HOME/soundfonts"; if [ -t 1 ]; then run curl -fL --progress-bar "$SF2_URL" -o "$SF2"; else run curl -fsSL "$SF2_URL" -o "$SF2"; fi; ok "downloaded GeneralUser GS (32 MB, free license)"; fi
+else run mkdir -p "$TENX_HOME/soundfonts"; if [ -t 1 ]; then run curl -fL --progress-bar "$SF2_URL" -o "$SF2"; else run curl -fsSL "$SF2_URL" -o "$SF2"; fi; [ "$DRY" = 1 ] || ok "downloaded GeneralUser GS (32 MB, free license)"; fi
 
 # ------------------------------------------------------------------ 6b. EffectCraft (motion graphics engine)
 step "EffectCraft: After-Effects-style motion graphics (third party, Apache-2.0 / MIT)"
@@ -152,10 +185,13 @@ fi
 step "Teaching Claude (skills + MCP servers)"
 if [ -n "$CLAUDE" ]; then
   SK="$HOME/.claude/skills"; run mkdir -p "$SK"
-  for d in "$KIT"/skills/*/; do
+  SKSRC="$KIT/skills"; [ -d "$SKSRC" ] || SKSRC="${HERE:-}/skills"
+  for d in "$SKSRC"/*/; do
+    [ -d "$d" ] || continue
     n="$(basename "$d")"
-    if [ -d "$SK/$n" ] && ! diff -rq "$d" "$SK/$n" >/dev/null 2>&1; then run mkdir -p "$SK/.10x-backup"; run mv "$SK/$n" "$SK/.10x-backup/$n-$(date +%s)"; warn "backed up your existing $n skill"; fi
-    [ -d "$SK/$n" ] || run cp -R "$d" "$SK/$n"
+    if [ -d "$SK/$n" ] && diff -rq "$d" "$SK/$n" >/dev/null 2>&1; then ok "skill  $n (already installed)"; continue; fi
+    if [ -d "$SK/$n" ]; then run mkdir -p "$SK/.10x-backup"; run mv "$SK/$n" "$SK/.10x-backup/$n-$(date +%s)"; warn "backed up your existing $n skill"; fi
+    run cp -R "$d" "$SK/$n"
     ok "skill  $n"
   done
   reg() { # reg name script [env...]
@@ -173,11 +209,16 @@ if [ -n "$CLAUDE" ]; then
   reg kdenlive-pro "$KIT/mcp/kdenlive-pro/server.py" ${KENV[@]+"${KENV[@]}"}
   reg garageband-pro "$KIT/mcp/garageband-pro/server.py" -e "GBPRO_SOUNDFONT=$SF2" -e "TENX_HOME=$TENX_HOME"
   if [ -x "$EC_BIN" ]; then
-    if true; then   # always refresh: the allowed folders may have changed
+    run mkdir -p "$HOME/EffectCraftProjects" "$HOME/KdenliveProjects"
+    ECROOTS=(); for d in Downloads Movies Pictures KdenliveProjects; do [ -d "$HOME/$d" ] && ECROOTS+=(--automation-read-root "$HOME/$d"); done
+    ECARGS=(mcp --autosave ${ECROOTS[@]+"${ECROOTS[@]}"} --automation-write-root "$HOME/EffectCraftProjects")
+    ECSTAMP="$EC_BIN ${ECARGS[*]}"
+    if [ "$(cat "$EC_DIR/.mcp-registered" 2>/dev/null)" = "$ECSTAMP" ] && "$CLAUDE" mcp get effectcraft 2>/dev/null | grep -q "$EC_BIN"; then
+      ok "mcp    effectcraft (already registered)"
+    else   # the command or the allowed folders changed: register again
       "$CLAUDE" mcp get effectcraft >/dev/null 2>&1 && run "$CLAUDE" mcp remove effectcraft -s user >/dev/null 2>&1 || true
-      run mkdir -p "$HOME/EffectCraftProjects" "$HOME/KdenliveProjects"
-      ECROOTS=(); for d in Downloads Movies Pictures KdenliveProjects; do [ -d "$HOME/$d" ] && ECROOTS+=(--automation-read-root "$HOME/$d"); done
-      run "$CLAUDE" mcp add effectcraft -s user -- "$EC_BIN" mcp --autosave ${ECROOTS[@]+"${ECROOTS[@]}"} --automation-write-root "$HOME/EffectCraftProjects" >/dev/null
+      run "$CLAUDE" mcp add effectcraft -s user -- "$EC_BIN" "${ECARGS[@]}" >/dev/null
+      [ "$DRY" = 1 ] || echo "$ECSTAMP" > "$EC_DIR/.mcp-registered"
       ok "mcp    effectcraft (reads Downloads/Movies/Pictures/KdenliveProjects, writes ~/EffectCraftProjects)"
     fi
   fi
@@ -194,15 +235,20 @@ if [ "$ANIM" = 1 ]; then
   step "Animation skill pack (third party: artemnovitckii/claude-animation-skills)"
   AD="$HOME/claude-animation-skills"
   [ -d "$AD" ] || run git clone --depth 1 https://github.com/artemnovitckii/claude-animation-skills "$AD"
-  if [ "$DRY" != 1 ] && [ -d "$AD" ]; then
-    ( cd "$AD" && PATH="$(dirname "$PY"):$PATH" ./install.sh $([ "$VOICE" = 1 ] && echo --voice) ) && ok "animation skills ready" || warn "their installer reported a problem, see output above"
+  if [ -f "$AD/.10x-installed" ] && { [ "$VOICE" != 1 ] || [ -f "$AD/kit/models/kokoro-v1.0.onnx" ]; }; then ok "animation skills already installed"
+  elif [ "$DRY" != 1 ] && [ -d "$AD" ]; then
+    FFD="$(mktemp -d)"   # their installer looks for ffmpeg on PATH; Kdenlive's own copy is enough
+    if ! have ffmpeg && [ -n "$KD_APP" ]; then for b in ffmpeg ffprobe; do [ -x "$KD_APP/$b" ] && ln -sf "$KD_APP/$b" "$FFD/$b"; done; fi
+    ( cd "$AD" && PATH="$FFD:$(dirname "$PY"):$PATH" ./install.sh $([ "$VOICE" = 1 ] && echo --voice) ) && { touch "$AD/.10x-installed"; ok "animation skills ready"; } || warn "their installer reported a problem, see output above"
+    rm -rf "$FFD"
   fi
 fi
 if [ "$ANIM" = 1 ]; then
   step "rea-video: shot-by-shot video breakdown (third party: JuneYaooo/rea-video)"
   RD="$HOME/rea-video"
   [ -d "$RD" ] || run git clone --depth 1 https://github.com/JuneYaooo/rea-video "$RD"
-  if [ "$DRY" != 1 ] && [ -d "$RD" ]; then ( cd "$RD" && PYTHON_BIN="$PY" bash scripts/install_skill.sh ) >/dev/null 2>&1 && ok "rea-video ready" || warn "rea-video install failed; the editor works without it"; fi
+  if [ -f "$RD/.10x-installed" ]; then ok "rea-video already installed"
+  elif [ "$DRY" != 1 ] && [ -d "$RD" ]; then ( cd "$RD" && PYTHON_BIN="$PY" bash scripts/install_skill.sh ) >/dev/null 2>&1 && { touch "$RD/.10x-installed"; ok "rea-video ready"; } || warn "rea-video install failed; the editor works without it"; fi
 fi
 
 if [ "$JUDGE" = 1 ]; then
@@ -259,9 +305,14 @@ fi
 
 # ------------------------------------------------------------------ 9. the 10x command
 step "Installing the 10x command"
-run mkdir -p "$TENX_HOME/bin" "$HOME/.local/bin"
-run cp "$KIT/bin/10x" "$TENX_HOME/bin/10x"; run chmod +x "$TENX_HOME/bin/10x"
-run ln -sf "$TENX_HOME/bin/10x" "$HOME/.local/bin/10x"
+if cmp -s "$KIT/bin/10x" "$TENX_HOME/bin/10x" && [ -x "$TENX_HOME/bin/10x" ] \
+   && [ -L "$HOME/.local/bin/10x" ] && [ "$(readlink "$HOME/.local/bin/10x" 2>/dev/null)" = "$TENX_HOME/bin/10x" ] \
+   && [ -x "$HOME/.local/bin/10x" ]; then ok "10x command already installed"
+else
+  run mkdir -p "$TENX_HOME/bin" "$HOME/.local/bin"
+  run cp "$KIT/bin/10x" "$TENX_HOME/bin/10x"; run chmod +x "$TENX_HOME/bin/10x"
+  run ln -sf "$TENX_HOME/bin/10x" "$HOME/.local/bin/10x"
+fi
 case ":$PATH:" in *":$HOME/.local/bin:"*) ok "10x on your PATH";; *) warn "add this to your shell profile:  export PATH=\"\$HOME/.local/bin:\$PATH\"";; esac
 
 # ------------------------------------------------------------------ 10. verify
