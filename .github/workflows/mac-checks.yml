@@ -165,7 +165,7 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
-        with: {ref: fix/14-dubbing-design, path: app}
+        with: {ref: main, path: app}
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: brew install ffmpeg >/dev/null 2>&1; python -m venv v && v/bin/pip install -q -r app/docs/dubbing-bench/requirements.txt
