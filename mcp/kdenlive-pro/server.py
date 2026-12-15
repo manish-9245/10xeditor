@@ -449,7 +449,7 @@ function rnd(i,k){var x=Math.sin(i*12.9898+k*78.233)*43758.5453;return x-Math.fl
 _EC_TITLES = {
     "typewriter": ('characters typed one by one in a monospace face, with a blinking cursor', 'quotes, notes, code, a date or place stamp, anything that should read as written live', r"""
 var l=fit(tx(TXT,Math.round(SZ*0.62),COL,"Menlo-Bold",ParagraphJustification.LEFT_JUSTIFY),W*0.86);var w=wd(l),h=ht(l),x0=CX-w/2;pos(l).setValue([x0,CY+h*0.35]);
-var p=doc(l),d=p.value,N=TXT.length,TT=Math.min(DUR*0.55,0.055*N+0.15);
+var p=doc(l),d=p.value,N=Math.max(1,TXT.length),TT=Math.min(DUR*0.55,0.055*N+0.15);
 for(var i=0;i<=N;i++){d.text=TXT.substr(0,i);p.setValueAtTime(TT*i/N,d);}
 var cw=w/Math.max(1,N),cu=box("cursor",COL,Math.max(3,h*0.1),h*1.05,x0,CY);var cp=pos(cu);
 for(i=0;i<=N;i++)cp.setValueAtTime(TT*i/N,[x0+cw*i+cw*0.15,CY]);
@@ -639,16 +639,22 @@ def _ec_font(font: str) -> str:
     return {"Helvetica Neue": "HelveticaNeue-Bold", "Helvetica": "Helvetica-Bold", "Arial": "Arial-BoldMT"}.get(font, font if "-" in font else font.replace(" ", "") + "-Bold")
 
 
-def _ec_title(project, text, start_s, dur_s, style, subtitle, color, accent, font):
+def _ec_title(project, text, start_s, dur_s, style, subtitle, color, accent, font, track="V3"):
+    if not (text or "").strip():
+        raise ValueError("text is empty: give the words to show")
+    if float(dur_s) <= 0:
+        raise ValueError("dur_s must be > 0")
+    if not re.fullmatch(r"V\d+", track or ""):
+        raise ValueError("track must be a video track like V3")
     for v, n in ((color, "color"), (accent, "accent")):
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", v or ""):
             raise ValueError(f"{n} must be a hex colour like #ffcc00")
     if style == "count_up" and not re.search(r"\d", text):
         raise ValueError("count_up needs a number in the text, e.g. '1,250 subscribers'")
-    du = max(1.0, float(dur_s))
+    du = float(dur_s)   # the caller's length, so it never runs into the next clip
     aid, f = _ec_render(project, _EC_TITLE_LIB + _EC_TITLES[style][2], {"text": text, "sub": subtitle, "color": color, "accent": accent, "font": _ec_font(font)},
                         du, name="title_" + style)
-    return {"clips": [_ec_place(project, aid, start_s, du)], "style": style, "file": str(f)}
+    return {"clips": [_ec_place(project, aid, start_s, du, base=int(track[1:]))], "style": style, "file": str(f)}
 
 
 @mcp.tool()
@@ -659,9 +665,10 @@ def add_title(project: str, text: str, start_s: float, dur_s: float, style: str 
     Kdenlive. EffectCraft styles (rendered with transparency, need EffectCraft): typewriter | slide_up_mask | split_reveal | scale_blur_in | tracking_expand
     | bounce_pop | drop_in | underline_draw | boxed_wipe | neon_flicker | glitch_title | stamp | side_bar | word_cascade | circle_badge | cinematic_bars
     | flip_3d | count_up (text must hold a number) | outline_fill | highlight_marker. Each has a preview at docs/previews/title_<style>.png and a
-    use-when note in the skill. color = text colour, accent = bar/card colour (hex #rrggbb). Returns the clip ids."""
+    use-when note in the skill. color = text colour, accent = bar/card colour (hex #rrggbb). track = the lowest track to use (the first free one from
+    there up). EffectCraft styles always animate in and out (that is the style), so animate_in only applies to the four editable styles. Returns the clip ids."""
     if style in _EC_TITLES:
-        return _ec_title(project, text, start_s, dur_s, style, subtitle, color, accent, font)
+        return _ec_title(project, text, start_s, dur_s, style, subtitle, color, accent, font, track)
     p = load(project)
     W, H = p["width"], p["height"]
     ac = "0x" + accent.lstrip("#") + "ff"
@@ -2676,7 +2683,7 @@ var L=comp.layers.add(app.project.importFile(new ImportOptions(new File(P.win)))
 var T=L.property("Transform"),pos=T.property("Position"),sc=T.property("Scale"),rot=T.property("Rotation");
 var B=pos.value,M=DUR/2,N=Math.max(6,Math.round(DUR*FPS)),K=P.intensity,ST=P.style;
 // styles that move the picture off its frame get a blurred, enlarged copy underneath, so the gaps show picture instead of black bars
-if(ST.indexOf("whip")==0||",spin,shake,roll,twirl,swing,flip_3d,pull_back,".indexOf(","+ST+",")>=0){var fl=comp.layers.add(L.source);fl.name="fill";fl.moveAfter(L);fl.property("Transform").property("Scale").setValue([160,160]);
+if(ST.indexOf("whip")==0||",spin,shake,roll,twirl,swing,flip_3d,pull_back,stretch,".indexOf(","+ST+",")>=0){var fl=comp.layers.add(L.source);fl.name="fill";fl.moveAfter(L);fl.property("Transform").property("Scale").setValue([160,160]);
   ecFx(fl,"ADBE Gaussian Blur 2").property(1).setValue(90);}
 function a(t){var u=t<M?t/M:(DUR-t)/M;return Math.pow(Math.max(0,Math.min(1,u)),2.2);}   // 0 -> 1 on the cut -> 0
 function sg(t){return t<M?-1:1;}

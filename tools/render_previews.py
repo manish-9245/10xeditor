@@ -47,7 +47,10 @@ def ff(*a):
 
 
 def plate(i: int, dur: float) -> Path:
-    p = work / f"plate{i}.mp4"
+    """Background clip i (0 or 1) of dur seconds, made once and reused by every preview."""
+    p = work / f"plate{i}_{dur:g}.mp4"
+    if p.is_file():
+        return p
     if args.plates:
         ff("-loop", 1, "-i", args.plates[i], "-t", dur, "-vf",
            f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},zoompan=z='1+0.06*on/{int(dur * FPS)}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={FPS}",
@@ -119,20 +122,28 @@ if args.kind in ("titles", "all"):
     jobs += [("titles", st, title_preview) for st in s.TITLE_STYLES]
 if args.kind in ("transitions", "all"):
     jobs += [("transitions", st, transition_preview) for st in s._EC_TRANS]
-for kind, st, fn in jobs:
-    if only and st not in only:
-        continue
-    try:
-        done[kind].append(fn(st))
-        print(f"ok   {kind[:-1]:10s} {st}", flush=True)
-    except Exception as e:  # noqa: BLE001
-        failed[st] = str(e)[-300:]
-        print(f"FAIL {kind[:-1]:10s} {st}: {str(e)[-300:]}", flush=True)
-        traceback.print_exc()
-for kind, files in done.items():
-    if files and not only:
-        sheet(files, out / f"contact_sheet_{kind}.jpg")
-print("RESULT " + json.dumps({"titles": len(done["titles"]), "transitions": len(done["transitions"]), "failed": failed}))
-if not args.keep:
+unknown = sorted(only - {st for _, st, _ in jobs})
+if unknown:
     shutil.rmtree(work, ignore_errors=True)
+    sys.exit(f"unknown style for --kind {args.kind}: {', '.join(unknown)}")
+try:
+    for kind, st, fn in jobs:
+        if only and st not in only:
+            continue
+        try:
+            done[kind].append(fn(st))
+            print(f"ok   {kind[:-1]:10s} {st}", flush=True)
+        except Exception as e:  # noqa: BLE001
+            failed[f"{kind[:-1]} {st}"] = str(e)[-300:]   # flip_3d is both a title and a transition
+            print(f"FAIL {kind[:-1]:10s} {st}: {str(e)[-300:]}", flush=True)
+            traceback.print_exc()
+    for kind, files in done.items():
+        if files and not only:
+            sheet(files, out / f"contact_sheet_{kind}.jpg")
+finally:
+    if args.keep:
+        print("scratch kept in", work)
+    else:
+        shutil.rmtree(work, ignore_errors=True)
+print("RESULT " + json.dumps({"titles": len(done["titles"]), "transitions": len(done["transitions"]), "failed": failed}))
 sys.exit(1 if failed else 0)
