@@ -3018,6 +3018,8 @@ def _speech_levels(src: str, start_s: float, dur_s: float, hop: float = 0.1):
     import numpy as np
     r = subprocess.run([exe("ffmpeg"), "-v", "error", "-ss", str(start_s), "-t", str(dur_s), "-i", src, "-vn", "-ac", "1", "-ar", "16000",
                         "-af", "highpass=f=120,lowpass=f=4000", "-f", "s16le", "-"], capture_output=True, timeout=600)
+    if r.returncode:
+        raise RuntimeError(f"could not read the sound of {Path(src).name}: {r.stderr.decode(errors='replace').strip()[-300:] or 'ffmpeg failed'}")
     a = np.frombuffer(r.stdout, np.int16).astype(float) / 32768
     n = int(16000 * hop)
     k = len(a) // n
@@ -3040,7 +3042,7 @@ def _diarize(src: str, start_s: float = 0, dur_s: float | None = None, fps: int 
     if dur <= 0:
         raise ValueError("start_s is past the end of the clip")
     # faces: one sample a second, clustered by horizontal position into seats
-    times = [round(start_s + min(i + 0.5, dur / 2), 2) for i in range(max(1, int(dur)))]   # a clip under a second is sampled in its middle
+    times = [round(start_s + (i + 0.5 if dur >= 1 else dur / 2), 2) for i in range(max(1, int(dur)))]   # a clip under a second is sampled in its middle
     res = _apple("analyze", *_frames_at(src, times))
     boxes = [b for r in res for b in (r.get("faces") or [])]
     if not boxes:

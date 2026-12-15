@@ -209,7 +209,18 @@ try:
     ok(abs(ro["dur_s"] - s.probe(ro["file"])["dur"]) < 0.01, "dur_s is the length of the file made")
     rl = s.smart_reframe(str(two), in_s=0, dur_s=20, width=1280, height=720, follow="speaker")
     ok(Path(rl["file"]).exists(), "an output the same shape as the source does not divide by zero")
+    seen_times: list = []
+    _fa = s._frames_at
+    s._frames_at = lambda src, times, *k, **kw: (seen_times.extend(times), _fa(src, times, *k, **kw))[1]
     dn = s.diarize("dz", a2, start_s=1, dur_s=7.37)
+    s._frames_at = _fa
+    ok(len(seen_times) >= 7 and max(seen_times) > 7, f"faces are sampled across the whole range, not bunched at its middle: {seen_times}")
+    ok(dn["segments"], "a 7.37 s range with two people talking gives segments")
+    try:
+        s._speech_levels(str(SCRATCH / "no-such-file.mp4"), 0, 2)
+        ok(False, "an unreadable file raises instead of reading as silence")
+    except RuntimeError as e:
+        ok("could not read the sound" in str(e), f"an unreadable file raises instead of reading as silence: {e}")
     ok(all(1 - 1e-6 <= g["start_s"] <= g["end_s"] <= 8.37 + 1e-6 for g in dn["segments"]), f"segments stay inside the range asked for: {dn['segments']}")
     TRANSCRIPT_TURNS["tiny.mp4"] = [(0, 0, 0.3, [])]
     tiny = SCRATCH / "tiny.mp4"
