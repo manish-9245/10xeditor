@@ -29,6 +29,23 @@ def cc0(query, n=12):
     return res[:n]
 
 
+PINNED = {"hand": ["File:Cosplayer of Ai Asato giving heart hand gesture 20200823a.jpg",
+                   "File:Alia Han as Tokai Teio standing and giving heart hand gesture, right side 20220716c.jpg"],
+          "face": ["File:Dr Prash Ladva.jpg", "File:Cosplayer of Ai Asato giving heart hand gesture 20200823a.jpg"]}
+
+
+def by_title(title):
+    q = urllib.parse.urlencode({"action": "query", "titles": title, "prop": "imageinfo", "iiprop": "url|extmetadata|size", "iiurlwidth": 1280, "format": "json"})
+    try:
+        pg = next(iter(json.loads(get("https://commons.wikimedia.org/w/api.php?" + q))["query"]["pages"].values()))
+        ii = pg["imageinfo"][0]
+    except Exception as e:  # noqa: BLE001
+        print("lookup failed", title, str(e)[:120])
+        return []
+    lic = ii["extmetadata"].get("LicenseShortName", {}).get("value", "").strip()
+    return [{"title": title, "page": ii["descriptionurl"], "thumb": ii["thumburl"], "license": lic}] if lic.upper() in ("CC0", "PUBLIC DOMAIN") else []
+
+
 def clip(img, dst, motion):
     vf = {"pan": "scale=1600:-2,crop=1280:720:x='(in_w-1280)*t/4':y='(in_h-720)/2'",
           "zoom": "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,zoompan=z='1+0.15*on/100':d=1:s=1280x720:fps=25"}[motion]
@@ -44,8 +61,13 @@ def track(video, kind):
 result = {}
 for kind, queries in (("hand", ["open hand palm", "hand gesture", "waving hand", "raised hand"]), ("face", ["portrait face", "headshot portrait"])):
     seen, best = set(), None
-    for q in queries:
-        for c in cc0(q):
+    for q in [None] + queries:      # known CC0 files first: Commons search is sometimes empty or rate-limited on CI
+        try:
+            cands = [x for t in PINNED[kind] for x in by_title(t)] if q is None else cc0(q)
+        except Exception as e:  # noqa: BLE001
+            print(kind, "search failed", q, str(e)[:120])
+            continue
+        for c in cands:
             if c["title"] in seen:
                 continue
             seen.add(c["title"])
@@ -100,7 +122,8 @@ sys.path.insert(0, str(repo / "mcp" / "kdenlive-pro"))
 import server as s  # noqa: E402
 
 for kind in ("face", "hand"):
-    if not result.get(kind):
+    if not result.get(kind) or result[kind]["coverage"] < 0.5:
+        print("no usable", kind, "clip, caption not run")
         continue
     name = f"cap_{kind}"
     s.new_project(name, 1280, 720, "25/1")
@@ -113,4 +136,4 @@ for kind in ("face", "hand"):
     result[kind]["caption"] = cap
     result[kind]["strip"] = str(strip)
 print("RESULT " + json.dumps(result))
-# 195424
+# 184501
