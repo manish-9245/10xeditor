@@ -237,7 +237,7 @@ def build_xml(p: dict, render: bool = False) -> str:
             cur = c["start"] + c["dur"]
         tl.append("  </playlist>\n")
         tl.append(f'  <playlist id="pl{ti}b">' + ('<property name="kdenlive:audio_track">1</property></playlist>\n' if aud else "</playlist>\n"))
-        hide = "video" if aud else "audio"
+        hide = "both" if t.get("hidden") else "video" if aud else "audio"   # hidden: kept on the timeline but not shown or heard
         tl.append(f'  <tractor id="tr{ti}" in="0" out="{dur - 1}">\n    <property name="kdenlive:track_name">{t["name"]}</property>\n'
                   + ('    <property name="kdenlive:audio_track">1</property>\n' if aud else "")
                   + '    <property name="kdenlive:trackheight">67</property>\n    <property name="kdenlive:timeline_active">1</property>\n'
@@ -324,7 +324,7 @@ def project_info(project: str) -> dict:
     """Show assets, tracks and clips (times in seconds)."""
     p = load(project)
     return {"size": f"{p['width']}x{p['height']}", "fps": p["fps"], "target_lufs": p["target_lufs"], "assets": p["assets"],
-            "tracks": [{"track": t["name"], "clips": [{"id": c["id"], "asset": c.get("asset") or "text", "start_s": secs(p, c["start"]),
+            "tracks": [{"track": t["name"], **({"hidden": True} if t.get("hidden") else {}), "clips": [{"id": c["id"], "asset": c.get("asset") or "text", "start_s": secs(p, c["start"]),
                         "dur_s": secs(p, c["dur"]), "in_s": secs(p, c.get("in", 0)), "filters": [f["service"] for f in c["filters"]]}
                         for c in sorted(t["clips"], key=lambda c: c["start"])]} for t in p["tracks"]]}
 
@@ -2037,6 +2037,119 @@ def audio_fx(project: str, clip: str, preset: str) -> dict:
     return {"audio_clips": n, "preset": preset}
 
 
+_TENX = Path(os.environ.get("TENX_HOME", Path.home() / ".10xeditor"))
+UPSCALE_VENV = _TENX / "upscale-venv"
+UPSCALE_MODEL = _TENX / "models" / "realesr-general-x4v3.pth"
+
+
+@mcp.tool()
+def upscale(project: str, asset: str, scale: float = 2, start_s: float = 0, dur_s: float | None = None) -> dict:
+    """AI-upscale a section of a low-resolution video (for example 576x1024 phone footage going into a 1080x1920 reel) with a local model
+    (Real-ESRGAN compact, BSD-3-Clause, no key, runs on this machine). Only the section you use: start_s / dur_s in the asset's own time,
+    at most 30 s per call. scale 1.5-4. Adds the result as a new video asset (with the section's sound); put it on the timeline with add_clip
+    at in_s=0. Needs the optional install (Apple Silicon Mac): `10x repair --upscale`."""
+    import time as _t
+    def f3(x):
+        return f"{x:.3f}".rstrip("0").rstrip(".")
+    if not 1.5 <= scale <= 4:
+        raise ValueError("scale must be 1.5 to 4")
+    if start_s < 0:
+        raise ValueError("start_s must be >= 0")
+    if dur_s is not None and dur_s <= 0:
+        raise ValueError("dur_s must be > 0")
+    p = load(project)
+    a = p["assets"].get(asset) or (_ for _ in ()).throw(ValueError(f"unknown asset {asset}"))
+    if a["kind"] != "video":
+        raise ValueError(f"{asset} ({a['name']}) is not a video")
+    if start_s >= a["dur"]:
+        raise ValueError(f"start_s is past the end of {a['name']} ({round(a['dur'], 2)}s)")
+    dur = min(a["dur"] - start_s, dur_s if dur_s is not None else a["dur"])
+    if dur > 30.0001:
+        raise ValueError(f"that is {round(dur, 1)}s; upscale at most 30 s per call (set start_s / dur_s to the part you use)")
+    W, H = round(a["w"] * scale / 2) * 2, round(a["h"] * scale / 2) * 2
+    if max(W, H) > 4096:
+        raise ValueError(f"{a['w']}x{a['h']} x{scale:g} = {W}x{H}; keep the result at most 4096 px on its long side")
+    py = UPSCALE_VENV / "bin" / "python"
+    if not py.exists() or run([str(py), "-c", "import torch"], 120).returncode:
+        raise RuntimeError("AI upscaling is not installed. run: 10x repair --upscale")
+    if not UPSCALE_MODEL.is_file():
+        raise RuntimeError(f"the upscale model is missing ({UPSCALE_MODEL.name}). run: 10x repair --upscale")
+    out_dir = pdir(project) / "upscaled"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{asset}-{f3(start_s)}s-{f3(dur)}s-x{f3(scale)}.mp4"
+    t0 = _t.time()
+    r = run([str(py), str(Path(__file__).with_name("upscale.py")), exe("ffmpeg"), a["path"], f3(start_s), f3(dur), str(out),
+             f3(scale), str(UPSCALE_MODEL), str(a["w"]), str(a["h"]), "/".join(map(str, a.get("fps") or [30, 1]))], 3600)
+    took = _t.time() - t0
+    if r.returncode or not out.is_file():
+        out.unlink(missing_ok=True)
+        msg = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+        raise RuntimeError(f"upscaling failed: {msg[:400]}")
+    info = json.loads(r.stdout.strip().splitlines()[-1])
+    aid = _ingest(p, str(out), f"{Path(a['name']).stem} ({f3(scale)}x, {f3(start_s)}-{f3(start_s + dur)}s)")
+    save(p)
+    return {"asset": aid, "size": f"{W}x{H}", "from": f"{a['w']}x{a['h']}", "section_s": [round(start_s, 3), round(start_s + dur, 3)],
+            "device": info["device"], "frames": info["frames"], "seconds_per_second_of_video": round(took / max(dur, 1e-6), 1),
+            "note": "The new asset starts at the section's start: add_clip it with in_s=0. The original asset is unchanged."}
+
+STEMS_VENV = Path(os.environ.get("TENX_HOME", Path.home() / ".10xeditor")) / "stems-venv"
+_STEMS = ("vocals", "instrumental", "drums", "bass", "other")
+
+
+@mcp.tool()
+def separate_audio(project: str, asset: str, stems: list[str] | None = None, model: str = "htdemucs") -> dict:
+    """Split the sound of an audio or video asset into stems with a local model (Demucs, no key, runs on this machine) and add each stem as a new
+    audio asset. stems: any of vocals, instrumental (the source minus the vocals, so the two always add back to the original), drums, bass, other; default ["vocals", "instrumental"].
+    Use it to pull a vocal out of a song, drop background music under speech, or keep only the instrumental. Max 10 minutes of audio per call.
+    Needs the optional stems install (Apple Silicon Mac, large download): run `10x repair --stems` once."""
+    stems = list(dict.fromkeys(stems or ["vocals", "instrumental"]))
+    bad = [x for x in stems if x not in _STEMS]
+    if bad or not stems:
+        raise ValueError(f"stems: any of {', '.join(_STEMS)}; got {bad or 'nothing'}")
+    if not re.fullmatch(r"[a-z0-9_]{1,32}", model):
+        raise ValueError("model must be a Demucs model name such as htdemucs")
+    py = STEMS_VENV / "bin" / "python"
+    if not py.exists() or run([str(py), "-c", "import demucs, torch"], 120).returncode:
+        raise RuntimeError("stem separation is not installed. run: 10x repair --stems")
+    p = load(project)
+    a = p["assets"].get(asset) or (_ for _ in ()).throw(ValueError(f"unknown asset {asset}"))
+    if a["kind"] == "image" or (a["kind"] == "video" and not a.get("has_audio")):
+        raise ValueError(f"{asset} ({a['name']}) has no sound to separate")
+    if a["dur"] > 600:
+        raise ValueError(f"{a['name']} is {round(a['dur'] / 60, 1)} min; the limit is 10 min. Trim it first (export a section) and separate that.")
+    out = pdir(project) / "stems" / f"{asset}-{model}"
+    out.mkdir(parents=True, exist_ok=True)
+    raw = out / "in.f32"
+    try:
+        r = run([exe("ffmpeg"), "-v", "error", "-y", "-i", a["path"], "-vn", "-ac", "2", "-ar", "44100", "-f", "f32le", str(raw)], 600)
+        if r.returncode or not raw.exists():
+            raise ValueError(f"could not decode the sound of {a['name']}: {r.stderr.strip()[-300:]}")
+        t0 = _time.time()
+        r = run([str(py), str(Path(__file__).with_name("stems.py")), str(raw), "2", "44100", str(out), model, ",".join(stems)], 3600)
+        took = _time.time() - t0
+        if r.returncode:
+            msg = (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+            if "No such file" in msg or "ModuleNotFoundError" in msg:
+                msg += ". run: 10x repair --stems"
+            raise RuntimeError(f"stem separation failed: {msg[:400]}")
+        info = json.loads(r.stdout.strip().splitlines()[-1])
+        made = {}
+        for name, f in info["stems"].items():
+            wav = out / f"{name}.wav"
+            r = run([exe("ffmpeg"), "-v", "error", "-y", "-f", "f32le", "-ar", "44100", "-ac", "2", "-i", f, "-c:a", "pcm_s24le", str(wav)], 600)
+            if r.returncode:
+                raise RuntimeError(f"could not write the {name} stem: {r.stderr.strip()[-300:]}")
+            aid = _ingest(p, str(wav), f"{Path(a['name']).stem} ({name})")
+            made[name] = {"asset": aid, "dur": p["assets"][aid]["dur"]}
+        save(p)
+    finally:  # raw PCM is large (about 21 MB a minute): never leave it behind, also on failure
+        for f in out.glob("*.f32"):
+            f.unlink(missing_ok=True)
+    mins = max(a["dur"] / 60, 1e-6)
+    return {"stems": made, "source_dur": a["dur"], "model": info["model"], "device": info["device"],
+            "seconds_per_minute_of_audio": round(took / mins, 1), "note": "Add a stem with add_clip like any audio asset; the source is unchanged."}
+
+
 @mcp.tool()
 def apply_lut(project: str, clip: str, cube_path: str) -> dict:
     """Apply a .cube colour LUT (film looks) to a video clip."""
@@ -2312,6 +2425,9 @@ var bk=comp.layers.addSolid([0,0,0],"bk",W,H,1);
 var L=comp.layers.add(app.project.importFile(new ImportOptions(new File(P.win))));L.name="win";
 var T=L.property("Transform"),pos=T.property("Position"),sc=T.property("Scale"),rot=T.property("Rotation");
 var B=pos.value,M=DUR/2,N=Math.max(6,Math.round(DUR*FPS)),K=P.intensity,ST=P.style;
+// styles that move the picture off its frame get a blurred, enlarged copy underneath, so the gaps show picture instead of black bars
+if(ST.indexOf("whip")==0||ST=="spin"||ST=="shake"){var fl=comp.layers.add(L.source);fl.name="fill";fl.moveAfter(L);fl.property("Transform").property("Scale").setValue([160,160]);
+  ecFx(fl,"ADBE Gaussian Blur 2").property(1).setValue(90);}
 function a(t){var u=t<M?t/M:(DUR-t)/M;return Math.pow(Math.max(0,Math.min(1,u)),2.2);}   // 0 -> 1 on the cut -> 0
 function sg(t){return t<M?-1:1;}
 function rnd(i,k){var x=Math.sin(i*12.9898+k*78.233)*43758.5453;return x-Math.floor(x);}
@@ -2409,28 +2525,30 @@ function mk(cx,cy,w,h,kind){var k=0.5523,sh=new Shape();
   else{sh.vertices=[[cx,cy-h/2],[cx+w/2,cy],[cx,cy+h/2],[cx-w/2,cy]];
     sh.inTangents=[[-w/2*k,0],[0,-h/2*k],[w/2*k,0],[0,h/2*k]];sh.outTangents=[[w/2*k,0],[0,h/2*k],[-w/2*k,0],[0,-h/2*k]];}
   sh.closed=true;return sh;}
-var m=top.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
 var c0=ecPx(P.from),c1=ecPx(P.to||P.from),w=P.w/100*W,h=P.h/100*H;
-var path=m.property("ADBE Mask Shape");
-if(P.to){var N=Math.max(4,Math.round(DUR*FPS));for(var i=0;i<=N;i++){var u=i/N,e=u*u*(3-2*u);path.setValueAtTime(DUR*u,mk(c0[0]+(c1[0]-c0[0])*e,c0[1]+(c1[1]-c0[1])*e,w,h,P.shape));}}
-else path.setValue(mk(c0[0],c0[1],w,h,P.shape));
-m.property("ADBE Mask Feather").setValue([P.feather,P.feather]);
-if(INV)m.inverted=true;
-// effect lives on whichever layer shows the treated look
-function treat(L,kind){
-  if(kind=="color_pop"){var q=ecFx(L,"ADBE HUE SATURATION");q.property(3).setValue(-100);}
-  else if(kind=="spotlight"){var b=ecFx(L,"ADBE Brightness & Contrast 2");b.property(1).setValue(-AM);}
-  else if(kind=="blur_bg"){ecFx(L,"ADBE Gaussian Blur 2").property(1).setValue(AM);}
-  else if(kind=="glow"){var g=ecFx(L,"ADBE Glo2");g.property(2).setValue(45);g.property(3).setValue(AM*0.6);g.property(4).setValue(AM/25);}
-  else if(kind=="tint"){var t=ecFx(L,"ADBE Tint");t.property(1).setValue(ecC(P.color));t.property(3).setValue(AM);}
-  else if(kind=="exposure"){var e2=ecFx(L,"ADBE Brightness & Contrast 2");e2.property(1).setValue(AM);}
-  else if(kind=="glitch"){var td=ecFx(L,"ADBE Turbulent Displace");td.property(2).setValue(AM);td.property(3).setValue(50);}
-  else if(kind=="pixelate"){var mo=ecFx(L,"ADBE Mosaic");mo.property(1).setValue(Math.round(AM));mo.property(2).setValue(Math.round(AM));}
-  else throw "unknown effect "+kind;
-}
-// "outside" effects (color_pop, spotlight, blur_bg) are applied to the BASE; "inside" effects (glow, tint, exposure, glitch, pixelate) to the masked top.
-if(FX=="color_pop"||FX=="spotlight"||FX=="blur_bg")treat(base,FX);else treat(top,FX);
-if(FX=="zoom"){var s2=top.property("Transform").property("Scale");s2.setValue([AM,AM]);}
+var ZS=(FX=="zoom")?(100+AM)/100:1;   // zoom: the inside layer is scaled about the mask centre, so its mask is drawn 1/ZS the size
+var N=P.to?Math.max(4,Math.round(DUR*FPS)):0;
+function ctr(u){var e=u*u*(3-2*u);return [c0[0]+(c1[0]-c0[0])*e,c0[1]+(c1[1]-c0[1])*e];}
+// the same feathered mask on any layer; inv=true covers everything outside it
+function addMask(L,inv,s){var m=L.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");var path=m.property("ADBE Mask Shape");
+  if(N){for(var i=0;i<=N;i++){var c=ctr(i/N);path.setValueAtTime(DUR*i/N,mk(c[0],c[1],w/s,h/s,P.shape));}}
+  else path.setValue(mk(c0[0],c0[1],w/s,h/s,P.shape));
+  m.property("ADBE Mask Feather").setValue([P.feather/s,P.feather/s]);if(inv)m.inverted=true;return m;}
+// static values go in as two keyframes: some effects ignore a plain setValue (Brightness & Contrast and Mosaic did on the Mac runner)
+function hold(pr,v){pr.setValueAtTime(0,v);pr.setValueAtTime(DUR,v);}
+addMask(top,INV,ZS);
+if(FX=="color_pop"){var q=ecFx(base,"ADBE HUE SATURATION");q.property(3).setValue(-100);}
+else if(FX=="blur_bg"){ecFx(base,"ADBE Gaussian Blur 2").property(1).setValue(AM);}
+else if(FX=="spotlight"){var dim=comp.layers.addSolid([0,0,0],"dim",W,H,1);addMask(dim,!INV,1);ecOp(dim,[[0,AM],[DUR,AM]]);}
+else if(FX=="exposure"){var lift=comp.layers.addSolid([1,1,1],"lift",W,H,1);addMask(lift,INV,1);lift.blendingMode=BlendingMode.ADD;ecOp(lift,[[0,AM*0.6],[DUR,AM*0.6]]);}
+else if(FX=="glow"){var g=ecFx(top,"ADBE Glo2");g.property(2).setValue(45);g.property(3).setValue(AM*0.6);g.property(4).setValue(AM/25);}
+else if(FX=="tint"){var tn=ecFx(top,"ADBE Tint");tn.property(1).setValue(ecC(P.color));tn.property(3).setValue(AM);}
+else if(FX=="glitch"){var td=ecFx(top,"ADBE Turbulent Displace");td.property(2).setValue(AM);td.property(3).setValue(50);}
+else if(FX=="pixelate"){var mo=ecFx(top,"ADBE Mosaic");hold(mo.property(1),Math.max(2,Math.round(W/AM)));hold(mo.property(2),Math.max(2,Math.round(H/AM)));}
+else if(FX=="zoom"){var tr=top.property("Transform"),an=tr.property("Anchor Point"),po=tr.property("Position");
+  if(N){for(var j=0;j<=N;j++){var cz=ctr(j/N);an.setValueAtTime(DUR*j/N,cz);po.setValueAtTime(DUR*j/N,cz);}}else{hold(an,c0);hold(po,c0);}
+  hold(tr.property("Scale"),[ZS*100,ZS*100]);}
+else throw "unknown effect "+FX;
 ecSave();
 """
 _EC_REGION_FX = ["color_pop", "spotlight", "blur_bg", "glow", "tint", "exposure", "glitch", "pixelate", "zoom"]
@@ -3105,6 +3223,148 @@ def rank_shots(paths: list[str], samples: int = 3) -> dict:
         sc = (a["aesthetic_avg"] or 0) + (0.15 if a["people_in_shot"] else 0) + (0.05 if any(f.get("salient") for f in fr) else 0)
         out.append({"path": p, "score": round(sc, 3), "aesthetic": a["aesthetic_avg"], "people": a["people_in_shot"], "faces": a["faces_seen"]})
     return {"ranked": sorted(out, key=lambda r: -r["score"])}
+
+
+# ============================================================ hand, body and face tracking (Apple Vision)
+def _anchor(kind: str, pts: dict):
+    """One (x, y) per frame to follow: the face centre, the nose (else neck) of a body, the point between thumb and index tips of a hand.
+    When those joints are hidden (a hand half out of frame, a body seen from behind), the middle of the joints that were found."""
+    g = lambda k: pts[k][:2] if k in pts else None
+    if kind == "face":
+        return g("center")
+    if kind == "body":
+        hit = g("nose") or g("neck")
+    else:
+        a, b = g("thumb_tip"), g("index_tip")
+        hit = [round((a[0] + b[0]) / 2, 3), round((a[1] + b[1]) / 2, 3)] if a and b else (b or g("wrist"))
+    if hit or not pts:
+        return hit
+    xy = [v[:2] for v in pts.values()]
+    return [round(sum(x for x, _ in xy) / len(xy), 3), round(sum(y for _, y in xy) / len(xy), 3)]
+
+
+@mcp.tool()
+def track_points(project: str, asset: str, kind: str = "hand", fps: float = 10, start_s: float = 0, dur_s: float | None = None, detail: bool = False) -> dict:
+    """Per-frame tracking with Apple Vision (free, on-device): kind = hand (21 finger joints) | body (19 joints: nose, shoulders, wrists...) | face (box).
+    Returns `anchor` = [[t, x, y] or [t, null, null]] (t in seconds of the asset, x/y 0..1 of the upright picture, y from the top): the point between
+    thumb and index tips for a hand, the nose for a body, the face centre for a face (the middle of the joints found when those are hidden). coverage = share of sampled frames with a point.
+    detail=True also returns every joint per frame. The full track is saved beside the project (tracks/) and its path returned; a later call
+    with the same asset and settings reuses it while the source file is unchanged."""
+    if kind not in ("hand", "body", "face"):
+        raise ValueError("kind must be hand, body or face")
+    if not 1 <= fps <= 30:
+        raise ValueError("fps must be 1-30")
+    if start_s < 0 or (dur_s is not None and dur_s <= 0):
+        raise ValueError("start_s must be >= 0 and dur_s > 0")
+    p = load(project)
+    if asset not in p["assets"]:
+        raise ValueError(f"no asset {asset}")
+    a = p["assets"][asset]
+    if a["kind"] != "video":
+        raise ValueError("track_points needs a video asset")
+    if start_s >= a["dur"]:
+        raise ValueError(f"start_s is past the end of the asset ({a['dur']:.2f}s)")
+    out_f = pdir(project) / "tracks" / f"{safe(asset)}-{kind}-{fps:g}fps-{start_s:g}-{dur_s or 0:g}.json"
+    src = Path(a["path"])
+    stamp = {"path": str(src), "size": src.stat().st_size, "mtime": src.stat().st_mtime} if src.is_file() else None
+    res = None
+    if stamp and out_f.is_file():   # same asset, same settings, same file on disk: reuse the saved track (tracked_caption calls this every time)
+        try:
+            old = json.loads(out_f.read_text())
+            if old.get("source") == stamp and isinstance(old.get("track"), list):
+                res = old
+        except (OSError, ValueError):
+            pass
+    if res is None:
+        try:
+            res = _apple("track", a["path"], kind, fps, start_s, dur_s or 0, timeout=1800)
+        except RuntimeError as e:
+            if "unknown command" in str(e):
+                raise RuntimeError("this apple-vision helper predates tracking: run `10x repair` to rebuild it") from None
+            raise
+        if not isinstance(res, dict) or "track" not in res:
+            raise RuntimeError("this apple-vision helper predates tracking: run `10x repair` to rebuild it")
+        res["source"] = stamp
+        out_f.parent.mkdir(exist_ok=True)
+        out_f.write_text(json.dumps(res))
+    anchor = [[f["t"], *(_anchor(kind, f["points"]) or [None, None])] for f in res["track"]]
+    n = len(anchor)
+    hit = sum(1 for x in anchor if x[1] is not None)
+    r = {"asset": asset, "kind": kind, "fps": res["fps"], "frames": n, "found": hit, "coverage": round(hit / n, 3) if n else 0,
+         "anchor": anchor, "file": str(out_f)}
+    if detail:
+        r["track"] = res["track"]
+    if n and hit / n < 0.9:
+        r["note"] = f"a {kind} was found in {hit} of {n} sampled frames; gaps hold the last known point when followed"
+    return r
+
+
+@mcp.tool()
+def tracked_caption(project: str, clip: str, text: str, follow: str = "face", side: str = "right", gap_pct: float = 4, size: int = 64,
+                    color: str = "#ffffff", track: str | None = None, fps: float = 10, smooth: int = 3, font: str = "Helvetica Neue") -> dict:
+    """A caption that stays beside a moving head or hand for the whole clip (tracked with Apple Vision, free). follow = face | body | hand;
+    side = right | left | above | below of the tracked point; gap_pct = distance from the point in % of the frame. The text is a normal text clip
+    with position keyframes, so it stays editable in Kdenlive. Assumes the video clip fills the frame without its own transform or crop."""
+    if side not in ("right", "left", "above", "below"):
+        raise ValueError("side must be right, left, above or below")
+    if not 1 <= smooth <= 15:
+        raise ValueError("smooth must be 1-15 samples")
+    p = load(project)
+    t, c = find_clip(p, clip)
+    if t["kind"] != "video" or not c.get("asset") or p["assets"][c["asset"]]["kind"] != "video":
+        raise ValueError("tracked_caption follows a video clip")
+    sp = c.get("speed") or 1
+    if sp <= 0:
+        raise ValueError("tracked_caption does not follow reversed clips")
+    a = p["assets"][c["asset"]]
+    fr = p["fps"][0] / p["fps"][1]
+    in_s, src_dur = c["in"] / fr, c["dur"] / fr * sp
+    tr = track_points(project, c["asset"], follow, fps, in_s, src_dur)
+    W, H = p["width"], p["height"]
+    sc = min(W / a["w"], H / a["h"])                       # the clip is fitted inside the frame (letterboxed if the shapes differ)
+    ox, oy = (W - a["w"] * sc) / 2, (H - a["h"] * sc) / 2
+    pts, last = [], None
+    for tt, x, y in tr["anchor"]:
+        if x is not None:
+            last = (x, y)
+        if last:
+            pts.append((tt, ox + last[0] * a["w"] * sc, oy + last[1] * a["h"] * sc))
+    if not pts:
+        raise ValueError(f"no {follow} was found in {clip}; nothing to follow")
+    k = smooth // 2
+    sm = [(pts[i][0], sum(q[1] for q in pts[max(0, i - k):i + k + 1]) / len(pts[max(0, i - k):i + k + 1]),
+           sum(q[2] for q in pts[max(0, i - k):i + k + 1]) / len(pts[max(0, i - k):i + k + 1])) for i in range(len(pts))]
+    bw, bh = W * 0.42, max(size * 1.6, H * 0.06)            # the caption box, centred on the frame before it is moved
+    g = gap_pct / 100 * W
+    dx = {"right": g + bw / 2, "left": -(g + bw / 2), "above": 0, "below": 0}[side]
+    dy = {"right": 0, "left": 0, "above": -(gap_pct / 100 * H + bh / 2), "below": gap_pct / 100 * H + bh / 2}[side]
+    kfs, seen = [], set()
+    for tt, x, y in sm:
+        f = max(0, min(c["dur"] - 1, round((tt - in_s) / sp * fr)))
+        if f in seen:
+            continue
+        seen.add(f)
+        cx = min(max(x + dx, bw / 2), W - bw / 2)              # keep the whole caption on screen
+        cy = min(max(y + dy, bh / 2), H - bh / 2)
+        kfs.append(f"{f}={_rect(W, H, cx - W / 2, cy - H / 2, W, H)}")
+    if not kfs[0].startswith("0="):
+        kfs.insert(0, "0=" + kfs[0].split("=", 1)[1])
+    geom = f"{(W - bw) / 2 / W * 100:.2f}%/{(H - bh) / 2 / H * 100:.2f}%:{bw / W * 100:.2f}%x{bh / H * 100:.2f}%"
+    n = int(track[1:]) if track else int(t["name"][1:]) + 1
+    while True:
+        try:
+            cap = add_text(project, text, secs(p, c["start"]), secs(p, c["dur"]), f"V{n}", size, color, geom, max(3, size // 12), "#000000", 800, font)["clip"]
+            break
+        except ValueError as e:
+            if track or "overlaps" not in str(e) or n > 30:
+                raise
+            n += 1
+    p = load(project)
+    _, cc = find_clip(p, cap)
+    cc["filters"].append(_affine(";".join(kfs)))
+    save(p)
+    return {"clip": cap, "track": f"V{n}", "follow": follow, "coverage": tr["coverage"], "keyframes": len(kfs),
+            **({"note": tr["note"]} if "note" in tr else {})}
 
 
 # ============================================================ karaoke captions (EffectCraft)
@@ -4715,6 +4975,455 @@ def capture_webpage(project: str, url: str, full_page: bool = False, width: int 
         raise RuntimeError("Chrome did not produce a screenshot (the page may block headless browsers)")
     r = ingest(project, str(o))
     return {"asset": r["asset"], "file": str(o), "size": f"{w}x{h}"}
+
+
+# ============================================================ multi-camera: sync N angles by audio and cut between them
+def _mc_cuts_beats(beats: list[float], t0: float, t1: float, n: int, min_s: float) -> list[tuple[float, int]]:
+    """Cut on the first beat at least min_s after the previous cut, rotating through the angles; the last shot is also at least min_s long."""
+    cuts, cur = [(t0, 0)], 0
+    for b in beats:
+        if b - cuts[-1][0] >= min_s and t1 - b >= min_s:
+            cur = (cur + 1) % n
+            cuts.append((b, cur))
+    return cuts
+
+
+@mcp.tool()
+def multicam(project: str, assets: list[str], switch: str = "beats", cuts: list[dict] | None = None, start_s: float = 0, min_shot_s: float = 1.5,
+             dur_s: float | None = None) -> dict:
+    """Multi-camera edit of one event: align every angle to the first by audio (sync_offset), then cut between them on V1.
+    assets = asset ids, the first is the reference (its sound becomes the audio bed on an audio track). Angles that do not sync with confidence >= 0.5
+    are rejected and listed. switch = "beats" (cut on the beat of the reference audio, rotating angles) | "manual" (cuts=[{"at_s": 0, "angle": 0},
+    {"at_s": 4.2, "angle": 2}, ...], at_s counted from start_s, angle = index into assets) | "speaker" (needs speaker detection, not available yet).
+    No shot is shorter than min_shot_s; an event shorter than 3 s is one shot (too short to find a beat). Each synced angle is also laid on its own
+    hidden track above V1, trimmed to the same shared window, so you can re-cut later by moving or splitting V1 clips. Covers only the time all
+    accepted angles share; dur_s limits it further. Returned cut angles are indexes into assets."""
+    if switch not in ("beats", "manual", "speaker"):
+        raise ValueError('switch: "beats" | "manual" | "speaker"')
+    if switch == "speaker":
+        raise ValueError('switch="speaker" needs speaker detection, which is not available yet; use "beats" or "manual"')
+    if len(assets) < 2:
+        raise ValueError("give at least two angles (asset ids)")
+    if min_shot_s <= 0:
+        raise ValueError("min_shot_s must be > 0")
+    if start_s < 0:
+        raise ValueError("start_s must be >= 0")
+    if dur_s is not None and dur_s <= 0:
+        raise ValueError("dur_s must be > 0 (or leave it out for the whole shared time)")
+    p = load(project)
+    A = []
+    for aid in assets:
+        a = p["assets"].get(aid) or (_ for _ in ()).throw(ValueError(f"unknown asset {aid}"))
+        if a["kind"] != "video":
+            raise ValueError(f"{aid} ({a['name']}) is not a video")
+        if not a.get("has_audio"):
+            raise ValueError(f"{aid} ({a['name']}) has no audio track to sync by")
+        A.append(aid)
+    angles, rejected = [{"asset": A[0], "offset_s": 0.0, "confidence": 1.0}], []
+    for aid in A[1:]:
+        r = sync_offset(p["assets"][A[0]]["path"], p["assets"][aid]["path"], max_s=max(90.0, max(p["assets"][x]["dur"] for x in A) + 5))
+        if r["confidence"] < 0.5:
+            rejected.append({"asset": aid, "name": p["assets"][aid]["name"], "confidence": r["confidence"], "why": "audio does not match the reference"})
+        else:
+            angles.append({"asset": aid, "offset_s": r["offset_s"], "confidence": r["confidence"]})
+    if len(angles) < 2:
+        raise ValueError("no angle synced with the reference (confidence < 0.5): " + ", ".join(f"{x['name']} {x['confidence']}" for x in rejected))
+    # event time e: the reference starts at e=0, angle i covers [offset_i, offset_i + dur_i]
+    e0 = max(x["offset_s"] for x in angles)
+    e1 = min(x["offset_s"] + p["assets"][x["asset"]]["dur"] for x in angles)
+    if dur_s is not None:
+        e1 = min(e1, e0 + dur_s)
+    if e1 - e0 < min_shot_s:
+        raise ValueError(f"the angles share only {round(max(0, e1 - e0), 2)}s, less than min_shot_s")
+    span = e1 - e0
+    if switch == "manual":
+        if not cuts:
+            raise ValueError('switch="manual" needs cuts=[{"at_s": 0, "angle": 0}, ...]')
+        idx = {x["asset"]: i for i, x in enumerate(angles)}
+        want, dropped = [], []
+        for c in sorted(cuts, key=lambda c: float(c["at_s"])):
+            ang = c["angle"]
+            k = idx.get(A[ang] if isinstance(ang, int) and 0 <= ang < len(A) else ang)
+            if k is None:
+                raise ValueError(f"cut at {c['at_s']}s: angle {ang} is not one of the synced angles")
+            want.append((float(c["at_s"]), k))
+        for at, _ in want:
+            if at < 0:
+                dropped.append({"at_s": at, "why": "outside the shared time"})
+        lead = want[0][1]
+        want = [w for w in want if w[0] >= 0]
+        if not want or want[0][0] > 0:
+            want.insert(0, (0.0, lead))
+        plan = []
+        for at, k in want:
+            if at >= span:
+                dropped.append({"at_s": at, "why": "outside the shared time"})
+            elif plan and plan[-1][1] == k:
+                continue
+            elif plan and (at - plan[-1][0] < min_shot_s or span - at < min_shot_s):
+                dropped.append({"at_s": at, "why": f"closer than min_shot_s ({min_shot_s}s)"})
+            else:
+                plan.append((at, k))
+    elif span < 3:
+        plan, dropped = [(0.0, 0)], []
+    else:
+        bt = _beats(p["assets"][A[0]]["path"], e0, span)["beats_s"]
+        plan = [(t - e0, k) for t, k in _mc_cuts_beats(bt, e0, e1, len(angles), min_shot_s)]
+        plan[0] = (0.0, plan[0][1])
+        dropped = []
+    T0 = frames(p, start_s)
+    v1 = ensure_track(p, "V1")
+    edges = [frames(p, at) for at, _ in plan] + [frames(p, span)]
+    clash = [c["id"] for c in v1["clips"] if c["start"] < T0 + edges[-1] and T0 < c["start"] + c["dur"]]
+    if clash:
+        raise ValueError(f"V1 already has clips there ({', '.join(clash)}); pick another start_s or clear V1")
+    made = []
+    grp = f"mc{p['next']}"
+    for (at, k), f0, f1 in zip(plan, edges, edges[1:]):
+        x = angles[k]
+        src = frames(p, e0 - x["offset_s"] + secs(p, f0))
+        made.append(place(p, v1, {"asset": x["asset"], "in": src, "dur": f1 - f0, "start": T0 + f0, "filters": [], "multicam": grp})["id"])
+    top = max([int(t["name"][1:]) for t in p["tracks"] if t["kind"] == "video"] + [1])
+    for i, x in enumerate(angles):
+        t = ensure_track(p, f"V{top + 1 + i}")
+        t["hidden"] = True
+        x["track"] = t["name"]
+        place(p, t, {"asset": x["asset"], "in": frames(p, e0 - x["offset_s"]), "dur": edges[-1], "start": T0, "filters": [], "multicam": grp})
+    an = 1
+    while any(c["start"] < T0 + edges[-1] and T0 < c["start"] + c["dur"] for c in next((t for t in p["tracks"] if t["name"] == f"A{an}"), {"clips": []})["clips"]):
+        an += 1
+    bed = place(p, ensure_track(p, f"A{an}"), {"asset": A[0], "in": frames(p, e0), "dur": edges[-1], "start": T0, "filters": [], "multicam": grp})
+    save(p)
+    return {"angles": angles, "rejected": rejected, "cuts": [{"at_s": round(start_s + secs(p, f), 3), "angle": A.index(angles[k]["asset"]), "asset": angles[k]["asset"]} for (_, k), f in zip(plan, edges)],
+            "dropped_cuts": dropped, "v1_clips": made, "audio": {"clip": bed["id"], "track": f"A{an}", "from": A[0]},
+            "range_s": [round(start_s, 3), round(start_s + secs(p, edges[-1]), 3)], "event_window_s": [round(e0, 3), round(e1, 3)],
+            "hidden_tracks": {"tracks": [x["track"] for x in angles], "cover": "the shared window only, same range as V1"}}
+
+# ============================================================ timeline export: EDL, FCPXML, OTIO (finish the edit in another editor)
+from fractions import Fraction as _Fr
+
+_FADE_KIDS = {"fade_from_black": "in", "fadein": "in", "fade_to_black": "out", "fadeout": "out"}
+
+
+def _kf(v) -> list[tuple[int, str]]:
+    """'0=0;15=1' -> [(0, '0'), (15, '1')]; a static value '1.4' -> [(0, '1.4')]."""
+    out = []
+    for part in str(v).split(";"):
+        if "=" in part:
+            k, x = part.split("=", 1)
+            out.append((int(float(k)), x.strip()))
+        elif part.strip():
+            out.append((0, part.strip()))
+    return out
+
+
+def _tl_filters(p: dict, c: dict) -> dict:
+    """Sort a clip's filters into what other editors understand (fades, a static transform/opacity, a static volume) and the rest."""
+    res = {"fade_in": 0, "fade_out": 0, "rect": None, "rect_animated": False, "gain_db": None, "other": []}
+    W, H = p["width"], p["height"]
+    for f in c["filters"]:
+        kid, prm = f.get("kid") or f["service"], f["params"]
+        if kid in _FADE_KIDS and prm:
+            pts = _kf(next(iter(prm.values())))
+            if len(pts) >= 2:
+                res["fade_" + _FADE_KIDS[kid]] = max(1, pts[-1][0] - pts[0][0])
+                continue
+        if f["service"] == "affine" and "transition.rect" in prm and not prm.get("transition.fix_rotate_x"):
+            pts = _kf(prm["transition.rect"])
+            nums = [x for x in re.split(r"\s+", pts[0][1]) if x]
+            if len(nums) >= 4:
+                vals = [float(x.rstrip("%")) * ((W if i % 2 == 0 else H) / 100 if x.endswith("%") else 1) for i, x in enumerate(nums[:4])]
+                res["rect"] = (*vals, float(nums[4]) if len(nums) > 4 else 1.0)
+                res["rect_animated"] = len(pts) > 1
+                continue
+        if f["service"] == "volume" and set(prm) == {"gain"} and "=" not in str(prm["gain"]) and res["gain_db"] is None:
+            g = float(prm["gain"])
+            res["gain_db"] = round(20 * __import__("math").log10(g), 2) if g > 0.0003 else -96.0
+            continue
+        res["other"].append(f)
+    return res
+
+
+def _tl_items(p: dict, t: dict, notes: list) -> list[dict]:
+    """The clips of one track in time order, with any overlap trimmed off the later clip (and noted): other editors need one clip at a time per track."""
+    items, cur = [], 0
+    for c in sorted(t["clips"], key=lambda c: c["start"]):
+        st, du, src = c["start"], c["dur"], c.get("in", 0)
+        if st < cur:
+            cut = cur - st
+            if cut >= du:
+                notes.append(f"{c['id']} on {t['name']}: fully under the clip before it, not exported")
+                continue
+            notes.append(f"{c['id']} on {t['name']}: overlaps the clip before it, its first {secs(p, cut)}s were trimmed in the export")
+            st, du, src = cur, du - cut, src + round(cut * abs(c.get("speed") or 1))
+        items.append({"c": c, "start": st, "dur": du, "in": src, "speed": c.get("speed") or 1, "fx": _tl_filters(p, c)})
+        cur = st + du
+    return items
+
+
+def _tl_tracks(p: dict) -> list[dict]:
+    """Video tracks bottom-up (V1 first), then audio tracks (A1 first)."""
+    key = lambda t: (t["kind"] == "audio", int(t["name"][1:]))
+    return sorted([t for t in p["tracks"] if t["clips"]], key=key)
+
+
+def _tl_name(p: dict, c: dict) -> str:
+    return c["text"]["text"].replace("\n", " ")[:60] if c.get("text") else p["assets"][c["asset"]]["name"]
+
+
+def _edl_tc(fr: int, base: int) -> str:
+    return f"{fr // (3600 * base):02d}:{fr // (60 * base) % 60:02d}:{fr // base % 60:02d}:{fr % base:02d}"
+
+
+def _export_edl(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
+    """CMX3600, one file per track. Source timecode counts from the start of each file (00:00:00:00); the file name and path are in comments for relinking."""
+    notes, files = [], []
+    base = max(1, round(p["fps"][0] / p["fps"][1]))
+    if p["fps"][1] != 1:
+        notes.append(f"EDL timecode uses {base} fps non-drop for the {p['fps'][0]}/{p['fps'][1]} project")
+    for t in _tl_tracks(p):
+        aud = t["kind"] == "audio"
+        lines = [f"TITLE: {p['name']} {t['name']}", "FCM: NON-DROP FRAME", ""]
+        n = 0
+        for it in _tl_items(p, t, notes):
+            c = it["c"]
+            if c.get("text"):
+                notes.append(f"{c['id']} on {t['name']}: text '{_tl_name(p, c)[:30]}' (EDL has no titles)")
+                continue
+            a = p["assets"][c["asset"]]
+            n += 1
+            reel = re.sub(r"[^A-Za-z0-9]", "", Path(a["path"]).stem).upper()[:8] or "AX"
+            si, ri = it["in"], it["start"]
+            lines.append(f"{n:03d}  {reel:<8} {'A' if aud else 'V':<5} C        {_edl_tc(si, base)} {_edl_tc(si + it['dur'], base)} "
+                         f"{_edl_tc(ri, base)} {_edl_tc(ri + it['dur'], base)}")
+            if it["speed"] != 1:
+                lines.append(f"M2   {reel:<8} {base * it['speed']:05.1f}                {_edl_tc(si, base)}")
+            lines += [f"* FROM CLIP NAME: {a['name']}", f"* SOURCE FILE: {a['path']}", ""]
+            fx = it["fx"]
+            lost = [x.get("kid") or x["service"] for x in fx["other"]]
+            lost += [f"fade in {secs(p, fx['fade_in'])}s"] * bool(fx["fade_in"]) + [f"fade out {secs(p, fx['fade_out'])}s"] * bool(fx["fade_out"])
+            lost += ["transform/opacity"] * bool(fx["rect"]) + [f"volume {fx['gain_db']} dB"] * (fx["gain_db"] is not None)
+            if lost:
+                notes.append(f"{c['id']} on {t['name']}: {', '.join(lost)} (EDL keeps cuts only)")
+        if n:
+            f = out_dir / f"{p['name']}_{t['name']}.edl"
+            f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            files.append(str(f))
+    return files, notes
+
+
+def _fcp_t(p: dict, fr: int) -> str:
+    x = _Fr(fr * p["fps"][1], p["fps"][0])
+    return f"{x.numerator}s" if x.denominator == 1 else f"{x.numerator}/{x.denominator}s"
+
+
+def _fcp_color(c: str) -> str:
+    h = c.lstrip("#")[:8] if c.startswith("#") else c[2:][:8] if c.lower().startswith("0x") else "ffffff"
+    h = (h + "ff")[:8] if len(h) == 6 else h.ljust(8, "f")
+    return " ".join(fnum(int(h[i:i + 2], 16) / 255) for i in (0, 2, 4, 6))
+
+
+def _xa(s) -> str:
+    """Escape for an XML attribute value (quotes too, which xml.sax.saxutils.escape leaves alone)."""
+    return escape(str(s), {'"': "&quot;"})
+
+
+def _export_fcpxml(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
+    """FCPXML 1.10: V1 is the primary storyline (gaps where V1 is empty), V2+ are connected clips on lanes 1, 2, ..., audio tracks on lanes -1, -2, ...
+    Video clips carry their picture only (srcEnable="video"); the sound comes from the audio-track clips, like the Kdenlive timeline."""
+    notes = []
+    W, H = p["width"], p["height"]
+    fd = _fcp_t(p, 1)
+    tracks = _tl_tracks(p)
+    total = max([1] + [c["start"] + c["dur"] for t in tracks for c in t["clips"]])
+    used = sorted({c["asset"] for t in tracks for c in t["clips"] if c.get("asset")}, key=lambda a: int(a[1:]))
+    res = [f'    <format id="r1" frameDuration="{fd}" width="{W}" height="{H}" colorSpace="1-1-1 (Rec. 709)"/>']
+    for aid in used:
+        a = p["assets"][aid]
+        img = a["kind"] == "image"
+        dur = "0s" if img else _fcp_t(p, max(1, round(a["dur"] * p["fps"][0] / p["fps"][1])))
+        hv = int(a["kind"] != "audio")
+        ha = int(bool(a.get("has_audio")) or a["kind"] == "audio")
+        res.append(f'    <asset id="r_{aid}" name="{_xa(a["name"])}" start="0s" duration="{dur}" hasVideo="{hv}" hasAudio="{ha}"'
+                   + (' format="r1" videoSources="1"' if hv else "") + (' audioSources="1" audioChannels="2"' if ha else "") + ">\n"
+                   f'      <media-rep kind="original-media" src="{_xa(Path(a["path"]).as_uri())}"/>\n    </asset>')
+    if any(c.get("text") for t in tracks for c in t["clips"]):
+        res.append('    <effect id="r_title" name="Basic Title" uid=".../Titles.localized/Bumper:Opener.localized/Basic Title.localized/Basic Title.moti"/>')
+    ts_n = [0]
+
+    def clip_xml(it: dict, lane: int | None, offset: int, start_attr: int | None, kind: str, children: str = "", ind: str = "        ") -> str:
+        c, fx = it["c"], it["fx"]
+        L = f' lane="{lane}"' if lane else ""
+        adj = ""
+        if kind != "audio":
+            if fx["rect"]:
+                x, y, w, h, o = fx["rect"]
+                cx, cy = (x + w / 2 - W / 2) / H * 100, -(y + h / 2 - H / 2) / H * 100
+                if (round(x), round(y), round(w), round(h)) != (0, 0, W, H):
+                    adj += f'{ind}  <adjust-transform position="{fnum(cx)} {fnum(cy)}" scale="{fnum(w / W)} {fnum(h / H)}"/>\n'
+                if fx["rect_animated"]:
+                    notes.append(f"{c['id']}: animated position/scale exported as its first keyframe only")
+            op = fx["rect"][4] if fx["rect"] else 1.0
+            if fx["fade_in"] or fx["fade_out"] or op != 1:
+                fades = (f'<fadeIn type="easeIn" duration="{_fcp_t(p, fx["fade_in"])}"/>' if fx["fade_in"] else "") + \
+                        (f'<fadeOut type="easeOut" duration="{_fcp_t(p, fx["fade_out"])}"/>' if fx["fade_out"] else "")
+                adj += f'{ind}  <adjust-blend amount="{fnum(op)}">' + (f'<param name="amount">{fades}</param>' if fades else "") + "</adjust-blend>\n"
+        else:
+            if fx["fade_in"] or fx["fade_out"] or fx["gain_db"] is not None:
+                fades = (f'<fadeIn type="easeIn" duration="{_fcp_t(p, fx["fade_in"])}"/>' if fx["fade_in"] else "") + \
+                        (f'<fadeOut type="easeOut" duration="{_fcp_t(p, fx["fade_out"])}"/>' if fx["fade_out"] else "")
+                adj += f'{ind}  <adjust-volume amount="{fnum(fx["gain_db"] or 0)}dB">' + (f'<param name="amount">{fades}</param>' if fades else "") + "</adjust-volume>\n"
+        lost = [x.get("kid") or x["service"] for x in fx["other"]]
+        if lost:
+            notes.append(f"{c['id']}: {', '.join(lost)} (no FCPXML equivalent)")
+        retime = ""
+        if it["speed"] != 1 and not c.get("text"):
+            if it["speed"] > 0 and p["assets"][c["asset"]]["kind"] != "image":
+                s0, s1 = it["in"], it["in"] + it["dur"]
+                retime = (f'{ind}  <timeMap><timept time="{_fcp_t(p, s0)}" value="{_fcp_t(p, s0)}" interp="linear"/>'
+                          f'<timept time="{_fcp_t(p, s1)}" value="{_fcp_t(p, s0 + round(it["dur"] * it["speed"]))}" interp="linear"/></timeMap>\n')
+            else:
+                notes.append(f"{c['id']}: reverse speed {it['speed']:g}x exported forward at normal speed (same length, from the in-point)")
+        timing = f'offset="{_fcp_t(p, offset)}" duration="{_fcp_t(p, it["dur"])}"'
+        if c.get("text"):
+            x = c["text"]
+            ts_n[0] += 1
+            sid = f"ts{ts_n[0]}"
+            st = f' start="{_fcp_t(p, start_attr)}"' if start_attr is not None else ""
+            g = re.fullmatch(r"\s*(-?[\d.]+)%/(-?[\d.]+)%:([\d.]+)%x([\d.]+)%\s*", str(x.get("geometry", "")))
+            if g and not fx["rect"]:
+                gx, gy, gw, gh = map(float, g.groups())
+                px, py = (gx + gw / 2 - 50) * W / H, -(gy + gh / 2 - 50)
+                if abs(px) > 0.01 or abs(py) > 0.01:
+                    adj += f'{ind}  <adjust-transform position="{fnum(px)} {fnum(py)}"/>\n'
+            elif not g:
+                notes.append(f"{c['id']}: text box {x.get('geometry')!r} not understood, title exported centred")
+            extra = [f"background {x['bg']}"] * (str(x.get("bg", "0x00000000")).lower() not in ("", "0x00000000", "#00000000")) + \
+                    [f"{x['outline']}px outline"] * bool(int(x.get("outline") or 0))
+            if extra:
+                notes.append(f"{c['id']}: title {', '.join(extra)} not carried (Basic Title has no such setting here); position and size are")
+            return (f'{ind}<title ref="r_title"{L} name="{_xa(_tl_name(p, c))}" {timing}{st}>\n{adj}'
+                    f'{ind}  <text><text-style ref="{sid}">{_xa(x["text"])}</text-style></text>\n'
+                    f'{ind}  <text-style-def id="{sid}"><text-style font="{_xa(x.get("family", "Helvetica"))}" fontSize="{x["size"]}" '
+                    f'fontColor="{_fcp_color(x["color"])}"' + (' bold="1"' if int(x.get("weight", 400)) >= 600 else "") + ' alignment="center"/></text-style-def>\n'
+                    f'{children}{ind}</title>\n')
+        a = p["assets"][c["asset"]]
+        if a["kind"] == "image":
+            return f'{ind}<video ref="r_{c["asset"]}"{L} name="{_xa(a["name"])}" {timing}>\n{adj}{children}{ind}</video>\n'
+        src = ' srcEnable="audio"' if kind == "audio" else ' srcEnable="video"' if a.get("has_audio") else ""
+        return (f'{ind}<asset-clip ref="r_{c["asset"]}"{L} name="{_xa(a["name"])}" {timing} start="{_fcp_t(p, it["in"])}"{src}>\n'
+                f'{retime}{adj}{children}{ind}</asset-clip>\n')
+
+    v1 = next((t for t in tracks if t["name"] == "V1"), None)
+    spine, cur = [], 0   # (offset, dur, local_start, item or None)
+    for it in (_tl_items(p, v1, notes) if v1 else []):
+        if it["start"] > cur:
+            spine.append((cur, it["start"] - cur, cur, None))
+        spine.append((it["start"], it["dur"], 0 if it["c"].get("text") else it["in"], it))
+        cur = it["start"] + it["dur"]
+    if cur < total:
+        spine.append((cur, total - cur, cur, None))
+    attached = {i: [] for i in range(len(spine))}
+    for t in tracks:
+        if t is v1:
+            continue
+        lane = int(t["name"][1:]) - 1 if t["kind"] == "video" else -int(t["name"][1:])
+        if t["kind"] == "video" and lane == 0:
+            lane = 1
+        for it in _tl_items(p, t, notes):
+            k = next(i for i, (o, d, _, _) in enumerate(spine) if o <= it["start"] < o + d)
+            o, _, ls, _ = spine[k]
+            attached[k].append(clip_xml(it, lane, ls + it["start"] - o, 0 if it["c"].get("text") else None, t["kind"], ind="          "))
+    body = []
+    for k, (o, d, ls, it) in enumerate(spine):
+        ch = "".join(attached[k])
+        if it is None:
+            body.append(f'        <gap name="Gap" offset="{_fcp_t(p, o)}" start="{_fcp_t(p, ls)}" duration="{_fcp_t(p, d)}">\n{ch}        </gap>\n'
+                        if ch else f'        <gap name="Gap" offset="{_fcp_t(p, o)}" start="{_fcp_t(p, ls)}" duration="{_fcp_t(p, d)}"/>\n')
+        else:
+            body.append(clip_xml(it, None, o, 0 if it["c"].get("text") else None, "video", ch))
+    doc = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n<fcpxml version="1.10">\n  <resources>\n' + "\n".join(res) + "\n  </resources>\n"
+           f'  <library>\n    <event name="{_xa(p["name"])}">\n      <project name="{_xa(p["name"])}">\n'
+           f'        <sequence format="r1" duration="{_fcp_t(p, total)}" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">\n'
+           '          <spine>\n' + "".join("    " + line + "\n" for b in body for line in b.rstrip("\n").split("\n")) +
+           '          </spine>\n        </sequence>\n      </project>\n    </event>\n  </library>\n</fcpxml>\n')
+    f = out_dir / f"{p['name']}.fcpxml"
+    f.write_text(doc, encoding="utf-8")
+    return [str(f)], notes
+
+
+def _otio_rt(p: dict, fr: float) -> dict:
+    return {"OTIO_SCHEMA": "RationalTime.1", "rate": p["fps"][0] / p["fps"][1], "value": float(fr)}
+
+
+def _otio_range(p: dict, start: float, dur: float) -> dict:
+    return {"OTIO_SCHEMA": "TimeRange.1", "duration": _otio_rt(p, dur), "start_time": _otio_rt(p, start)}
+
+
+def _otio_item(schema: str, name: str, rng: dict, **kw) -> dict:
+    return {"OTIO_SCHEMA": schema, "metadata": kw.pop("metadata", {}), "name": name, "source_range": rng, "effects": kw.pop("effects", []),
+            "markers": [], "enabled": True, "color": None, **kw}
+
+
+def _export_otio(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
+    """OpenTimelineIO JSON: every track, clip, gap and title; fades, transforms, speed and every other filter travel as effects with their parameters."""
+    notes, children = [], []
+    for t in _tl_tracks(p):
+        kids, cur = [], 0
+        for it in _tl_items(p, t, notes):
+            c = it["c"]
+            if it["start"] > cur:
+                kids.append(_otio_item("Gap.1", "", _otio_range(p, 0, it["start"] - cur)))
+            fx = [{"OTIO_SCHEMA": "Effect.1", "metadata": {"service": f["service"], "params": f["params"]}, "name": "", "effect_name": f.get("kid") or f["service"],
+                   "enabled": True} for f in c["filters"]]
+            if it["speed"] != 1:
+                fx.insert(0, {"OTIO_SCHEMA": "LinearTimeWarp.1", "metadata": {}, "name": "", "effect_name": "LinearTimeWarp", "enabled": True, "time_scalar": float(it["speed"])})
+            if c.get("text"):
+                ref = {"OTIO_SCHEMA": "GeneratorReference.1", "metadata": {}, "name": "", "available_range": None, "available_image_bounds": None,
+                       "generator_kind": "title", "parameters": {k: c["text"].get(k) for k in ("text", "size", "color", "geometry", "family", "weight", "outline", "olcolour", "bg")}}
+                rng = _otio_range(p, 0, it["dur"])
+            else:
+                a = p["assets"][c["asset"]]
+                avail = None if a["kind"] == "image" else _otio_range(p, 0, max(1, round(a["dur"] * p["fps"][0] / p["fps"][1])))
+                ref = {"OTIO_SCHEMA": "ExternalReference.1", "metadata": {}, "name": a["name"], "available_range": avail, "available_image_bounds": None,
+                       "target_url": Path(a["path"]).as_uri()}
+                rng = _otio_range(p, it["in"], it["dur"])
+            kids.append(_otio_item("Clip.2", _tl_name(p, c), rng, effects=fx, metadata={"10xeditor": {"clip": c["id"], "group": c.get("group")}},
+                                   media_references={"DEFAULT_MEDIA": ref}, active_media_reference_key="DEFAULT_MEDIA"))
+            cur = it["start"] + it["dur"]
+        children.append(_otio_item("Track.1", t["name"], None, children=kids, kind="Audio" if t["kind"] == "audio" else "Video"))
+    tl = {"OTIO_SCHEMA": "Timeline.1", "metadata": {"10xeditor": {"width": p["width"], "height": p["height"], "fps": p["fps"]}}, "name": p["name"],
+          "global_start_time": None, "tracks": _otio_item("Stack.1", "tracks", None, children=children)}
+    f = out_dir / f"{p['name']}.otio"
+    f.write_text(json.dumps(tl, indent=1), encoding="utf-8")
+    return [str(f)], notes
+
+
+@mcp.tool()
+def export_timeline(project: str, format: str = "otio") -> dict:
+    """Export the timeline to finish the edit in another editor. format = otio (OpenTimelineIO: everything, effects kept as metadata) | fcpxml
+    (Final Cut Pro / DaVinci Resolve: clips, in/out points, audio, titles, fades, opacity and static position/scale) | edl (CMX3600 cuts, one file per
+    track) | all. Files go to <project>/exports; media paths are absolute so the other app can relink them. Anything the format cannot carry is listed
+    in `dropped`, never silently skipped."""
+    fmts = {"otio": _export_otio, "fcpxml": _export_fcpxml, "edl": _export_edl}
+    want = list(fmts) if format == "all" else [format]
+    if any(f not in fmts for f in want):
+        raise ValueError("format: otio | fcpxml | edl | all")
+    p = load(project)
+    if not any(t["clips"] for t in p["tracks"]):
+        raise ValueError("the timeline is empty")
+    out_dir = pdir(project) / "exports"
+    out_dir.mkdir(exist_ok=True)
+    missing = sorted({p["assets"][c["asset"]]["path"] for t in p["tracks"] for c in t["clips"] if c.get("asset") and not Path(p["assets"][c["asset"]]["path"]).exists()})
+    files, dropped = [], {}
+    for f in want:
+        fs, notes = fmts[f](p, out_dir)
+        files += fs
+        dropped[f] = list(dict.fromkeys(notes))
+    res = {"format": format, "files": files, "dropped": dropped[want[0]] if len(want) == 1 else dropped}
+    if missing:
+        res["missing_media"] = missing
+    return res
 
 
 
