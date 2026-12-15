@@ -151,8 +151,14 @@ try:
     bounds = [0.0]
     for dur, _, _, _ in REEL:
         bounds.append(bounds[-1] + dur)
-    ok(all(abs(sh["start_s"] - bounds[i]) <= 0.08 and abs(sh["end_s"] - bounds[i + 1]) <= 0.08
-           for i, sh in enumerate(r["shots"])), f"shot boundaries match the fixture: {[(x['start_s'], x['end_s']) for x in r['shots']]}")
+    boundary_matches = all(abs(sh["start_s"] - bounds[i]) <= 0.08 and abs(sh["end_s"] - bounds[i + 1]) <= 0.08
+                           for i, sh in enumerate(r["shots"]))
+    if not boundary_matches:
+        scores = subprocess.run([ff, "-hide_banner", "-i", ref, "-vf",
+                                 "select='gte(scene,0)*between(t,14.8,15.1)+gte(scene,0)*between(t,17.3,17.6)',metadata=print:file=-",
+                                 "-an", "-f", "null", "-"], capture_output=True, text=True, check=True)
+        print("scene scores near the fixture's failing boundaries:\n" + scores.stdout)
+    ok(boundary_matches, f"shot boundaries match the fixture: {[(x['start_s'], x['end_s']) for x in r['shots']]}")
     P = s.load("rb")
     texts = [c["text"]["text"] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
     ok(sorted(texts) == sorted(["TEN TIPS", "SUBSCRIBE", "THE END"]), f"text came back as text clips: {texts}")
