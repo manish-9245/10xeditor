@@ -15,3 +15,4 @@ r1 = subprocess.run([py, str(app / "tools/render_previews.py"), "--out", str(out
 r2 = subprocess.run([py, str(app / "tools/render_previews.py"), "--out", str(real), "--plates", *plates, "--size", "480x270"])
 print("EXITS", r1.returncode, r2.returncode)
 # 180315
+# 191112
