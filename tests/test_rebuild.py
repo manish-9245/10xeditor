@@ -68,10 +68,10 @@ else:
 try:
     ff = s.exe("ffmpeg")
     mv = subprocess.run([s.exe("melt"), "-version"], capture_output=True, text=True).stdout.split()
-    old_mlt = sys.platform.startswith("linux") and bool(mv) and mv[0] == "melt" and tuple(int(x) for x in mv[1].split(".")[:2]) < (7, 30)
-    if old_mlt:
-        # MLT 7.22 (Ubuntu 24.04) composites a transparent colour clip as opaque black through qtblend; Kdenlive's own MLT (7.42 on the Mac)
-        # does not. Swap in affine on old MLT so the text-over-footage shots render as they do on the Mac.
+    # Ubuntu's MLT builds (7.22 on 24.04, 7.36 on 26.04 in CI) can composite a transparent colour clip as opaque black through qtblend;
+    # Kdenlive's own MLT on the Mac does not. Only for a distro melt on Linux: swap in affine, and allow for the black below.
+    distro_mlt = sys.platform.startswith("linux") and bool(mv) and mv[0] == "melt"
+    if distro_mlt:
         _bx = s.build_xml
         s.build_xml = lambda p, render=False: _bx(p, render).replace('name="mlt_service">qtblend<', 'name="mlt_service">affine<')
     raises(s.rebuild_video, "x", str(SCRATCH / "nope.mp4"), contains="no such file")
@@ -82,8 +82,8 @@ try:
     # ---- make the reference reel
     ocr_map = {}
     parts = []
-    expect = [k for _, k, _, _ in REEL]   # what each shot should read as; changed only for the old Linux MLT below
-    no_ink: set = set()                   # text lines the old Linux MLT did not draw at all
+    expect = [k for _, k, _, _ in REEL]   # what each shot should read as; changed only for a Linux distro MLT below
+    no_ink: set = set()                   # text lines a Linux distro MLT did not draw at all
     for i, (dur, kind, lines, srcd) in enumerate(REEL, 1):
         project = f"reel{i}"
         s.new_project(project, 1280, 720, "25/1")
@@ -122,9 +122,9 @@ try:
         actual_frames = int(frame_probe.stdout.strip())
         ok(actual_frames == frames, f"shot {i} normalized to {frames} frames, got {actual_frames}")
         parts.append(str(normalized))
-        if old_mlt and lines:
-            # MLT 7.22 on Linux can draw a text track's transparent background as opaque black, hiding the footage (and any text track
-            # below it). Only on that MLT: expect a live shot drawn that way to read as a text card, and skip the colour check for a
+        if distro_mlt and lines:
+            # A Linux distro MLT can draw a text track's transparent background as opaque black, hiding the footage (and any text track
+            # below it). Only there: expect a live shot drawn that way to read as a text card, and skip the colour check for a
             # line that was not drawn at all.
             mid = s._rgb(str(normalized), dur / 2, 1280)
             for txt, geom in lines:
