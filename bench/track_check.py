@@ -74,6 +74,23 @@ if result.get("face"):
     j = track(result["face"]["video"], "body")
     result["body_on_face_clip"] = {"frames": j["frames"], "found": j["found"]}
 
+# the two decode paths agree: 10 fps asks for single frames, 25 fps (the clip's own rate) reads every frame
+if result.get("face"):
+    import time as _tm
+    t0 = _tm.time(); lo = track(result["face"]["video"], "face"); tl = _tm.time() - t0
+    t0 = _tm.time(); hi = subprocess.run([av, "track", result["face"]["video"], "face", "25"], capture_output=True, text=True, timeout=600); th = _tm.time() - t0
+    hi = json.loads(hi.stdout)
+    by_t = {round(f["t"], 2): f for f in hi["track"]}
+    diffs = []
+    for f in lo["track"]:
+        g = by_t.get(round(f["t"], 2))
+        if g and f["points"].get("center") and g["points"].get("center"):
+            diffs.append(max(abs(f["points"]["center"][0] - g["points"]["center"][0]), abs(f["points"]["center"][1] - g["points"]["center"][1])))
+    result["decode_paths"] = {"fps10_frames": lo["frames"], "fps10_s": round(tl, 2), "fps25_frames": hi["frames"], "fps25_s": round(th, 2),
+                              "matched": len(diffs), "max_center_diff": round(max(diffs), 4) if diffs else None,
+                              "fps10_times": [f["t"] for f in lo["track"][:6]]}
+    print("decode paths", result["decode_paths"])
+
 # end-to-end effect: tracked_caption on the face clip, rendered with melt, 6-frame strip
 os.environ["KDENLIVE_PRO_ROOT"] = str(out / "projects")
 os.environ["TENX_HOME"] = str(out / "tenx")

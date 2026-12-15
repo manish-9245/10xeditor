@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {path: ci}
       - uses: actions/checkout@v4
-        with: {ref: fix/10-tracking, path: app}
+        with: {ref: fix/review-followups, path: app}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: brew install ffmpeg mlt >/dev/null && which melt && melt -version | head -1
