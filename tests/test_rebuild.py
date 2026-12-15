@@ -81,7 +81,8 @@ try:
     # ---- make the reference reel
     ocr_map = {}
     parts = []
-    expect = [k for _, k, _, _ in REEL]   # what each shot should read as, given what this machine's MLT actually rendered
+    expect = [k for _, k, _, _ in REEL]
+    no_ink: set = set()                   # text lines this machine's MLT did not draw at all   # what each shot should read as, given what this machine's MLT actually rendered
     for i, (dur, kind, lines, srcd) in enumerate(REEL, 1):
         project = f"reel{i}"
         s.new_project(project, 1280, 720, "25/1")
@@ -125,6 +126,9 @@ try:
             if still_part:
                 expect[i - 1] = "text"
                 print(f"  NOTE: this MLT rendered shot {i}'s footage as black under its text, so the shot is expected to read as a text card")
+                if float(s._rgb(str(normalized), dur / 2, 160).max()) < 60:   # and drew no text either: there is no ink to take a colour from
+                    no_ink.update(t for t, _ in lines)
+                    print(f"  NOTE: this MLT drew no text on shot {i} either, so its text colour is not checked")
     ref = str(SCRATCH / "reference.mp4")
     concat_inputs = [arg for part in parts for arg in ("-i", part)]
     concat_streams = "".join(f"[{i}:v]" for i in range(len(parts)))
@@ -181,7 +185,7 @@ try:
     P = s.load("rb")
     texts = [c["text"]["text"] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
     ok(sorted(texts) == sorted(["TEN TIPS", "FOR EDITORS", "SUBSCRIBE", "THE END"]), f"text came back as text clips, two lines in one shot included: {texts}")
-    cols = [c["text"]["color"].lstrip("#")[-6:] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
+    cols = [c["text"]["color"].lstrip("#")[-6:] for tr in P["tracks"] for c in tr["clips"] if c.get("text") and c["text"]["text"] not in no_ink]
     ok(all(min(int(h[k:k + 2], 16) for k in (0, 2, 4)) >= 200 for h in cols), f"text colour comes back near the white it was drawn in: {cols}")
     sizes = [c["text"]["size"] for tr in P["tracks"] for c in tr["clips"] if c.get("text")]
     ok(all(abs(z - 96) <= 24 for z in sizes), f"text size within a quarter of the original 96 px: {sizes}")
