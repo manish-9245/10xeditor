@@ -129,6 +129,7 @@ Also available directly: the `effectcraft` MCP server (upstream engine, 700+ com
 | Titles | `add_title` (lower_third, card, big, corner_tag), `kinetic_title`, `add_text(titler=True)` for editable Titler clips; quotes, &, <, emoji and newlines are safe |
 | Audio clean-up | `audio_fx`: voice_clean, denoise, eq_voice, compress, normalize, radio, telephone, bass_boost, echo, deep_voice, chipmunk; then `duck_music`, `set_target_loudness` |
 | Deliver | `export_media`: youtube_1080, youtube_4k, reels_9x16, square_1x1, whatsapp_small (small file), gif, prores (master), mp3, wav, thumbnail |
+| Finish in another editor | `export_timeline(format="fcpxml")` for Final Cut Pro / DaVinci Resolve, `"edl"` (CMX3600 cuts, one file per track), `"otio"` (OpenTimelineIO, keeps every effect as metadata) or `"all"`. Files land in `<project>/exports`; read `dropped` in the reply (with `format="all"` it is keyed by format) and `missing_media` (source files that have moved), and tell the user what did not carry over (EDL: titles, fades, effects; FCPXML: reverse speed, title backgrounds and outlines, non-standard effects) |
 Guards you can rely on: a failed edit leaves the project unchanged; rendering with a moved/deleted source file stops with "missing source file(s)" instead of rendering black; odd file names (spaces, quotes, accents, &) work. A 40-clip 80 s timeline draft-renders in about 30 s.
 **Not covered:** AI upscaling, and Google Images search (Google serves nothing to scripts now; use Openverse/Wikimedia/NASA or a keyed source the user supplies).
 
