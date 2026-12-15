@@ -3013,6 +3013,21 @@ def apple_ask(prompt: str) -> dict:
     return _apple("ask", prompt, timeout=120)
 
 
+def _speech_levels(src: str, start_s: float, dur_s: float, hop: float = 0.1):
+    """Loudness (dB) of the speech band every `hop` seconds, and the threshold above which it counts as speech (10 dB over the noise floor)."""
+    import numpy as np
+    r = subprocess.run([exe("ffmpeg"), "-v", "error", "-ss", str(start_s), "-t", str(dur_s), "-i", src, "-vn", "-ac", "1", "-ar", "16000",
+                        "-af", "highpass=f=120,lowpass=f=4000", "-f", "s16le", "-"], capture_output=True, timeout=600)
+    a = np.frombuffer(r.stdout, np.int16).astype(float) / 32768
+    n = int(16000 * hop)
+    k = len(a) // n
+    if k == 0:
+        return np.zeros(0), 0.0
+    db = 20 * np.log10(np.sqrt((a[:k * n].reshape(k, n) ** 2).mean(axis=1)) + 1e-6)
+    floor = float(np.percentile(db, 10))
+    return db, max(floor + 10, -50.0)
+
+
 def _diarize(src: str, start_s: float = 0, dur_s: float | None = None, fps: int = 10, min_pause_s: float = 0.5) -> dict:
     """Who is speaking when: local Parakeet word timings mark speech; Apple Vision locates faces, then mouth motion distinguishes speakers."""
     import numpy as np
@@ -3025,7 +3040,7 @@ def _diarize(src: str, start_s: float = 0, dur_s: float | None = None, fps: int 
     if dur <= 0:
         raise ValueError("start_s is past the end of the clip")
     # faces: one sample a second, clustered by horizontal position into seats
-    times = [round(start_s + i + 0.5, 2) for i in range(max(1, int(dur)))]
+    times = [round(start_s + min(i + 0.5, dur / 2), 2) for i in range(max(1, int(dur)))]   # a clip under a second is sampled in its middle
     res = _apple("analyze", *_frames_at(src, times))
     boxes = [b for r in res for b in (r.get("faces") or [])]
     if not boxes:
@@ -3052,9 +3067,15 @@ def _diarize(src: str, start_s: float = 0, dur_s: float | None = None, fps: int 
         a, b = max(0.0, float(word["s"])), min(dur, float(word["e"]))
         if b > a:
             talk[int(a * 10):min(steps, int(np.ceil(b * 10)))] = True
+    speech_from = "parakeet words"
+    if not talk.any():   # the recognizer heard no words: fall back to the loudness of the speech band, so audible talk still counts
+        db, thr = _speech_levels(src, start_s, dur)
+        if len(db):
+            talk[:min(steps, len(db))] = (db > thr)[:steps]
+            speech_from = "loudness (no words recognised)"
     if len(spk) == 1:
         segs = [{"speaker": "S1", "start_s": round(start_s, 2), "end_s": round(start_s + dur, 2)}]
-        return {"speakers": spk, "segments": segs, "confidence": 1.0, "speech_s": round(float(talk.sum()) * 0.1, 1),
+        return {"speakers": spk, "segments": segs, "confidence": 1.0, "speech_s": round(float(talk.sum()) * 0.1, 1), "speech_from": speech_from,
                 "note": "one face: nothing to choose between"}
     # mouth motion, from frames decoded at `fps`
     Wd = 480
@@ -3084,7 +3105,7 @@ def _diarize(src: str, start_s: float = 0, dur_s: float | None = None, fps: int 
         idx = np.clip((np.arange(steps) * 0.1 * fps).astype(int), 0, motion.shape[1] - 1)
         k = np.ones(5) / 5
         for i in range(len(spk)):
-            grid[i] = np.convolve(motion[i][idx], k, mode="same")
+            grid[i] = np.convolve(motion[i][idx], k, mode="full")[2:2 + steps]   # centred, and exactly `steps` long even for clips under 0.5 s
     order = np.argsort(-grid, axis=0)
     top, second = grid[order[0], np.arange(steps)], grid[order[1], np.arange(steps)]
     win = order[0]
@@ -3107,7 +3128,7 @@ def _diarize(src: str, start_s: float = 0, dur_s: float | None = None, fps: int 
                     cuts.append((int(sidx[k]), cur))
         for k2, (a, who) in enumerate(cuts):
             b = cuts[k2 + 1][0] if k2 + 1 < len(cuts) else steps
-            segs.append({"speaker": spk[who]["id"], "start_s": round(start_s + a * 0.1, 2), "end_s": round(start_s + b * 0.1, 2)})
+            segs.append({"speaker": spk[who]["id"], "start_s": round(start_s + min(dur, a * 0.1), 2), "end_s": round(start_s + min(dur, b * 0.1), 2)})
     else:
         who = int(np.argmax(grid.sum(axis=1))) if steps else 0
         segs = [{"speaker": spk[who]["id"], "start_s": round(start_s, 2), "end_s": round(start_s + dur, 2)}]
@@ -3122,7 +3143,7 @@ def _diarize(src: str, start_s: float = 0, dur_s: float | None = None, fps: int 
     for s in spk:
         s["talk_s"] = round(sum(x["end_s"] - x["start_s"] for x in segs if x["speaker"] == s["id"]), 1)
     return {"speakers": spk, "segments": segs, "confidence": round(min(1.0, 0.5 * conf + 0.5 * agree) if segs else 0.0, 3),
-            "speech_s": round(float(sp.sum()) * 0.1, 1)}
+            "speech_s": round(float(sp.sum()) * 0.1, 1), "speech_from": speech_from}
 
 
 @mcp.tool()
@@ -3166,7 +3187,8 @@ def smart_reframe(path: str, output: str | None = None, in_s: float = 0, dur_s: 
 def _reframe_speakers(src, d, output, in_s, dur_s, width, height, pr) -> dict:
     """One vertical crop per speaker turn, centred on that speaker's face, joined into one file."""
     iw = height * pr["w"] / pr["h"]
-    fit = lambda sx: max(0.0, min(1.0, (sx * iw - width / 2) / (iw - width)))  # noqa: E731
+    # when the scaled source is no wider than the output there is nothing to pan across, so keep the centre
+    fit = lambda sx: 0.5 if iw - width < 1 else max(0.0, min(1.0, (sx * iw - width / 2) / (iw - width)))  # noqa: E731
     cx = {s["id"]: s["center_x"] for s in d["speakers"]}
     out = Path(output).expanduser() if output else ROOT / "_fit" / f"{Path(src).stem}_spk_{int(in_s * 100)}_{int(dur_s * 100)}.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -3178,14 +3200,15 @@ def _reframe_speakers(src, d, output, in_s, dur_s, width, height, pr) -> dict:
         part = out.with_name(f"{out.stem}_part{i}.mp4")
         parts.append(portrait_fit(src, str(part), round(b - a, 3), a, width, height, "cover", focus_x=round(fit(cx[s["speaker"]]), 3))["file"])
     lst = out.with_suffix(".txt")
-    lst.write_text("".join(f"file '{Path(x).as_posix()}'\n" for x in parts))
+    q = lambda x: Path(x).as_posix().replace("'", "'\\''")   # noqa: E731  concat lists quote with '...'; a ' inside becomes '\''
+    lst.write_text("".join(f"file '{q(x)}'\n" for x in parts))
     r = run([exe("ffmpeg"), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(out)], 600)
     for x in parts:
         Path(x).unlink(missing_ok=True)
     lst.unlink(missing_ok=True)
     if r.returncode or not out.exists():
         raise RuntimeError("speaker reframe failed: " + r.stderr[-300:])
-    return {"file": str(out), "dur_s": dur_s, "reframe": {"follow": "speaker", "confidence": d["confidence"], "speakers": d["speakers"],
+    return {"file": str(out), "dur_s": round(probe(str(out))["dur"], 3), "reframe": {"follow": "speaker", "confidence": d["confidence"], "speakers": d["speakers"],
                                                           "cuts_s": [s["start_s"] for s in d["segments"][1:]], "segments": d["segments"]}}
 
 
@@ -4599,6 +4622,7 @@ def _speaker_grid(project: str, assets: list[str], start_s: float, dur_s: float,
     a = P0["assets"][aid]
     if a["kind"] != "video":
         raise ValueError("speaker_grid needs a video")
+    dur_s = min(dur_s, float(a["dur"]))   # never place tiles longer than the clip
     d = _diarize(a["path"], 0, dur_s)
     spk = d["speakers"]
     if not spk:

@@ -1,7 +1,8 @@
 """Speaker detection (issue #4): diarize, smart_reframe(follow="speaker") and layout(..., "speaker_grid").
 
 Generated clips have mouths that move on hand-labelled turns and silent audio; a deterministic transcriber stub supplies word timings. Without a Mac
-a stand-in apple-vision returns the known face boxes; REAL_APPLE_VISION=/path uses the real one.
+a stand-in apple-vision returns the known face boxes; REAL_APPLE_VISION=/path uses the real one, which has to find the drawn faces itself (it did on
+macOS 15 in CI); if it finds none the test stops with that reason, not a speaker-matching error.
 Run: python tests/test_diarize.py
 """
 import json
@@ -42,7 +43,7 @@ def raises(fn, *a, contains="", **kw):
     ok(False, f"{fn.__name__} did not raise")
 
 
-def make_clip(path, n_faces, turns, dur, mouths=True):
+def make_clip(path, n_faces, turns, dur, mouths=True, tone=False):
     """turns = [(speaker index, start, end, [(pause start, pause end), ...])]. Returns the face boxes [x, y_top, w, h] in 0..1."""
     boxes = []
     for i in range(n_faces):
@@ -50,6 +51,12 @@ def make_clip(path, n_faces, turns, dur, mouths=True):
         boxes.append([round(cx - 0.08, 3), 0.25, 0.16, 0.4])
     yy, xx = np.mgrid[0:H, 0:W]
     pcm = np.zeros(int(dur * SR), dtype=np.int16)
+    if tone:   # an audible 220 Hz voice-band tone while anyone talks, for the loudness fallback
+        tt = np.arange(len(pcm)) / SR
+        on = np.zeros(len(pcm), bool)
+        for _, t0, t1, ps in turns:
+            on |= (tt >= t0) & (tt < t1) & ~np.any([(tt >= p0) & (tt < p1) for p0, p1 in ps] or [np.zeros(len(pcm), bool)], axis=0)
+        pcm = (on * 8000 * np.sin(2 * np.pi * 220 * tt)).astype(np.int16)
     Path(str(path) + ".pcm").write_bytes(pcm.tobytes())
     ff = subprocess.Popen([s.exe("ffmpeg"), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
                            "-f", "s16le", "-ar", str(SR), "-ac", "1", "-i", str(path) + ".pcm", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p",
@@ -71,7 +78,7 @@ def make_clip(path, n_faces, turns, dur, mouths=True):
             img[((xx - cx) / (0.35 * rx)) ** 2 + ((yy - (cy + 0.5 * ry)) / (open_ * ry + 1e-3)) ** 2 <= 1] = (90, 20, 30)
         ff.stdin.write(img.tobytes())
     ff.stdin.close()
-    ff.wait()
+    assert ff.wait() == 0, f"ffmpeg could not make the test clip {path}"
     os.unlink(str(path) + ".pcm")
     return boxes
 
@@ -98,7 +105,7 @@ TRANSCRIPT_TURNS = {}
 def stub_transcribe(path, script=None, start_s=0, dur_s=None):
     clip_end = start_s + dur_s if dur_s is not None else float("inf")
     words = []
-    for _, t0, t1, pauses in TRANSCRIPT_TURNS[Path(path).name]:
+    for _, t0, t1, pauses in TRANSCRIPT_TURNS.get(Path(path).name, []):
         spans = []
         cursor = t0
         for p0, p1 in sorted(pauses):
@@ -161,6 +168,8 @@ try:
     s.new_project("dz", 1080, 1920, "25/1")
     a2 = s.ingest("dz", str(two))["asset"]
     d = s.diarize("dz", a2)
+    if os.environ.get("REAL_APPLE_VISION") and not d["speakers"]:
+        raise SystemExit("the real apple-vision helper found no faces in the drawn test faces; this run cannot check speaker matching")
     print("two:", d["confidence"], [(g["speaker"], g["start_s"], g["end_s"]) for g in d["segments"]])
     ok(len(d["speakers"]) == 2, f"two faces found: {d['speakers']}")
     acc = accuracy(d, T2, 20)
@@ -190,6 +199,24 @@ try:
         return px[:3]
     ok(edge(tile0, 2.5)[0] > 200 and edge(tile0, 2.5)[2] < 60, "left tile has the yellow border while the left person talks")
     ok(not (edge(tile0, 6.5)[0] > 200 and edge(tile0, 6.5)[2] < 60), "and not while the right person talks")
+
+    # ---- a source with an apostrophe in its path, an output the same shape as the source, a range that is not a whole tenth
+    odd = SCRATCH / "it's two.mp4"
+    shutil.copy(two, odd)
+    TRANSCRIPT_TURNS[odd.name] = T2
+    ro = s.smart_reframe(str(odd), output=str(SCRATCH / "out's" / "v.mp4"), in_s=0, dur_s=20, follow="speaker")
+    ok(Path(ro["file"]).exists() and ro["reframe"]["follow"] == "speaker", "an apostrophe in the paths does not break the speaker reframe")
+    ok(abs(ro["dur_s"] - s.probe(ro["file"])["dur"]) < 0.01, "dur_s is the length of the file made")
+    rl = s.smart_reframe(str(two), in_s=0, dur_s=20, width=1280, height=720, follow="speaker")
+    ok(Path(rl["file"]).exists(), "an output the same shape as the source does not divide by zero")
+    dn = s.diarize("dz", a2, start_s=1, dur_s=7.37)
+    ok(all(1 - 1e-6 <= g["start_s"] <= g["end_s"] <= 8.37 + 1e-6 for g in dn["segments"]), f"segments stay inside the range asked for: {dn['segments']}")
+    TRANSCRIPT_TURNS["tiny.mp4"] = [(0, 0, 0.3, [])]
+    tiny = SCRATCH / "tiny.mp4"
+    use_boxes(make_clip(tiny, 2, [(0, 0, 0.3, [])], 0.4))
+    dt = s.diarize("dz", s.ingest("dz", str(tiny))["asset"])
+    ok(dt["segments"] and dt["segments"][-1]["end_s"] <= 0.41, f"a clip under half a second does not crash: {dt['segments']}")
+    use_boxes(make_clip(two, 2, T2, 20))   # the two-person boxes again
 
     # ---- one person: nothing to switch
     one = SCRATCH / "one.mp4"
@@ -222,6 +249,18 @@ try:
     ag = s.ingest("dz", str(still))["asset"]
     gl = s.layout("dz", [ag], "speaker_grid", 30, 12)
     ok("under 0.6" in gl.get("note", ""), "the grid says nobody is highlighted")
+
+    # ---- the recognizer returns no words: audible speech still counts, from loudness
+    loud = SCRATCH / "loud.mp4"
+    use_boxes(make_clip(loud, 2, T2[:3], 12, tone=True))
+    dl = s.diarize("dz", s.ingest("dz", str(loud))["asset"])
+    ok(dl["speech_from"].startswith("loudness") and dl["speech_s"] > 6, f"no words, so speech comes from loudness: {dl['speech_from']}, {dl['speech_s']} s")
+    ok(len({g["speaker"] for g in dl["segments"]}) == 2, "and both speakers are still found")
+
+    # ---- a grid asked to run past the end of the clip
+    gp = s.layout("dz", [a2], "speaker_grid", 60, 25)
+    cl = s.find_clip(s.load("dz"), gp["slots"][0]["clip"])[1]
+    ok(abs(s.secs(s.load("dz"), cl["dur"]) - 20) < 0.1, f"tiles are as long as the clip, not the 25 s asked for: {s.secs(s.load('dz'), cl['dur'])}")
 
     # ---- bad input
     raises(s.diarize, "dz", "nope", contains="unknown asset")
