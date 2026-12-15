@@ -1,0 +1,5 @@
+# Optional AI upscaling (upscale tool). Installed by `install.sh --upscale` into ~/.10xeditor/upscale-venv, never the main venv.
+# Apple Silicon Mac only: torch 2.8 has no Intel Mac build (its macOS arm64 wheel is about 74 MB).
+# The model, Real-ESRGAN realesr-general-x4v3 (BSD-3-Clause, 4.9 MB), is downloaded by install.sh and checked against its SHA-256.
+torch==2.8.0
+numpy<2.3

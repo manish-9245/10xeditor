@@ -1,0 +1,2 @@
+# test-only dependencies (not needed to run 10xeditor)
+opentimelineio>=0.17

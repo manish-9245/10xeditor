@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # 10xeditor installer: discovers what you already have, installs only what is missing.
 #   curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | bash
-#   flags: --yes  --voice  --animation  --all  --no-claude  --dry-run  --help
+#   flags: --yes  --voice  --animation  --all  --judge  --stems  --upscale  --no-claude  --dry-run  --help
 set -euo pipefail
 
 SITE="${TENX_SITE:-https://10xeditor.buildwithmanish.com}"
 TENX_HOME="${TENX_HOME:-$HOME/.10xeditor}"
 SF2_URL="https://github.com/mrbumpy409/GeneralUser-GS/raw/main/GeneralUser-GS.sf2"
-YES=0; VOICE=0; ANIM=0; NOCLAUDE=0; DRY=0; ASKED_EXTRAS=1
+YES=0; VOICE=0; ANIM=0; JUDGE=0; STEMS=0; UPSCALE=0; NOCLAUDE=0; DRY=0; ASKED_EXTRAS=1
 
 usage() { sed -n '2,5p' "$0" 2>/dev/null || echo "see https://10xeditor.buildwithmanish.com"; }
 for a in "$@"; do case "$a" in
   --yes|-y) YES=1;; --voice) VOICE=1; ASKED_EXTRAS=0;; --animation) ANIM=1; ASKED_EXTRAS=0;; --all) VOICE=1; ANIM=1; ASKED_EXTRAS=0;;
-  --no-claude) NOCLAUDE=1;; --dry-run) DRY=1;; --help|-h) usage; exit 0;;
+  --judge) JUDGE=1; ASKED_EXTRAS=0;; --upscale) UPSCALE=1; ASKED_EXTRAS=0;; --stems) STEMS=1; ASKED_EXTRAS=0;; --no-claude) NOCLAUDE=1;; --dry-run) DRY=1;; --help|-h) usage; exit 0;;
   *) echo "unknown flag: $a"; exit 2;; esac; done
 
 if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; C=$'\033[36m'; D=$'\033[2m'; N=$'\033[0m'; else B=; G=; Y=; R=; C=; D=; N=; fi
@@ -137,11 +137,15 @@ fi
 step "Apple on-device analysis: faces, cut-outs, sound, free model (compiled locally from the kit)"
 AV="$TENX_HOME/apple-vision"
 if [ "$(uname -s)" != Darwin ]; then warn "Apple helpers are macOS-only; skipped"
-elif [ -x "$AV" ] && "$AV" avail >/dev/null 2>&1; then ok "apple-vision already built"
-elif ! command -v swiftc >/dev/null 2>&1 || ! xcrun --show-sdk-path >/dev/null 2>&1; then warn "needs Xcode command line tools (xcode-select --install); free analysis tools stay off, 10x repair retries"
+elif [ -x "$AV" ] && "$AV" avail >/dev/null 2>&1 && [ "$(cat "$AV.src-sha256" 2>/dev/null)" = "$(shasum -a 256 "$KIT/mcp/kdenlive-pro/apple/main.swift" | awk '{print $1}')" ]; then ok "apple-vision already built"
+elif ! command -v swiftc >/dev/null 2>&1 || ! xcrun --show-sdk-path >/dev/null 2>&1; then
+  if [ -x "$AV" ] && "$AV" avail >/dev/null 2>&1; then warn "apple-vision is older than this kit and Xcode command line tools are missing (xcode-select --install): the current helper stays in use, only tracking needs the rebuild"
+  else warn "needs Xcode command line tools (xcode-select --install); free analysis tools stay off, 10x repair retries"; fi
 elif [ "$DRY" = 1 ]; then ok "would compile apple/main.swift"
 else
+  # rebuilt when the kit's main.swift changes (new commands such as `track`), tracked by the source hash kept beside the binary
   SDKROOT="$(xcrun --show-sdk-path)" /usr/bin/swiftc -O -swift-version 5 "$KIT/mcp/kdenlive-pro/apple/main.swift" -o "$AV" >/dev/null 2>&1 \
+    && shasum -a 256 "$KIT/mcp/kdenlive-pro/apple/main.swift" | awk '{print $1}' > "$AV.src-sha256" \
     && ok "apple-vision built ($("$AV" avail 2>/dev/null))" || warn "could not compile apple-vision; the rest works without it"
 fi
 
@@ -156,14 +160,18 @@ if [ -n "$CLAUDE" ]; then
   done
   reg() { # reg name script [env...]
     local name="$1" script="$2"; shift 2
-    if "$CLAUDE" mcp get "$name" 2>/dev/null | grep -q "$KIT/mcp"; then ok "mcp    $name (already registered)"; return; fi
+    # keep an existing entry only when it runs this script with the same environment (a changed TENX_HOME or soundfont re-registers it)
+    local cur same=0 a; cur="$("$CLAUDE" mcp get "$name" 2>/dev/null || true)"
+    printf '%s' "$cur" | grep -qF "$script" && same=1
+    for a in "$@"; do [ "$a" = -e ] || printf '%s' "$cur" | grep -qF "$a" || same=0; done
+    if [ "$same" = 1 ]; then ok "mcp    $name (already registered)"; return; fi
     "$CLAUDE" mcp get "$name" >/dev/null 2>&1 && run "$CLAUDE" mcp remove "$name" -s user >/dev/null 2>&1 || true
     run "$CLAUDE" mcp add "$name" -s user "$@" -- "$VENV/bin/python" "$script" >/dev/null
     ok "mcp    $name"
   }
-  KENV=(); [ -n "$KD_APP" ] && KENV=(-e "KDENLIVE_BIN=$KD_APP"); [ -x "${EC_BIN:-}" ] && KENV+=(-e "EFFECTCRAFT_BIN=$EC_BIN")
+  KENV=(-e "TENX_HOME=$TENX_HOME"); [ -n "$KD_APP" ] && KENV+=(-e "KDENLIVE_BIN=$KD_APP"); [ -x "${EC_BIN:-}" ] && KENV+=(-e "EFFECTCRAFT_BIN=$EC_BIN")
   reg kdenlive-pro "$KIT/mcp/kdenlive-pro/server.py" ${KENV[@]+"${KENV[@]}"}
-  reg garageband-pro "$KIT/mcp/garageband-pro/server.py" -e "GBPRO_SOUNDFONT=$SF2"
+  reg garageband-pro "$KIT/mcp/garageband-pro/server.py" -e "GBPRO_SOUNDFONT=$SF2" -e "TENX_HOME=$TENX_HOME"
   if [ -x "$EC_BIN" ]; then
     if true; then   # always refresh: the allowed folders may have changed
       "$CLAUDE" mcp get effectcraft >/dev/null 2>&1 && run "$CLAUDE" mcp remove effectcraft -s user >/dev/null 2>&1 || true
@@ -195,6 +203,58 @@ if [ "$ANIM" = 1 ]; then
   RD="$HOME/rea-video"
   [ -d "$RD" ] || run git clone --depth 1 https://github.com/JuneYaooo/rea-video "$RD"
   if [ "$DRY" != 1 ] && [ -d "$RD" ]; then ( cd "$RD" && PYTHON_BIN="$PY" bash scripts/install_skill.sh ) >/dev/null 2>&1 && ok "rea-video ready" || warn "rea-video install failed; the editor works without it"; fi
+fi
+
+if [ "$JUDGE" = 1 ]; then
+  step "Music judge (Meta Audiobox Aesthetics, CC-BY-4.0 weights; PyTorch in its own venv, about 1 GB)"
+  JV="$TENX_HOME/judge-venv"; JM="$TENX_HOME/models/audiobox-aesthetics.pt"
+  JM_URL="https://dl.fbaipublicfiles.com/audiobox-aesthetics/checkpoint.pt"
+  JM_SHA="a4931a7a01c3e6733352e9d85371835f03bf9135f8b31e1583c23538811d4a32"
+  jm_ok() { [ -s "$JM" ] && [ "$(shasum -a 256 "$JM" | awk '{print $1}')" = "$JM_SHA" ]; }   # a truncated or stale checkpoint is downloaded again
+  if [ "$OS" = Darwin ] && [ "$ARCH" != arm64 ]; then warn "the music judge needs an Apple Silicon Mac (PyTorch has no Intel Mac build for this version); skipped"
+  elif [ ! -f "$KIT/requirements-judge.txt" ] || [ ! -f "$KIT/mcp/garageband-pro/judge.py" ]; then warn "this kit does not include the music judge yet; skipped (install from a checkout, or wait for the next kit release)"
+  elif [ -x "$JV/bin/python" ] && "$JV/bin/python" -c "import audiobox_aesthetics" >/dev/null 2>&1 && jm_ok; then ok "music judge already installed"
+  else
+    { [ -x "$JV/bin/python" ] || run "$PY" -m venv "$JV"; } \
+      && run "$JV/bin/python" -m pip install -q --upgrade pip \
+      && run "$JV/bin/python" -m pip install -q -r "$KIT/requirements-judge.txt" \
+      && run mkdir -p "$TENX_HOME/models" \
+      && { jm_ok || { run curl -fsSL "$JM_URL" -o "$JM.part" && { [ "$DRY" = 1 ] || [ "$(shasum -a 256 "$JM.part" | awk '{print $1}')" = "$JM_SHA" ]; } && run mv "$JM.part" "$JM"; }; } \
+      && ok "music judge installed" \
+      || { rm -f "$JM.part"; warn "music judge not installed (music still renders without it); retry with: 10x repair --judge"; }
+  fi
+fi
+if [ "$UPSCALE" = 1 ]; then
+  step "AI upscaling for low-res clips (Real-ESRGAN compact, BSD-3-Clause, 4.9 MB model; PyTorch in its own venv)"
+  UV="$TENX_HOME/upscale-venv"; UM="$TENX_HOME/models/realesr-general-x4v3.pth"
+  UM_URL="https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth"
+  UM_SHA="8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292"
+  if [ "$OS" = Darwin ] && [ "$ARCH" != arm64 ]; then warn "AI upscaling needs an Apple Silicon Mac (PyTorch has no Intel Mac build for this version); skipped"
+  elif [ ! -f "$KIT/requirements-upscale.txt" ] || [ ! -f "$KIT/mcp/kdenlive-pro/upscale.py" ]; then warn "this kit does not include AI upscaling yet; skipped (install from a checkout, or wait for the next kit release)"
+  elif [ -x "$UV/bin/python" ] && "$UV/bin/python" -c "import torch" >/dev/null 2>&1 && [ -s "$UM" ]; then ok "AI upscaling already installed"
+  else
+    { [ -x "$UV/bin/python" ] || run "$PY" -m venv "$UV"; } \
+      && run "$UV/bin/python" -m pip install -q --upgrade pip \
+      && run "$UV/bin/python" -m pip install -q -r "$KIT/requirements-upscale.txt" \
+      && run mkdir -p "$TENX_HOME/models" \
+      && { [ -s "$UM" ] || { run curl -fsSL "$UM_URL" -o "$UM.part" && { [ "$DRY" = 1 ] || [ "$(shasum -a 256 "$UM.part" | awk '{print $1}')" = "$UM_SHA" ]; } && run mv "$UM.part" "$UM"; }; } \
+      && ok "AI upscaling installed" \
+      || { rm -f "$UM.part"; warn "AI upscaling not installed (the rest works without it); retry with: 10x repair --upscale"; }
+  fi
+fi
+if [ "$STEMS" = 1 ]; then
+  step "Stem separation: vocals / instrumental / drums (Demucs, MIT; PyTorch is a large download, in its own venv)"
+  SV="$TENX_HOME/stems-venv"
+  if [ "$OS" = Darwin ] && [ "$ARCH" != arm64 ]; then warn "stem separation needs an Apple Silicon Mac (PyTorch has no Intel Mac build for this version); skipped"
+  elif [ ! -f "$KIT/requirements-stems.txt" ] || [ ! -f "$KIT/mcp/kdenlive-pro/stems.py" ]; then warn "this kit does not include stem separation yet; skipped (install from a checkout, or wait for the next kit release)"
+  elif [ -x "$SV/bin/python" ] && "$SV/bin/python" -c "import demucs, torch" >/dev/null 2>&1; then ok "stem separation already installed"
+  else
+    { [ -x "$SV/bin/python" ] || run "$PY" -m venv "$SV"; } \
+      && run "$SV/bin/python" -m pip install -q --upgrade pip \
+      && run "$SV/bin/python" -m pip install -q -r "$KIT/requirements-stems.txt" \
+      && run "$SV/bin/python" -c "from demucs.pretrained import get_model; get_model('htdemucs')" && ok "stem separation installed (htdemucs model cached)" \
+      || warn "stem separation not installed (the rest works without it); retry with: 10x repair --stems"
+  fi
 fi
 
 # ------------------------------------------------------------------ 9. the 10x command
