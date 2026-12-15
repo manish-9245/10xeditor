@@ -4,8 +4,8 @@ Last updated: 2026-12-14. Source: https://github.com/manish-9245/10xeditor. Webs
 
 ## What it is
 10xeditor is a toolkit that lets Claude Code edit video and make music on a Mac. It installs two MCP servers and two skills:
-- `kdenlive-pro` MCP server (123 tools) and skill: edits video in a real Kdenlive project and renders with Kdenlive's own melt engine.
-- `garageband-pro` MCP server (50 tools) and skill: composes, mixes and masters music, and opens it in GarageBand.
+- `kdenlive-pro` MCP server (127 tools) and skill: edits video in a real Kdenlive project, tracks captions to faces and hands, syncs multicamera footage, exports timelines to EDL/FCPXML/OTIO, separates audio into local stems, optionally upscales video locally, and renders with Kdenlive's own melt engine.
+- `garageband-pro` MCP server (51 tools) and skill: composes, mixes, masters, and evaluates music with a local music judge.
 - EffectCraft integration (`ec_*` tools): After-Effects-style custom motion graphics, light traces, flares, masked effects and cut transitions, previewed on the user's footage.
 
 ## Install
@@ -81,6 +81,7 @@ YouTube (official API key optional, yt-dlp download), NASA, Wikimedia Commons, I
 - `overlay`: One call:
 - `sfx_at`: Drop a sound effect (asset id or file path) at specific timeline times (hits on text pops, jokes, beats).
 - `audio_fx`: 
+- `separate_audio`: Split the sound of an audio or video asset into stems with a local model (Demucs, no key): vocals, instrumental (source minus vocals), drums, bass, other. Each stem becomes a new audio asset. Max 10 minutes of audio per call. Optional install: `10x repair --stems` (Apple Silicon Mac).
 - `apply_lut`: Apply a .cube colour LUT (film looks) to a video clip.
 - `freeze_frame`: Freeze the picture at a timeline time for hold_s seconds (splits the clip there, inserts a still, ripples everything after).
 - `caption_timeline`: Transcribe the speech on an audio track (default A1 = clip audio) and burn in captions at the right timeline times.
@@ -118,6 +119,7 @@ YouTube (official API key optional, yt-dlp download), NASA, Wikimedia Commons, I
 - `highlight_reel`: One call:
 - `cut_by_text`: Edit video by editing its transcript:
 - `sync_offset`: How far `other` is shifted from `ref`, found by matching their audio (works for two cameras or a camera + a separate recorder filming the same event).
+- `multicam`: Multi-camera edit of one event. Syncs every angle to the first by audio (angles below 0.5 confidence are rejected), cuts V1 between them and puts the first angle's sound on an audio track. `switch="beats"` cuts on the beat, rotating angles; `switch="manual"` takes `cuts=[{"at_s": 0, "angle": 0}, {"at_s": 4.2, "angle": 2}]` (seconds from `start_s`, angle = index into `assets`). No shot is shorter than `min_shot_s`; each angle also sits on a hidden track for re-cutting.
 - `match_color`: Make a clip's look match a reference shot (a photo, or a frame of a video):
 - `hf_overlay`: Render an HTML/CSS/GSAP motion graphic with HyperFrames into a TRANSPARENT clip and place it on the timeline.
 
@@ -151,7 +153,8 @@ YouTube (official API key optional, yt-dlp download), NASA, Wikimedia Commons, I
 - `spectrogram`: Render a spectrogram PNG of an audio file (then Read it to 'see' the mix:
 - `play_preview`: Play a file through the speakers (afplay); stop=True stops all previews.
 - `generate_song`: 
-- `score_for_video`: Compose background music of EXACTLY the video's length (ends on a resolved final chord with a fade), in the mood you name, and render it.
+- `judge_music`: Score a rendered track with Meta's Audiobox Aesthetics model (optional install): production quality, complexity, enjoyment, usefulness on 1-10. A learned proxy for taste, not taste.
+- `score_for_video`: Compose background music of EXACTLY the video's length (ends on a resolved final chord with a fade), in the mood you name, and render it. With the judge installed, rendering on and `variants` above 1 (default 3, up to 6), it renders that many versions, keeps the one with the highest production_quality + content_enjoyment and returns every version's scores; otherwise it makes one version.
 - `gb_status`: Is GarageBand installed/running, its version, whether macOS Accessibility (needed for menus/keys) is granted, and what the engine can do.
 - `gb_launch`: Start GarageBand (and bring it to the front).
 - `gb_quit`: Quit GarageBand.
@@ -175,10 +178,10 @@ YouTube (official API key optional, yt-dlp download), NASA, Wikimedia Commons, I
 
 ## Limits (stated plainly)
 - macOS only. Needs Kdenlive; GarageBand menu control needs Accessibility permission.
-- Source clips that are low resolution stay soft; AI upscaling is not built.
+- Source clips that are low resolution stay soft unless upscaled with `upscale` (optional install, Apple Silicon, at most 30 s per call); AI upscaling sharpens edges and text but cannot add detail the camera never caught.
 - Music quality is measured (tempo, key, loudness), not judged by ear.
 - Some of the ten EffectCraft transition styles and masked effects have not been checked frame by frame.
-- Multi-camera sync is not built. Google Images search returns nothing because Google blocks scripted queries.
+- Multi-camera editing (`multicam`) syncs angles by sound and cuts on the beat or where you say; switching on who is talking is not built. Google Images search returns nothing because Google blocks scripted queries.
 - Downloaded copyrighted music and memes can be muted or flagged if posted publicly; built for personal projects.
 
 ## License
@@ -186,7 +189,7 @@ PolyForm Noncommercial 1.0.0 (https://polyformproject.org/licenses/noncommercial
 
 ## FAQ
 Q: What is 10xeditor?
-A: 10xeditor is an open-source-visible toolkit that lets Claude Code edit video and make music on a Mac. It registers two MCP servers (kdenlive-pro with 123 tools and garageband-pro with 50 tools) and two skills that teach Claude the workflows: cloning a sample reel, cutting to the beat, After-Effects-style lights and motion graphics through EffectCraft, voiceover and captions, free stock media search, and composing and mastering music. It renders with Kdenlive's own melt engine and exports real .kdenlive projects.
+A: 10xeditor is an open-source-visible toolkit that lets Claude Code edit video and make music on a Mac. It registers two MCP servers (kdenlive-pro with 127 tools and garageband-pro with 51 tools) and two skills that teach Claude the workflows: tracking captions to faces and hands, syncing multicamera footage, exporting timelines to EDL/FCPXML/OTIO, separating audio into local stems, optional local video upscaling, cloning a sample reel, cutting to the beat, After-Effects-style lights and motion graphics through EffectCraft, voiceover and captions, free stock media search, and composing, mastering, and scoring music. It renders with Kdenlive's own melt engine and exports real .kdenlive projects.
 
 Q: Which apps and AI tools does it work with?
 A: It drives Kdenlive (video editing), GarageBand and fluidsynth (music) and EffectCraft (motion graphics), and is controlled by Claude Code through the Model Context Protocol. Skills install into any agent that reads skills.sh style skills with npx skills add manish-9245/10xeditor. It is macOS-only today.
