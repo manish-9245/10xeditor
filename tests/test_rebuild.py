@@ -149,8 +149,8 @@ try:
                            for i, sh in enumerate(r["shots"]))
     if not boundary_matches:
         print("detected boundaries:", [(x["start_s"], x["end_s"]) for x in r["shots"]])
-        scores = subprocess.run([ff, "-hide_banner", "-i", ref, "-vf",
-                                 "scdet=threshold=0,select='between(t,14.8,15.1)',metadata=print:file=-",
+        scores = subprocess.run([ff, "-ss", "14.8", "-t", "0.4", "-hide_banner", "-i", ref, "-vf",
+                                 "scdet=threshold=0,metadata=print:file=-",
                                  "-an", "-f", "null", "-"], capture_output=True, text=True, check=True)
         print("scene scores near the fixture's failing boundaries:\n" + scores.stdout + scores.stderr)
     ok(r["shot_count"] == 8, f"8 shots found, got {r['shot_count']}")
