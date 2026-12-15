@@ -115,7 +115,7 @@ jobs:
         with: {path: ci}
       - uses: actions/checkout@v4
         with: {ref: fix/6-live-reload, path: app}
-      - run: bash ci/bench/kdenlive_probe.sh "$PWD/app"
+      - run: bash ci/bench/kdenlive_sync.sh "$PWD/app"
       - name: images as text
         if: always()
         run: for f in out/*.jpg; do [ -f "$f" ] && echo "IMG $(basename "$f") $(base64 -i "$f" | tr -d '\n')"; done; true
