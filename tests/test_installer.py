@@ -29,7 +29,16 @@ def environment(root: Path) -> tuple[dict[str, str], Path, Path]:
     executable(fakebin / "fluidsynth", "#!/bin/sh\nexit 0\n")
     executable(fakebin / "rsync", '#!/bin/sh\n[ "${RSYNC_FAIL:-0}" = 1 ] && { echo "simulated rsync failure" >&2; exit 23; }\nexit 0\n')
     executable(fakebin / "shasum", '#!/bin/sh\nprintf "abc  %s\\n" "${3:-}"\n')
-    executable(fakebin / "curl", '#!/bin/sh\necho "$*" >> "$CURL_LOG"\nexit 22\n')
+    executable(fakebin / "curl", '''#!/bin/sh
+echo "$*" >> "$CURL_LOG"
+if [ "${CURL_MODE:-}" = "cache-repair" ]; then
+    case "$*" in
+        *kit.sha256*) printf "abc  kit.sha256\\n"; exit 0;;
+        *10xeditor-kit.tar.gz*) echo "simulated archive fetch" >&2; exit 23;;
+    esac
+fi
+exit 22
+''')
     executable(home / "Applications/kdenlive.app/Contents/MacOS/melt", "#!/bin/sh\nexit 0\n")
     env = os.environ.copy()
     env.update({
@@ -57,6 +66,28 @@ with tempfile.TemporaryDirectory(prefix="10x-installer-") as tmp:
        "rsync comparison errors are surfaced")
     ok("already installed, unchanged" not in result.stdout, "rsync failure is not reported as an unchanged kit")
 
+for stale_kind in ("file", "dangling symlink", "directory symlink"):
+    with tempfile.TemporaryDirectory(prefix="10x-installer-") as tmp:
+        root = Path(tmp)
+        env, _, tenx = environment(root)
+        kit = tenx / "kit"
+        external = root / "external"
+        if stale_kind == "file":
+            kit.write_text("stale")
+        elif stale_kind == "dangling symlink":
+            kit.symlink_to(root / "missing")
+        else:
+            external.mkdir()
+            (external / "sentinel").write_text("keep")
+            kit.symlink_to(external, target_is_directory=True)
+        env["RSYNC_FAIL"] = "1"
+        result = run_installer(INSTALL, env, "--no-claude")
+        ok(result.returncode != 0, f"{stale_kind} test stops at the controlled rsync failure")
+        ok("simulated rsync failure" in result.stderr, f"{stale_kind} is cleared before synchronization")
+        ok(kit.is_dir() and not kit.is_symlink(), f"{stale_kind} is replaced with the kit directory")
+        if stale_kind == "directory symlink":
+            ok((external / "sentinel").read_text() == "keep", "external directory contents remain untouched")
+
 with tempfile.TemporaryDirectory(prefix="10x-installer-") as tmp:
     root = Path(tmp)
     env, _, _ = environment(root)
@@ -68,6 +99,29 @@ with tempfile.TemporaryDirectory(prefix="10x-installer-") as tmp:
     ok(not curl_log.exists() or "kit.sha256" not in curl_log.read_text(), "remote dry-run skips the checksum request")
     ok("10xeditor-kit.tar.gz" in result.stdout, "remote dry-run still lists the planned kit download")
     ok(INSTALL.read_bytes() == SITE_INSTALL.read_bytes(), "published installer matches install.sh")
+
+with tempfile.TemporaryDirectory(prefix="10x-installer-") as tmp:
+    root = Path(tmp)
+    env, _, tenx = environment(root)
+    kit = tenx / "kit"
+    required = (
+        "requirements.txt",
+        "mcp/kdenlive-pro/server.py",
+        "mcp/garageband-pro/server.py",
+        "skills/kdenlive-pro/SKILL.md",
+        "skills/garageband-pro/SKILL.md",
+    )
+    for relative in required:
+        path = kit / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("present")
+    (kit / ".kit.sha256").write_text("abc\n")
+    env["CURL_MODE"] = "cache-repair"
+    result = run_installer(SITE_INSTALL, env, "--no-claude")
+    curl_log = Path(env["CURL_LOG"]).read_text()
+    ok(result.returncode != 0 and "simulated archive fetch" in result.stderr,
+       "a cached kit missing a required file triggers a refresh")
+    ok("10xeditor-kit.tar.gz" in curl_log, "missing 10x command forces a kit download despite a matching checksum")
 
 with tempfile.TemporaryDirectory(prefix="10x-installer-") as tmp:
     root = Path(tmp)

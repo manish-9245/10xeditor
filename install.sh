@@ -84,6 +84,7 @@ step "Fetching the kit"
 KIT="$TENX_HOME/kit"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
 run mkdir -p "$TENX_HOME"
+if [ -L "$KIT" ] || { [ -e "$KIT" ] && [ ! -d "$KIT" ]; }; then run rm -f "$KIT"; fi
 if [ -n "$HERE" ] && [ -f "$HERE/mcp/kdenlive-pro/server.py" ]; then
   ok "using local checkout $HERE"
   RS=(-a --delete --exclude .git --exclude site --exclude '*.tar.gz' --exclude '__pycache__' --exclude .venv)
@@ -102,7 +103,14 @@ else
     fi
     [ -n "$WANT" ] || { bad "kit checksum response was empty"; exit 1; }
   fi
-  if [ "$DRY" != 1 ] && [ -f "$KIT/.kit.sha256" ] && [ "$(cat "$KIT/.kit.sha256")" = "$WANT" ]; then KIT_STATE="already installed, unchanged"
+  KIT_VALID=1
+  for f in requirements.txt bin/10x mcp/kdenlive-pro/server.py mcp/garageband-pro/server.py \
+           skills/kdenlive-pro/SKILL.md skills/garageband-pro/SKILL.md; do
+    [ -s "$KIT/$f" ] || KIT_VALID=0
+  done
+  [ -x "$KIT/bin/10x" ] || KIT_VALID=0
+  if [ "$DRY" != 1 ] && [ "$KIT_VALID" = 1 ] && [ -f "$KIT/.kit.sha256" ] \
+     && [ "$(cat "$KIT/.kit.sha256")" = "$WANT" ]; then KIT_STATE="already installed, unchanged"
   else
     TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
     run curl -fsSL "$SITE/10xeditor-kit.tar.gz" -o "$TMP/kit.tgz"
