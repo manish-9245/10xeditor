@@ -192,4 +192,15 @@ with tempfile.TemporaryDirectory(prefix="10x-installer-") as tmp:   # a dry run 
         ok(f"would install {extra}" in result.stdout, f"dry-run says it would install {extra}:\n{result.stdout[-1500:]}")
         ok(f"{extra} installed" not in result.stdout, f"dry-run does not report {extra} as installed")
 
+with tempfile.TemporaryDirectory(prefix="10x-installer-") as tmp:   # a dry run with Homebrew present asks nothing, even with no terminal
+    root = Path(tmp)
+    env, home, _ = environment(root)
+    (home / "Applications/kdenlive.app/Contents/MacOS/melt").unlink()   # Kdenlive missing: Homebrew would install it
+    executable(root / "bin" / "brew", "#!/bin/sh\nexit 0\n")
+    for script in (INSTALL, SITE_INSTALL):
+        result = subprocess.run(["bash", str(script), "--dry-run", "--no-claude"], env=env, capture_output=True, text=True, timeout=30,
+                                stdin=subprocess.DEVNULL, start_new_session=True)   # no controlling terminal, as when piped from curl
+        ok(result.returncode == 0 and "[dry-run] brew install --cask kdenlive" in result.stdout,
+           f"{script.name} dry run shows the Homebrew step without asking: {result.returncode} {result.stdout[-300:]} {result.stderr[-300:]}")
+
 done(__file__)

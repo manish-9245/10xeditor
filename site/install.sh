@@ -68,7 +68,7 @@ if [ ${#MISSING[@]} -gt 0 ] || [ ${#CASKS[@]} -gt 0 ]; then
     [ ${#CASKS[@]} -gt 0 ] && run brew install --cask "${CASKS[@]}"
   elif ! have brew; then
     bad "Homebrew is needed to install: ${MISSING[*]:-} ${CASKS[*]:-}"; say "  Install it from https://brew.sh then run this again."; exit 1
-  elif ask "Install with Homebrew: ${MISSING[*]:-} ${CASKS[*]:+(cask: ${CASKS[*]})}?"; then
+  elif [ "$DRY" = 1 ] || ask "Install with Homebrew: ${MISSING[*]:-} ${CASKS[*]:+(cask: ${CASKS[*]})}?"; then   # a dry run only prints, so it asks nothing
     [ ${#MISSING[@]} -gt 0 ] && run brew install "${MISSING[@]}"
     [ ${#CASKS[@]} -gt 0 ] && run brew install --cask "${CASKS[@]}"
   else

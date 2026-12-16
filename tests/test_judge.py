@@ -72,6 +72,12 @@ try:
         g.JUDGE_MODEL.write_bytes(b"x")
         g._JUDGE_IMPORTS.clear()
         ok(g._judge_ready() is None, f"stand-in judge counts as installed: {g._judge_ready()}")
+        # output that is not the scores, or scores for too few files, is a RuntimeError like any other judge failure
+        (jv / "python").write_text('#!/bin/sh\n[ "$1" = -c ] && exit 0\necho "Traceback: not json"\n')
+        raises(g._judge, [silent], contains="could not read")
+        (jv / "python").write_text('#!/bin/sh\n[ "$1" = -c ] && exit 0\necho \'{"device": "cpu", "scores": [{"PQ": 5, "CE": 5}]}\'\n')
+        raises(g._judge, [silent, silent], contains="scored 1 of 2")
+        (jv / "python").write_text('#!/bin/sh\n[ "$1" = -c ] && exit 0\necho "scorer crashed" >&2\nexit 1\n')
         if can_render:
             r = g.score_for_video(long, 12, variants=2)
             ok("kept the first of 2 versions" in r.get("judge", "") and "scorer crashed" in r["judge"], f"judge failure falls back: {r}")

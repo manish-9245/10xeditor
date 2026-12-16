@@ -2076,8 +2076,8 @@ def upscale(project: str, asset: str, scale: float = 2, start_s: float = 0, dur_
         raise RuntimeError(f"the upscale model is missing ({UPSCALE_MODEL.name}). run: 10x repair --upscale")
     out_dir = pdir(project) / "upscaled"
     out_dir.mkdir(parents=True, exist_ok=True)
-    # a new name every run: a rerun never overwrites (or, if it fails, deletes) a file an earlier asset still uses
-    out = out_dir / f"{asset}-{f3(start_s)}s-{f3(dur)}s-x{f3(scale)}-{_t.strftime('%Y%m%d-%H%M%S')}-{os.getpid() % 10000}.mp4"
+    # a random name every run: a rerun or a second call at the same moment never overwrites (or, if it fails, deletes) a file an earlier asset still uses
+    out = out_dir / f"{asset}-{f3(start_s)}s-{f3(dur)}s-x{f3(scale)}-{uuid.uuid4().hex[:12]}.mp4"
     t0 = _t.time()
     r = run([str(py), str(Path(__file__).with_name("upscale.py")), exe("ffmpeg"), a["path"], f3(start_s), f3(dur), str(out),
              f3(scale), str(UPSCALE_MODEL), str(a["w"]), str(a["h"]), "/".join(map(str, a.get("fps") or [30, 1]))], max(3600, int(dur * 420) + 600))   # CPU runs at 3 to 5 min per second of video
@@ -5063,7 +5063,7 @@ def _export_fcpxml(p: dict, out_dir: Path) -> tuple[list[str], list[str]]:
                 s0, s1 = it["in"], it["in"] + it["dur"]
                 retime = (f'{ind}  <timeMap><timept time="{_fcp_t(p, s0)}" value="{_fcp_t(p, s0)}" interp="linear"/>'
                           f'<timept time="{_fcp_t(p, s1)}" value="{_fcp_t(p, s0 + round(it["dur"] * it["speed"]))}" interp="linear"/></timeMap>\n')
-            elif it["speed"] < 0:   # a still image has no speed to carry, so it gets no note
+            elif it["speed"] < 0 and p["assets"][c["asset"]]["kind"] != "image":   # a still image has no direction, so no note
                 notes.append(f"{c['id']}: reverse speed {it['speed']:g}x exported forward at normal speed (same length, from the in-point)")
         timing = f'offset="{_fcp_t(p, offset)}" duration="{_fcp_t(p, it["dur"])}"'
         if c.get("text"):

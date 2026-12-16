@@ -39,7 +39,7 @@ For an English source, Parakeet is already enough; Whisper is needed when the *s
 | Model | Size | Licence | Login | Hindi | Punjabi |
 |---|---|---|---|---|---|
 | NLLB-200 distilled 600M, whole transcript | about 2.5 GB, load 63.7 s | **CC-BY-NC-4.0 (non-commercial)** | no | 15.7 s. Readable, with errors: "lentils" became "lens", "onion" became "garlic", one phrase repeated | 6.5 s. **Fell into a loop**: "some light" repeated five times |
-| NLLB-200 600M, sentence by sentence, `no_repeat_ngram_size=3` | same | same | no | 8.8 s. No repeats, other errors: "welcome back" became "welcome, but the channel came back", "chop" became "beggar" | 5.2 s. No loop, but it dropped the tomatoes, ginger and cumin, and the last sentence lost its meaning |
+| NLLB-200 distilled 600M, sentence by sentence, `no_repeat_ngram_size=3` | same | same | no | 8.8 s. No repeats, other errors: "welcome back" became "welcome, but the channel came back", "chop" became "beggar" | 5.2 s. No loop, but it dropped the tomatoes, ginger and cumin, and the last sentence lost its meaning |
 | M2M100 418M | about 1.9 GB, load 43.3 s | MIT | no | 31.2 s (CPU). Readable, with errors: "lentils" became "lens", "cup" became "glass", "onion" became "grain" | 13.5 s. **Unusable**: the output is an unrelated sentence about price lists |
 | AI4Bharat IndicTrans2 en-indic dist-200M | not checked | MIT | **yes** (gated) | not run | not run |
 | MADLAD-400 3B | 3 billion parameters, not downloaded | Apache-2.0 | no | not run | not run |
@@ -67,15 +67,16 @@ The full Hindi and Punjabi outputs are in the results file.
 
 ## Recommendation
 
-Build **Hindi first, with Whisper (or Parakeet for English sources), NLLB-200 600M, and Kokoro's Hindi voices.**
+Build **Hindi first, with Whisper (or Parakeet for English sources), NLLB-200 distilled 600M (`facebook/nllb-200-distilled-600M`), and Kokoro's Hindi voices.**
 
 1. **Hearing the speech:** Parakeet when the source is English (already installed, gives word times). Whisper turbo when
    the source is another language.
-2. **Translation:** NLLB-200 600M, run line by line (one caption line at a time, not the whole transcript), with
+2. **Translation:** NLLB-200 distilled 600M, run line by line (one caption line at a time, not the whole transcript), with
    `no_repeat_ngram_size=3` against loops. Measured: this stopped the Punjabi loop and the Hindi repeat, but it still makes
    word errors, so every translated line needs review. It needs a clear opt-in during installation that says it is for
-   non-commercial use. M2M100 (MIT) can be the commercial fallback for Hindi only; its Hindi was close to NLLB's but about
-   twice as slow here (on the CPU).
+   non-commercial use. M2M100 (MIT) can be the commercial fallback for Hindi only; its Hindi was close to NLLB's, but it took
+   31.2 s for the Hindi against 8.8 s for NLLB line by line. M2M100 ran on the CPU and NLLB on the GPU (`mps`), so part of
+   that gap is the device, not the model.
 3. **Voice:** Kokoro `hf_alpha` or `hm_omega`. They were the clearest Hindi voices measured, Apache-licensed, and already
    installed with `--voice`.
 4. **Fitting:** keep each translated line inside the time of the line it replaces: speed it up by at most 15%, and if it is

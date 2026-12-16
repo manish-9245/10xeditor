@@ -127,8 +127,13 @@ def pieces(path, longest=8.0):
     cuts, start, run = [], 0, 0
     for k, q in enumerate(quiet):
         run = run + 1 if q else 0
-        if run * 0.02 >= 0.2 and (k * hop - start) / sr >= longest * 0.5:
+        since = (k * hop - start) / sr
+        if run * 0.02 >= 0.2 and since >= longest * 0.5:
             cuts.append(k * hop - run * hop // 2)
+            start, run = cuts[-1], 0
+        elif since >= longest:   # no pause long enough: cut at the quietest 20 ms of this piece's second half
+            lo = start // hop + int(longest * 0.5 / 0.02)
+            cuts.append((lo + int(np.argmin(rms[lo:k + 1]))) * hop)
             start, run = cuts[-1], 0
     out = []
     for n, (x, y) in enumerate(zip([0, *cuts], [*cuts, len(a)])):

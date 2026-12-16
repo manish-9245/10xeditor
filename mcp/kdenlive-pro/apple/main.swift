@@ -217,6 +217,8 @@ func trackPoints(path: String, kind: String, fps: Double, start: Double, dur: Do
                 fail("cannot decode \(path) at \(t)s")
             }
             let at = actual.seconds.isFinite ? actual.seconds : t
+            // the tolerance lets the frame come from just outside the section: leave it out rather than track outside it
+            if at < t0 - 0.0005 || at >= t1 { t += step; continue }
             if at > last + 0.0005 { analyze(VNImageRequestHandler(cgImage: img, orientation: .up), at); last = at }
             t += step
         }

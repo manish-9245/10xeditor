@@ -1056,11 +1056,23 @@ def _judge(paths: list) -> list:
     why = _judge_ready()
     if why:
         raise RuntimeError(why)
-    r = run([str(JUDGE_VENV / "bin" / "python"), str(HERE / "judge.py"), tool("ffmpeg"), str(JUDGE_MODEL)] + [str(x) for x in paths], 1800)
+    # every failure is a RuntimeError, so score_for_video can keep its first version whatever went wrong
+    try:
+        r = run([str(JUDGE_VENV / "bin" / "python"), str(HERE / "judge.py"), tool("ffmpeg"), str(JUDGE_MODEL)] + [str(x) for x in paths], 1800)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("music judge did not finish within 30 minutes") from None
+    except OSError as e:
+        raise RuntimeError(f"music judge could not start: {e}") from None
     if r.returncode:
         raise RuntimeError("music judge failed: " + r.stderr.strip()[-400:])
-    out = json.loads(r.stdout.strip().splitlines()[-1])
-    return [{JUDGE_AXES[k]: v for k, v in s.items() if k in JUDGE_AXES} | {"device": out["device"]} for s in out["scores"]]
+    try:
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        res = [{JUDGE_AXES[k]: v for k, v in s.items() if k in JUDGE_AXES} | {"device": out["device"]} for s in out["scores"]]
+    except (ValueError, IndexError, KeyError, TypeError, AttributeError) as e:
+        raise RuntimeError(f"music judge printed output it could not read ({type(e).__name__}): {r.stdout.strip()[-200:]}") from None
+    if len(res) != len(paths) or any(not {"production_quality", "content_enjoyment"} <= set(s) for s in res):
+        raise RuntimeError(f"music judge scored {len(res)} of {len(paths)} files, or left out an axis")
+    return res
 
 
 @mcp.tool()
