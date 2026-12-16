@@ -61,6 +61,8 @@ raises(s.add_title, P, "x", 0, 1, style="nope", contains="style")
 raises(s.add_title, P, "  ", 0, 1, style="typewriter", contains="text is empty")
 raises(s.add_title, P, "Hi", 0, 0, style="typewriter", contains="dur_s must be > 0")
 raises(s.add_title, P, "Hi", 0, 1, style="typewriter", track="A1", contains="video track")
+raises(s.add_title, P, "Hi", 0, 1, style="typewriter", track="V0", contains="video track")
+raises(s.add_title, P, "Hi", 0, 1, style="typewriter", track="V100", contains="video track")
 _real_render = s._ec_render
 s._ec_render = lambda project, body, params, du, name="gfx": (img, Path(s.load(project)["assets"][img]["path"]))   # stand-in: EffectCraft is macOS only
 try:

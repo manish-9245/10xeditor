@@ -644,7 +644,7 @@ def _ec_title(project, text, start_s, dur_s, style, subtitle, color, accent, fon
         raise ValueError("text is empty: give the words to show")
     if float(dur_s) <= 0:
         raise ValueError("dur_s must be > 0")
-    if not re.fullmatch(r"V\d+", track or ""):
+    if not re.fullmatch(r"V[1-9]\d?", track or ""):   # the names ensure_track accepts, checked before anything renders
         raise ValueError("track must be a video track like V3")
     for v, n in ((color, "color"), (accent, "accent")):
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", v or ""):
