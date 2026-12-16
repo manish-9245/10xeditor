@@ -8,7 +8,7 @@
 
 [Website and flows](https://10xeditor.buildwithmanish.com) · [Install](#install) · [What it does](#what-it-does) · [FAQ](#faq) · [Gaps and roadmap](docs/GAPS.md)
 
-![Platform](https://img.shields.io/badge/platform-macOS-lightgrey) ![MCP tools](https://img.shields.io/badge/MCP%20tools-178-d4ff3a) ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)
+![Platform](https://img.shields.io/badge/platform-macOS-lightgrey) ![MCP tools](https://img.shields.io/badge/MCP%20tools-179-d4ff3a) ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)
 
 </div>
 

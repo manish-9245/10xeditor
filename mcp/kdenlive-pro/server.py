@@ -946,14 +946,17 @@ def export_kdenlive(project: str, open_app: bool = False) -> dict:
     return {"file": str(f)}
 
 
+def _osa_error(err: str) -> Exception:
+    if "-1719" in err or "-25211" in err or "assistive" in err.lower() or "not allowed" in err.lower():
+        return PermissionError("macOS blocked the app running this server from controlling Kdenlive. Allow it in System Settings > Privacy & "
+                               "Security > Accessibility (and Automation > System Events), then call again.")
+    return RuntimeError(f"AppleScript failed: {err[-300:]}")
+
+
 def _osa(script: str, timeout: int = 20) -> str:
     r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=timeout)
     if r.returncode:
-        err = r.stderr.strip()
-        if "-1719" in err or "-25211" in err or "assistive" in err.lower() or "not allowed" in err.lower():
-            raise PermissionError("macOS blocked the app running this server from controlling Kdenlive. Allow it in System Settings > Privacy & Security > "
-                                  "Accessibility (and Automation > System Events), then call again.")
-        raise RuntimeError(f"AppleScript failed: {err[-300:]}")
+        raise _osa_error(r.stderr.strip())
     return r.stdout.strip()
 
 
@@ -965,17 +968,52 @@ def _kd_windows() -> list[str]:
     return [w.strip() for w in out.split(",") if w.strip()]
 
 
+_KD_ENGLISH = ("this tool finds Kdenlive's menus by their English names (File > Revert, Edit > Undo), and they were not found. "
+               "Switch Kdenlive to English with Help > Switch Application Language, restart it, then call again. Nothing was changed.")
+
+
 def _kd_undo_enabled() -> bool:
     # the item reads "Undo" or "Undo <last action>"
-    return _osa(_KD + ' to get enabled of (first menu item of menu "Edit" of menu bar item "Edit" of menu bar 1 whose name starts with "Undo")') == "true"
+    try:
+        return _osa(_KD + ' to get enabled of (first menu item of menu "Edit" of menu bar item "Edit" of menu bar 1 '
+                    'whose name starts with "Undo")') == "true"
+    except RuntimeError as e:
+        if "-1728" in str(e) or "-1719" in str(e):
+            raise RuntimeError(_KD_ENGLISH) from None
+        raise
+
+
+def _kd_has_revert() -> bool:
+    try:
+        return _osa(_KD + ' to exists menu item "Revert" of menu "File" of menu bar item "File" of menu bar 1') == "true"
+    except RuntimeError:
+        return False
+
+
+def _kd_document() -> str | None:
+    """The file the Kdenlive window reports through accessibility (AXDocument), or None; Kdenlive 26.08 reports none."""
+    try:
+        v = _osa(_KD + ' to get value of attribute "AXDocument" of (first window whose name contains " / ")')
+    except (RuntimeError, PermissionError):
+        return None
+    if not v or v == "missing value":
+        return None
+    if v.startswith("file://"):
+        from urllib.parse import unquote, urlparse
+        v = unquote(urlparse(v).path)
+    return v
 
 
 @mcp.tool()
 def sync_to_kdenlive(project: str, wait_s: float = 15) -> dict:
     """Show the latest edits in the Kdenlive window that has this project open (macOS): writes <project>.kdenlive, then reloads it with
     Kdenlive's File > Revert. Refuses, changing nothing, if the window has edits of its own since the file was opened (Undo is available),
-    because the reload would throw them away; save those under another name or undo them first. Needs Accessibility permission for the
-    app running this server. Kdenlive has no D-Bus service or reload command on macOS, so this drives its menu."""
+    because the reload would throw them away; undo them, or save them under another name (Kdenlive then shows that copy, so reopen this
+    project before calling again). Needs Accessibility permission for the app running this server. Kdenlive has no D-Bus service or
+    reload command on macOS, so this drives its menu by the English names, File > Revert and Edit > Undo; with Kdenlive in another
+    language it refuses. The window title shows only the project name, so a project with the same name in another folder looks the same;
+    when Kdenlive reports the open file's path, a different path is refused. It answers only Kdenlive's revert question, and any other
+    dialog that appears (Clip Problems, for example) is left for the user and reported."""
     if sys.platform != "darwin":
         raise RuntimeError("sync_to_kdenlive drives Kdenlive's menu through macOS accessibility; on other systems call export_kdenlive and "
                            "reopen the file in Kdenlive (File > Revert).")
@@ -984,7 +1022,7 @@ def sync_to_kdenlive(project: str, wait_s: float = 15) -> dict:
     if not _osa('tell application "System Events" to (exists (first process whose name contains "denlive"))') == "true":
         raise RuntimeError(f"Kdenlive is not open. Call export_kdenlive('{project}', open_app=True) to open the project in it.")
     # Kdenlive's window title is "<project> / <profile>", with "*" after the name while the window has unsaved edits
-    is_main = lambda w: name in w or re.match(rf"^{re.escape(project)}\*?( / |$)", w)  # noqa: E731
+    is_main = lambda w: bool(re.match(rf"^\s*{re.escape(project)}(\.kdenlive)?\*?( / |$)", w))  # noqa: E731
     wins = _kd_windows()
     mains = [w for w in wins if is_main(w)]
     if not mains:
@@ -993,29 +1031,47 @@ def sync_to_kdenlive(project: str, wait_s: float = 15) -> dict:
     if len(wins) > len(mains):
         raise RuntimeError(f"Kdenlive has a dialog open ({[w for w in wins if not is_main(w)]}). Close it in Kdenlive, then call again.")
     if any(re.match(rf"^{re.escape(project)}\*", w) for w in mains):
-        raise RuntimeError("the Kdenlive window has unsaved edits (its title shows *), and the reload would discard them. Save them with "
-                           "File > Save As under another name, or undo them, then call again. Nothing was changed.")
+        raise RuntimeError("the Kdenlive window has unsaved edits (its title shows *), and the reload would discard them. Undo them, or "
+                           f"save them with File > Save As under another name (Kdenlive then shows that copy, so reopen {name} in it), "
+                           "then call again. Nothing was changed.")
     if _kd_undo_enabled():
         raise RuntimeError("the Kdenlive window has edits made there since the file was opened (Edit > Undo is available), and the reload "
-                           "would discard them. Undo them, or save them with File > Save As under another name, then call again. "
-                           "Nothing was changed.")
+                           "would discard them. Undo them, or save them with File > Save As under another name (Kdenlive then shows that "
+                           f"copy, so reopen {name} in it), then call again. Nothing was changed.")
     f = pdir(project) / name
+    doc = _kd_document()
+    if doc and Path(doc).resolve() != f.resolve():
+        raise RuntimeError(f"the Kdenlive window has {doc} open, not {f}. Open the project with export_kdenlive('{project}', open_app=True). "
+                           "Nothing was changed.")
+    if not _kd_has_revert():
+        raise RuntimeError(_KD_ENGLISH)
     f.write_text(build_xml(p))
     _osa(_KD + ' to set frontmost to true')
     # a click that opens a modal dialog can block System Events until the dialog closes, so it runs on its own
     click = subprocess.Popen(["osascript", "-e", _KD + ' to click menu item "Revert" of menu "File" of menu bar item "File" of menu bar 1'],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    is_revert = lambda w: "revert" in w.lower()  # noqa: E731   Kdenlive's question is titled "Revert to last saved version"
     t0 = _time.time()
-    confirmed, shown, presses = False, False, 0
+    confirmed, shown, presses, other, other_since = False, False, 0, [], None
     while _time.time() - t0 < wait_s:
         _time.sleep(0.5)
+        if click.poll() not in (None, 0):
+            break
         wins = _kd_windows()
         extra = [w for w in wins if not is_main(w)]
-        if extra and (not confirmed or presses):   # Kdenlive asks before reverting; the window was checked clean above, so nothing is lost
+        other = [w for w in extra if not is_revert(w)]
+        if other:
+            # not the revert question (Clip Problems, a missing-file prompt): press nothing in it, and stop once it stays up
+            other_since = other_since or _time.time()
+            if _time.time() - other_since > 5:
+                break
+            continue
+        other_since = None
+        if extra:   # only the revert question is up; the window was checked clean above, so nothing is lost
             # Qt's buttons can sit in groups and carry an icon, so look through the whole dialog and match on part of the name
             try:
                 found = _osa('tell application "System Events" to tell (first process whose name contains "denlive")\n'
-                    '  repeat with w in windows\n    if name of w does not contain "' + project + ' /" then\n'
+                    '  repeat with w in windows\n    if name of w contains "Revert" then\n'
                     '      repeat with b in (entire contents of w)\n        set n to ""\n'
                     '        try\n          if class of b is button then set n to (name of b as text) & " " & (description of b as text)\n        end try\n'
                     '        repeat with label in {"Continue", "Yes", "Revert", "OK"}\n'
@@ -1025,18 +1081,27 @@ def sync_to_kdenlive(project: str, wait_s: float = 15) -> dict:
                 found = ""
             if found == "clicked":
                 confirmed = True
-            elif any("revert" in w.lower() for w in extra) and presses < 3:
+            elif presses < 3:
                 # the revert question's default button is Continue: press Return in it
                 _osa(_KD + ' to set frontmost to true')
                 _osa(_KD + ' to keystroke return')
                 presses += 1
                 confirmed = True
             continue
-        if any(is_main(w) for w in wins) and not extra and _time.time() - t0 > 2 and click.poll() is not None and not _kd_undo_enabled():
+        if any(is_main(w) for w in wins) and _time.time() - t0 > 2 and click.poll() == 0 and not _kd_undo_enabled():
             shown = True
             break
-    if click.poll() is None:
+    rc = click.poll()
+    if rc is None:
         click.kill()
+    elif rc != 0:
+        err = (click.stderr.read() if click.stderr else "").strip()
+        if "-1728" in err:
+            raise RuntimeError(_KD_ENGLISH.replace("Nothing was changed.", f"{name} on disk is up to date."))
+        raise _osa_error(f"File > Revert could not be clicked in Kdenlive: {err}")
+    if other:
+        raise RuntimeError(f"Kdenlive is showing a dialog ({other}) after File > Revert. Nothing was pressed in it; answer it in Kdenlive. "
+                           f"{name} on disk is up to date.")
     if not shown:
         raise RuntimeError(f"Kdenlive did not come back to {name} within {wait_s:g} s after File > Revert (windows: {_kd_windows()}). "
                            "Look at the Kdenlive window; the file on disk is up to date.")
