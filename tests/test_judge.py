@@ -77,6 +77,8 @@ try:
         raises(g._judge, [silent], contains="could not read")
         (jv / "python").write_text('#!/bin/sh\n[ "$1" = -c ] && exit 0\necho \'{"device": "cpu", "scores": [{"PQ": 5, "CE": 5}]}\'\n')
         raises(g._judge, [silent, silent], contains="scored 1 of 2")
+        (jv / "python").write_text('#!/bin/sh\n[ "$1" = -c ] && exit 0\necho \'{"device": "cpu", "scores": [{"PQ": 5, "PC": 4, "CE": 5}]}\'\n')
+        raises(g._judge, [silent], contains="left out an axis")
         (jv / "python").write_text('#!/bin/sh\n[ "$1" = -c ] && exit 0\necho "scorer crashed" >&2\nexit 1\n')
         if can_render:
             r = g.score_for_video(long, 12, variants=2)

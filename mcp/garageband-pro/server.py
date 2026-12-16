@@ -1070,7 +1070,7 @@ def _judge(paths: list) -> list:
         res = [{JUDGE_AXES[k]: v for k, v in s.items() if k in JUDGE_AXES} | {"device": out["device"]} for s in out["scores"]]
     except (ValueError, IndexError, KeyError, TypeError, AttributeError) as e:
         raise RuntimeError(f"music judge printed output it could not read ({type(e).__name__}): {r.stdout.strip()[-200:]}") from None
-    if len(res) != len(paths) or any(not {"production_quality", "content_enjoyment"} <= set(s) for s in res):
+    if len(res) != len(paths) or any(not set(JUDGE_AXES.values()) <= set(s) for s in res):
         raise RuntimeError(f"music judge scored {len(res)} of {len(paths)} files, or left out an axis")
     return res
 
