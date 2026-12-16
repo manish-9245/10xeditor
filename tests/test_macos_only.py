@@ -8,6 +8,8 @@ if sys.platform != "darwin":
     skip("Apple Vision helper (apple_analyze, smart_reframe) is macOS-only")
     skip("EffectCraft (ec_* tools) is a macOS binary")
     skip("the open Kdenlive window is macOS-only here")
+    s.new_project("syncx", 640, 360, "25/1")
+    raises(s.sync_to_kdenlive, "syncx", contains="export_kdenlive")
 else:
     try:
         d = s.ec_doctor()

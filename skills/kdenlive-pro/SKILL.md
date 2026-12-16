@@ -38,6 +38,7 @@ If the tools are missing, tell the user to run `10x doctor` (or re-run the 10xed
 3b. If the sample has light/motion-graphic moments, recreate them with EffectCraft (section G) after studying the sample frame; do not substitute a generic preset.
 4. `render` -> `analyze_video(render)` and compare with the sample numbers (shot count, cuts/min, LUFS must be close). Look at frames of the render. Fix, re-render.
 5. `export_kdenlive(open_app=true)` so the user can fine-tune in the Kdenlive GUI. Give the .mp4 and .kdenlive paths.
+   After more edits through these tools, `sync_to_kdenlive(project)` shows them in the open Kdenlive window (it reloads the file with File > Revert). It refuses, changing nothing, when the window has edits of its own (Edit > Undo available); tell the user to undo them, or Save As under another name and then reopen this project in Kdenlive (Save As switches the window to the copy). It answers only Kdenlive's revert question; any other dialog is left for the user and reported. macOS only, Kdenlive in English; the app running the server needs Accessibility permission.
 Tune: if cut count is off, rerun with `scene_threshold` 0.2 (softer cuts) or 0.4 (fewer). Footage shorter than the sample is reused (looped), say so.
 
 ## B. Build from scratch
