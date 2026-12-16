@@ -4,7 +4,7 @@ Makes a 20 s English clip (Kokoro voice, so it is free to share), then times eac
 speech to text (Whisper), translation to Hindi and Punjabi (NLLB-200 distilled 600M, M2M100 418M), and text to speech
 (Kokoro Hindi voices, MMS-TTS Hindi and Punjabi). NLLB is run two ways: the whole transcript at once, and sentence by sentence
 with no_repeat_ngram_size=3 (the setting the design note recommends); the voices read the sentence-by-sentence version. Each
-Hindi or Punjabi voice is transcribed back with Whisper and compared with the text it was given (character error rate, with
+Hindi or Punjabi voice is cut at its pauses, transcribed back with Whisper and compared with the text it was given (character error rate, with
 vowel signs and viramas kept), as a rough check that the speech is understandable. Every model load, download included, is timed.
 
   python -m venv v && v/bin/pip install -r requirements.txt && v/bin/python bench.py OUTDIR
@@ -98,13 +98,16 @@ for code, lang in (("hin_Deva", "hi"), ("pan_Guru", "pa")):
             out.append(nt.batch_decode(y, skip_special_tokens=True)[0])
         return " ".join(out)
     trans[f"nllb_{lang}_lines"] = step(f"mt en->{lang} nllb-600M sentence by sentence, no_repeat_ngram_size=3", go_lines, sentences=len(sentences))
-mt = step("load m2m100 tokenizer", lambda: M2M100Tokenizer.from_pretrained("facebook/m2m100_418M"))
-mm = step("load m2m100_418M", lambda: M2M100ForConditionalGeneration.from_pretrained("facebook/m2m100_418M").to(DEV))
-mt.src_lang = "en"
+mt = step("load m2m100 tokenizer", lambda: M2M100Tokenizer.from_pretrained("facebook/m2m100_418M", src_lang="en"))
+# M2M100 runs on the CPU: on MPS it returned empty strings in one run of this script
+mm = step("load m2m100_418M", lambda: M2M100ForConditionalGeneration.from_pretrained("facebook/m2m100_418M"))
 for lang in ("hi", "pa"):
     def go(lang=lang):
-        x = mt(src_text, return_tensors="pt").to(DEV)
-        return mt.batch_decode(mm.generate(**x, forced_bos_token_id=mt.get_lang_id(lang), max_new_tokens=400), skip_special_tokens=True)[0]
+        x = mt(src_text, return_tensors="pt")
+        out = mt.batch_decode(mm.generate(**x, forced_bos_token_id=mt.get_lang_id(lang), max_new_tokens=400), skip_special_tokens=True)[0]
+        if not out.strip():
+            raise RuntimeError(f"m2m100 returned an empty {lang} translation")
+        return out
     trans[f"m2m_{lang}"] = step(f"mt en->{lang} m2m100-418M", go)
 R["translations"] = trans
 
@@ -112,8 +115,38 @@ R["translations"] = trans
 from transformers import VitsModel  # noqa: E402
 
 
+def pieces(path, longest=8.0):
+    """Cut a voice file at its pauses into pieces of at most about `longest` seconds. Whisper writes at most 224 tokens per
+    30 s window, and Hindi or Punjabi text uses many tokens, so one pass over 20 s of speech dropped its last sentence."""
+    import numpy as np
+    a, sr = sf.read(str(path), dtype="float32")
+    a = a if a.ndim == 1 else a.mean(axis=1)
+    hop = int(sr * 0.02)
+    rms = np.array([float(np.sqrt(np.mean(a[i:i + hop] ** 2))) for i in range(0, len(a), hop)] or [0.0])
+    quiet = rms < 0.03 * (rms.max() or 1.0)
+    cuts, start, run = [], 0, 0
+    for k, q in enumerate(quiet):
+        run = run + 1 if q else 0
+        since = (k * hop - start) / sr
+        if run * 0.02 >= 0.2 and since >= longest * 0.5:
+            cuts.append(k * hop - run * hop // 2)
+            start, run = cuts[-1], 0
+        elif since >= longest:   # no pause long enough: cut at the quietest 20 ms of this piece's second half
+            lo = start // hop + int(longest * 0.5 / 0.02)
+            cuts.append((lo + int(np.argmin(rms[lo:k + 1]))) * hop)
+            start, run = cuts[-1], 0
+    out = []
+    for n, (x, y) in enumerate(zip([0, *cuts], [*cuts, len(a)])):
+        if float(np.abs(a[x:y]).max(initial=0.0)) < 0.03 * float(np.abs(a).max()):
+            continue   # only silence: Whisper tends to invent words for it
+        q = Path(path).with_name(f"{Path(path).stem}.part{n}.wav")
+        sf.write(q, a[x:y], sr)
+        out.append(q)
+    return out
+
+
 def back(path, lang, ref):
-    heard = wm.transcribe(str(path), language=lang, fp16=False)["text"]
+    heard = " ".join(wm.transcribe(str(q), language=lang, fp16=False)["text"].strip() for q in pieces(path))
     R.setdefault("heard_back", {})[Path(path).name] = heard
     return cer(ref, heard)
 

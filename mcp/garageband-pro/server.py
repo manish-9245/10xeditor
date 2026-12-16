@@ -1056,11 +1056,23 @@ def _judge(paths: list) -> list:
     why = _judge_ready()
     if why:
         raise RuntimeError(why)
-    r = run([str(JUDGE_VENV / "bin" / "python"), str(HERE / "judge.py"), tool("ffmpeg"), str(JUDGE_MODEL)] + [str(x) for x in paths], 1800)
+    # every failure is a RuntimeError, so score_for_video can keep its first version whatever went wrong
+    try:
+        r = run([str(JUDGE_VENV / "bin" / "python"), str(HERE / "judge.py"), tool("ffmpeg"), str(JUDGE_MODEL)] + [str(x) for x in paths], 1800)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("music judge did not finish within 30 minutes") from None
+    except OSError as e:
+        raise RuntimeError(f"music judge could not start: {e}") from None
     if r.returncode:
         raise RuntimeError("music judge failed: " + r.stderr.strip()[-400:])
-    out = json.loads(r.stdout.strip().splitlines()[-1])
-    return [{JUDGE_AXES[k]: v for k, v in s.items() if k in JUDGE_AXES} | {"device": out["device"]} for s in out["scores"]]
+    try:
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        res = [{JUDGE_AXES[k]: v for k, v in s.items() if k in JUDGE_AXES} | {"device": out["device"]} for s in out["scores"]]
+    except (ValueError, IndexError, KeyError, TypeError, AttributeError) as e:
+        raise RuntimeError(f"music judge printed output it could not read ({type(e).__name__}): {r.stdout.strip()[-200:]}") from None
+    if len(res) != len(paths) or any(not set(JUDGE_AXES.values()) <= set(s) for s in res):
+        raise RuntimeError(f"music judge scored {len(res)} of {len(paths)} files, or left out an axis")
+    return res
 
 
 @mcp.tool()
@@ -1086,7 +1098,8 @@ def score_for_video(name: str, duration_s: float, mood: str = "upbeat", genre: s
     """Compose background music of EXACTLY the video's length (ends on a resolved final chord with a fade), in the mood you name, and render it. Returns the file for the editor.
     mood: upbeat | chill | epic | sad | tense | happy | dreamy | funny | dark | romantic (or pass genre explicitly).
     With the optional music judge installed (10x repair --judge), it renders `variants` versions (1-6, different seeds), scores each with judge_music
-    and keeps the one with the best production quality plus enjoyment; all scores are returned. Without the judge it makes one version."""
+    and keeps the one with the best production quality plus enjoyment; all scores are returned. Without the judge it makes one version.
+    If the judge fails after rendering, the first version is kept unscored (no `variants`, the reason in `judge`)."""
     M = {"upbeat": ("pop", "major"), "chill": ("lofi", None), "epic": ("cinematic", None), "sad": ("cinematic", None), "tense": ("techno", None), "happy": ("pop", "major"),
          "dreamy": ("ambient", None), "funny": ("jazz", None), "dark": ("trap", None), "romantic": ("rnb", None)}
     gen = genre or M.get(mood, ("pop", None))[0]

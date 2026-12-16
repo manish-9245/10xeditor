@@ -154,7 +154,7 @@ YouTube (official API key optional, yt-dlp download), NASA, Wikimedia Commons, I
 - `play_preview`: Play a file through the speakers (afplay); stop=True stops all previews.
 - `generate_song`: 
 - `judge_music`: Score a rendered track with Meta's Audiobox Aesthetics model (optional install): production quality, complexity, enjoyment, usefulness on 1-10. A learned proxy for taste, not taste.
-- `score_for_video`: Compose background music of EXACTLY the video's length (ends on a resolved final chord with a fade), in the mood you name, and render it. With the judge installed, rendering on and `variants` above 1 (default 3, up to 6), it renders that many versions, keeps the one with the highest production_quality + content_enjoyment and returns every version's scores; otherwise it makes one version.
+- `score_for_video`: Compose background music of EXACTLY the video's length (ends on a resolved final chord with a fade), in the mood you name, and render it. With the judge installed, rendering on and `variants` above 1 (default 3, up to 6), it renders that many versions, keeps the one with the highest production_quality + content_enjoyment and returns every version's scores; otherwise it makes one version. If the judge fails after the versions are rendered, it keeps the first version unscored, returns no `variants` or scores, and says why in `judge`.
 - `gb_status`: Is GarageBand installed/running, its version, whether macOS Accessibility (needed for menus/keys) is granted, and what the engine can do.
 - `gb_launch`: Start GarageBand (and bring it to the front).
 - `gb_quit`: Quit GarageBand.

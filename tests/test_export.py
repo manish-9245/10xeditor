@@ -141,6 +141,20 @@ tt = [e for e in d2.getElementsByTagName("title")][0]
 pos = [e.getAttribute("position") for e in tt.getElementsByTagName("adjust-transform")]
 ok(len(pos) == 1 and float(pos[0].split()[0]) < 0 and float(pos[0].split()[1]) > 0, f"the corner tag sits up and to the left: {pos}")
 
+# a reversed video clip is noted in the FCPXML export; a reversed still image has no direction, so it is not
+P3 = "exp3"
+s.new_project(P3, width=640, height=360, fps="30/1")
+still = gen("still.png", "-f", "lavfi", "-i", "testsrc=size=640x360:duration=1", "-frames:v", "1")
+a_vid, a_img = (s.ingest(P3, f)["asset"] for f in (cam, still))
+rv = s.add_clip(P3, a_vid, "V1", start_s=0, in_s=0, dur_s=2)["clips"][0]
+ri = s.add_clip(P3, a_img, "V1", start_s=2, dur_s=2)["clips"][0]
+s.set_speed(P3, rv, -1)
+s.set_speed(P3, ri, -1)
+d3 = s.export_timeline(P3, "fcpxml")["dropped"]
+rev = [d for d in d3 if "reverse speed" in d]
+ok(len(rev) >= 1 and all(not d.startswith(ri + ":") for d in rev) and any(d.startswith(rv + ":") for d in rev),
+   f"reverse noted for the video clip only: {d3}")
+
 # ---- EDL
 r = s.export_timeline(P, "edl")
 names = sorted(Path(f).name for f in r["files"])

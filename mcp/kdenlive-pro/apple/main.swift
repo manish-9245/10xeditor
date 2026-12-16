@@ -162,21 +162,9 @@ func trackPoints(path: String, kind: String, fps: Double, start: Double, dur: Do
     let step = 1.0 / max(1, min(60, fps))
     let t0 = max(0, start), t1 = dur > 0 ? min(total, t0 + dur) : total
     guard t1 > t0 else { fail("start_s is past the end of the clip") }
-    guard let reader = try? AVAssetReader(asset: asset) else { fail("cannot read \(path)") }
-    reader.timeRange = CMTimeRange(start: CMTime(seconds: t0, preferredTimescale: 600), end: CMTime(seconds: t1, preferredTimescale: 600))
-    let output = AVAssetReaderTrackOutput(track: vt, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-    output.alwaysCopiesSampleData = false
-    reader.add(output)
-    guard reader.startReading() else { fail("cannot decode \(path): \(reader.error?.localizedDescription ?? "unknown")") }
-    let orient = orientation(vt.preferredTransform)
     var frames: [[String: Any]] = []
-    var next = t0, found = 0
-    while let sb = output.copyNextSampleBuffer() {
-        let t = CMSampleBufferGetPresentationTimeStamp(sb).seconds
-        guard t + 0.0005 >= next, let px = CMSampleBufferGetImageBuffer(sb) else { continue }
-        next += step
-        while next <= t { next += step }    // variable frame rate: never queue a backlog
-        let h = VNImageRequestHandler(cvPixelBuffer: px, orientation: orient)
+    var found = 0
+    func analyze(_ h: VNImageRequestHandler, _ t: Double) {
         var pts: [String: [Double]] = [:], n = 0
         switch kind {
         case "hand":
@@ -215,6 +203,42 @@ func trackPoints(path: String, kind: String, fps: Double, start: Double, dur: Do
         if !pts.isEmpty { found += 1 }
         frames.append(["t": (t * 1000).rounded() / 1000, "n": n, "points": pts])
     }
-    if reader.status == .failed { fail("decode failed: \(reader.error?.localizedDescription ?? "unknown")") }
+    let srcFps = Double(vt.nominalFrameRate)
+    if srcFps > 1.5 / step {
+        // sampling well below the clip's own rate: ask for just the frames we use instead of decoding every one
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true          // frames come out upright, so Vision gets orientation .up
+        let tol = CMTime(seconds: min(step / 2, 0.5 / max(srcFps, 1)), preferredTimescale: 6000)
+        gen.requestedTimeToleranceBefore = tol; gen.requestedTimeToleranceAfter = tol
+        var t = t0, last = -1.0
+        while t < t1 - 0.0005 {
+            var actual = CMTime.zero
+            guard let img = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 6000), actualTime: &actual) else {
+                fail("cannot decode \(path) at \(t)s")
+            }
+            let at = actual.seconds.isFinite ? actual.seconds : t
+            // the tolerance lets the frame come from just outside the section: leave it out rather than track outside it
+            if at < t0 - 0.0005 || at >= t1 { t += step; continue }
+            if at > last + 0.0005 { analyze(VNImageRequestHandler(cgImage: img, orientation: .up), at); last = at }
+            t += step
+        }
+    } else {
+        guard let reader = try? AVAssetReader(asset: asset) else { fail("cannot read \(path)") }
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: t0, preferredTimescale: 600), end: CMTime(seconds: t1, preferredTimescale: 600))
+        let output = AVAssetReaderTrackOutput(track: vt, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        output.alwaysCopiesSampleData = false
+        reader.add(output)
+        guard reader.startReading() else { fail("cannot decode \(path): \(reader.error?.localizedDescription ?? "unknown")") }
+        let orient = orientation(vt.preferredTransform)
+        var next = t0
+        while let sb = output.copyNextSampleBuffer() {
+            let t = CMSampleBufferGetPresentationTimeStamp(sb).seconds
+            guard t + 0.0005 >= next, let px = CMSampleBufferGetImageBuffer(sb) else { continue }
+            next += step
+            while next <= t { next += step }    // variable frame rate: never queue a backlog
+            analyze(VNImageRequestHandler(cvPixelBuffer: px, orientation: orient), t)
+        }
+        if reader.status == .failed { fail("decode failed: \(reader.error?.localizedDescription ?? "unknown")") }
+    }
     out(["kind": kind, "fps": 1 / step, "frames": frames.count, "found": found, "track": frames])
 }
