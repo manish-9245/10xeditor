@@ -1,5 +1,6 @@
 """Project edit: new project, ingest, add / trim / split / move / remove clips, undo, and the .kdenlive export."""
 import xml.dom.minidom
+from pathlib import Path
 
 from _common import done, ok, project, raises, s, tone, image, video
 
@@ -56,6 +57,22 @@ ok(any(c.get("text", {}).get("text") == "Hello" for t in s.load(P)["tracks"] for
 t = s.add_title(P, "Title", 0, 2, style="card", subtitle="sub", track="V4")
 ok(len(t["clips"]) == 2, "add_title card with a subtitle makes two clips")
 raises(s.add_title, P, "x", 0, 1, style="nope", contains="style")
+# EffectCraft title styles: bad input is refused before anything renders; the clip keeps the caller's length and honours track
+raises(s.add_title, P, "  ", 0, 1, style="typewriter", contains="text is empty")
+raises(s.add_title, P, "Hi", 0, 0, style="typewriter", contains="dur_s must be > 0")
+raises(s.add_title, P, "Hi", 0, 1, style="typewriter", track="A1", contains="video track")
+raises(s.add_title, P, "Hi", 0, 1, style="typewriter", track="V0", contains="video track")
+raises(s.add_title, P, "Hi", 0, 1, style="typewriter", track="V100", contains="video track")
+_real_render = s._ec_render
+s._ec_render = lambda project, body, params, du, name="gfx": (img, Path(s.load(project)["assets"][img]["path"]))   # stand-in: EffectCraft is macOS only
+try:
+    et = s.add_title(P, "Hi", 10, 0.5, style="typewriter", track="V7")
+    _, ec = s.find_clip(s.load(P), et["clips"][0])
+    ok(abs(ec["dur"] - s.frames(s.load(P), 0.5)) <= 1, f"an EffectCraft title keeps a 0.5 s length, got {ec['dur']} frames")
+    ok(any(c["id"] == et["clips"][0] for t in s.load(P)["tracks"] if t["name"] == "V7" for c in t["clips"]), "an EffectCraft title goes on the track asked for")
+    s.remove_clip(P, et["clips"][0], ripple=False)
+finally:
+    s._ec_render = _real_render
 
 k = s.export_kdenlive(P)
 doc = xml.dom.minidom.parse(k["file"])

@@ -406,12 +406,269 @@ def add_text(project: str, text: str, start_s: float, dur_s: float, track: str =
     return {"clip": c["id"]}
 
 
+# ============================================================ EffectCraft title styles (issue #5)
+_EC_TITLE_LIB = r"""
+var comp=app.project.items.addComp("G",W,H,1,DUR,FPS);
+var S=Math.min(W,H),CX=W/2,CY=H/2,TXT=P.text,SUB=P.sub,COL=ecC(P.color),ACC=ecC(P.accent),FONT=P.font;
+var IN=Math.min(0.7,DUR/3),OUT=Math.min(0.45,DUR/4),T0=DUR-OUT,SZ=Math.round(S*0.11),SSZ=Math.round(S*0.042);
+function doc(l){return l.property("ADBE Text Properties").property("ADBE Text Document");}
+function tx(t,sz,col,font,just){var l=comp.layers.addText(t);var p=doc(l);var d=p.value;d.fontSize=sz;d.font=font||FONT;d.fillColor=col;d.applyStroke=false;
+  d.justification=just||ParagraphJustification.CENTER_JUSTIFY;p.setValue(d);return l;}
+function wd(l){return l.sourceRectAtTime(0,false).width;}
+function ht(l){return l.sourceRectAtTime(0,false).height;}
+function fit(l,maxw){var w=wd(l);if(w>maxw){var p=doc(l);var d=p.value;d.fontSize=Math.max(8,Math.floor(d.fontSize*maxw/w));p.setValue(d);}return l;}
+function TR(l){return l.property("ADBE Transform Group");}
+function pos(l){return TR(l).property("ADBE Position");}
+function scl(l){return TR(l).property("ADBE Scale");}
+function opa(l){return TR(l).property("ADBE Opacity");}
+function rotp(l){return TR(l).property("ADBE Rotate Z");}
+function anc(l){return TR(l).property("ADBE Anchor Point");}
+// sample f(u) for u in 0..1 between t0 and t1 at the frame rate: the easing is in f, so no keyframe-ease support is needed
+function an(prop,t0,t1,f){var n=Math.max(2,Math.round((t1-t0)*FPS));for(var i=0;i<=n;i++){prop.setValueAtTime(t0+(t1-t0)*i/n,f(i/n));}}
+function lerp(a,b,u){if(a.length){var r=[];for(var i=0;i<a.length;i++)r.push(a[i]+(b[i]-a[i])*u);return r;}return a+(b-a)*u;}
+function eo(u){return 1-Math.pow(1-u,3);} function ei(u){return u*u*u;} function eio(u){return u<0.5?4*u*u*u:1-Math.pow(-2*u+2,3)/2;}
+function ex(u){return u>=1?1:1-Math.pow(2,-10*u);}
+function bk(u){var c=1.9;return 1+(c+1)*Math.pow(u-1,3)+c*Math.pow(u-1,2);}
+function el(u){if(u<=0||u>=1)return u;return Math.pow(2,-10*u)*Math.sin((u*10-0.75)*2*Math.PI/3)+1;}
+function bo(u){var n=7.5625,d=2.75;if(u<1/d)return n*u*u;if(u<2/d){u-=1.5/d;return n*u*u+0.75;}if(u<2.5/d){u-=2.25/d;return n*u*u+0.9375;}u-=2.625/d;return n*u*u+0.984375;}
+function fade(l,a,b){var o=opa(l);o.setValueAtTime(0,0);o.setValueAtTime(a,0);o.setValueAtTime(b,100);o.setValueAtTime(T0,100);o.setValueAtTime(DUR,0);}
+function box(name,col,w,h,x,y){var s=comp.layers.addSolid(col,name,Math.max(2,Math.round(w)),Math.max(2,Math.round(h)),1);pos(s).setValue([x,y]);return s;}
+function matte(l,m){l.trackMatteType=TrackMatteType.ALPHA;}
+function stroke(name,pts,col,wid,closed){var sh=comp.layers.addShape();sh.name=name;pos(sh).setValue([0,0]);
+  var g=sh.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");var p=g.property("ADBE Vectors Group").addProperty("ADBE Vector Shape - Group");
+  var s=new Shape();s.vertices=pts;var z=[];for(var i=0;i<pts.length;i++)z.push([0,0]);s.inTangents=z;s.outTangents=z;s.closed=!!closed;p.property("ADBE Vector Shape").setValue(s);
+  var st=g.property("ADBE Vectors Group").addProperty("ADBE Vector Graphic - Stroke");st.property("ADBE Vector Stroke Color").setValue(col);st.property("ADBE Vector Stroke Width").setValue(wid);
+  st.property("ADBE Vector Stroke Line Cap").setValue(2);var tr=g.property("ADBE Vectors Group").addProperty("ADBE Vector Filter - Trim");sh.trimEnd=tr.property("ADBE Vector Trim End");sh.trimStart=tr.property("ADBE Vector Trim Start");return sh;}
+function ring(name,x,y,r,col,wid){var sh=comp.layers.addShape();sh.name=name;pos(sh).setValue([x,y]);
+  var g=sh.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group");var e=g.property("ADBE Vectors Group").addProperty("ADBE Vector Shape - Ellipse");e.property("ADBE Vector Ellipse Size").setValue([2*r,2*r]);
+  var st=g.property("ADBE Vectors Group").addProperty("ADBE Vector Graphic - Stroke");st.property("ADBE Vector Stroke Color").setValue(col);st.property("ADBE Vector Stroke Width").setValue(wid);
+  var tr=g.property("ADBE Vectors Group").addProperty("ADBE Vector Filter - Trim");sh.trimEnd=tr.property("ADBE Vector Trim End");return sh;}
+function rnd(i,k){var x=Math.sin(i*12.9898+k*78.233)*43758.5453;return x-Math.floor(x);}
+"""
+# name: (what it looks like, when to use it, JSX body). add_title, the skill and tools/render_previews.py all read this one table.
+_EC_TITLES = {
+    "typewriter": ('characters typed one by one in a monospace face, with a blinking cursor', 'quotes, notes, code, a date or place stamp, anything that should read as written live', r"""
+var l=fit(tx(TXT,Math.round(SZ*0.62),COL,"Menlo-Bold",ParagraphJustification.LEFT_JUSTIFY),W*0.86);var w=wd(l),h=ht(l),x0=CX-w/2;pos(l).setValue([x0,CY+h*0.35]);
+var p=doc(l),d=p.value,N=Math.max(1,TXT.length),TT=Math.min(DUR*0.55,0.055*N+0.15);
+for(var i=0;i<=N;i++){d.text=TXT.substr(0,i);p.setValueAtTime(TT*i/N,d);}
+var cw=w/Math.max(1,N),cu=box("cursor",COL,Math.max(3,h*0.1),h*1.05,x0,CY);var cp=pos(cu);
+for(i=0;i<=N;i++)cp.setValueAtTime(TT*i/N,[x0+cw*i+cw*0.15,CY]);
+var co=opa(cu);for(var t=0;t<DUR;t+=0.25){co.setValueAtTime(t,(t<TT||Math.round(t/0.25)%2==0)?100:0);}
+if(SUB){var s=fit(tx(SUB,SSZ,ACC,"Menlo-Regular",ParagraphJustification.LEFT_JUSTIFY),W*0.86);pos(s).setValue([x0,CY+h*0.35+SSZ*1.7]);fade(s,TT,TT+0.3);}
+fade(l,0,0.01);
+ecSave();
+"""),
+    "slide_up_mask": ('rises from behind an invisible line with an expo ease, a thin accent rule grows underneath', 'clean modern intros, section headers, brand and product names', r"""
+var l=fit(tx(TXT,SZ,COL),W*0.86);var h=ht(l),y=CY+h*0.35;
+var m=box("matte",[1,1,1],W,h*1.35,CX,CY);matte(l,m);
+an(pos(l),0,IN,function(u){return [CX,lerp(y+h*1.2,y,ex(u))];});an(pos(l),T0,DUR,function(u){return [CX,lerp(y,y+h*1.2,ei(u))];});
+var r=box("rule",ACC,wd(l)*1.05,Math.max(3,S*0.006),CX,CY+h*0.85);an(scl(r),0.15,IN+0.15,function(u){return [100*ex(u),100];});an(scl(r),T0,DUR,function(u){return [100*(1-ei(u)),100];});
+if(SUB){var s=fit(tx(SUB,SSZ,COL),W*0.8);var sy=CY+h*0.85+SSZ*1.6;pos(s).setValue([CX,sy]);var m2=box("matte2",[1,1,1],W,SSZ*1.8,CX,sy-SSZ*0.35);matte(s,m2);
+  an(pos(s),0.25,IN+0.25,function(u){return [CX,lerp(sy+SSZ*1.8,sy,ex(u))];});an(pos(s),T0,DUR,function(u){return [CX,lerp(sy,sy+SSZ*1.8,ei(u))];});}
+ecSave();
+"""),
+    "split_reveal": ('two lines slide in from opposite sides and lock together, split by an accent divider', 'a name and a role, before/after, two-part statements', r"""
+var a=TXT,b=SUB;if(!b){var ws=TXT.split(" ");var k=Math.ceil(ws.length/2);a=ws.slice(0,k).join(" ");b=ws.slice(k).join(" ");}
+var la=fit(tx(a,Math.round(SZ*0.85),COL),W*0.8),lb=fit(tx(b||" ",Math.round(SZ*0.5),ACC),W*0.8);var ha=ht(la),ya=CY-ha*0.2,yb=CY+ha*0.3+ht(lb);
+an(pos(la),0,IN,function(u){return [lerp(-W*0.6,CX,bk(u)),ya];});an(pos(lb),0.08,IN+0.08,function(u){return [lerp(W*1.6,CX,bk(u)),yb];});
+an(pos(la),T0,DUR,function(u){return [lerp(CX,W*1.6,ei(u)),ya];});an(pos(lb),T0,DUR,function(u){return [lerp(CX,-W*0.6,ei(u)),yb];});
+var dv=box("divider",ACC,Math.max(wd(la),wd(lb))*0.9,Math.max(3,S*0.005),CX,CY+ha*0.05);an(scl(dv),IN*0.6,IN+0.2,function(u){return [100*eo(u),100];});an(opa(dv),T0,DUR,function(u){return 100*(1-u);});
+ecSave();
+"""),
+    "scale_blur_in": ('starts oversized and out of focus, then settles sharp, trailer style', 'cinematic statements, film and trailer cards, moody openers', r"""
+var l=fit(tx(TXT,SZ,COL),W*0.84);pos(l).setValue([CX,CY+ht(l)*0.35]);var bl=ecFx(l,"ADBE Gaussian Blur 2");
+an(scl(l),0,IN*1.6,function(u){var v=lerp(160,100,ex(u));return [v,v];});an(bl.property(1),0,IN*1.6,function(u){return lerp(60,0,ex(u));});an(opa(l),0,IN,function(u){return 100*eo(u);});
+an(scl(l),IN*1.6,T0,function(u){var v=100-4*u;return [v,v];});
+an(bl.property(1),T0,DUR,function(u){return 40*ei(u);});an(opa(l),T0,DUR,function(u){return 100*(1-u);});
+if(SUB){var s=fit(tx(SUB,SSZ,COL),W*0.8);pos(s).setValue([CX,CY+ht(l)*0.35+SSZ*2]);fade(s,IN,IN*1.6);}
+ecSave();
+"""),
+    "tracking_expand": ('letters drift apart slowly while the line fades in and out, in a serif face', 'luxury, fashion, travel, calm or elegant intros', r"""
+var l=tx(TXT.toUpperCase(),Math.round(SZ*0.6),COL,"Georgia");var p=doc(l),d=p.value;d.tracking=900;p.setValue(d);fit(l,W*0.9);d=p.value;pos(l).setValue([CX,CY+ht(l)*0.35]);
+an(p,0,DUR,function(u){d.tracking=Math.round(lerp(60,420,eo(u)));return d;});fade(l,0,IN*1.4);
+if(SUB){var s=tx(SUB.toUpperCase(),Math.round(SSZ*0.8),ACC,"Georgia");var q=doc(s),e=q.value;e.tracking=500;q.setValue(e);fit(s,W*0.8);pos(s).setValue([CX,CY+ht(l)+SSZ]);fade(s,IN,IN*2);}
+ecSave();
+"""),
+    "bounce_pop": ('pops in from nothing with an elastic overshoot and shrinks away', 'playful social posts, kids content, upbeat announcements', r"""
+var l=fit(tx(TXT,SZ,COL),W*0.84);var h=ht(l);anc(l).setValue([0,-h*0.35]);pos(l).setValue([CX,CY]);
+an(scl(l),0,IN*1.3,function(u){var v=100*el(u);return [v,v];});an(scl(l),T0,DUR,function(u){var v=100-100*ei(u);return [v,v];});
+var r=box("pill",ACC,wd(l)*1.15,h*1.45,CX,CY);r.moveAfter(l);an(scl(r),0.1,IN*1.3+0.1,function(u){var v=100*el(u);return [v,v];});an(scl(r),T0,DUR,function(u){var v=100-100*ei(u);return [v,v];});
+if(SUB){var s=fit(tx(SUB,SSZ,COL),W*0.8);pos(s).setValue([CX,CY+h*1.25]);an(scl(s),IN,IN*2,function(u){var v=100*el(u);return [v,v];});an(opa(s),T0,DUR,function(u){return 100-100*u;});}
+ecSave();
+"""),
+    "drop_in": ('falls from above and bounces to rest, then drops out of frame', 'fun reveals, game and sport moments, comedic beats', r"""
+var l=fit(tx(TXT,SZ,COL),W*0.84);var h=ht(l),y=CY+h*0.35;
+an(pos(l),0,IN*1.5,function(u){return [CX,lerp(-h,y,bo(u))];});an(rotp(l),0,IN*1.5,function(u){return lerp(-9,0,eo(u));});
+an(pos(l),T0,DUR,function(u){return [CX,lerp(y,H+h*2,ei(u))];});
+if(SUB){var s=fit(tx(SUB,SSZ,ACC),W*0.8);var sy=y+SSZ*2;an(pos(s),0.15,IN*1.5+0.15,function(u){return [CX,lerp(-h,sy,bo(u))];});an(pos(s),T0,DUR,function(u){return [CX,lerp(sy,H+h*2,ei(u))];});}
+ecSave();
+"""),
+    "underline_draw": ('text rises a little while an accent underline draws itself from left to right', 'tutorials, key terms, chapter names in explainers', r"""
+var l=fit(tx(TXT,Math.round(SZ*0.8),COL),W*0.84);var h=ht(l),w=wd(l),y=CY+h*0.3;
+an(pos(l),0,IN,function(u){return [CX,lerp(y+h*0.3,y,eo(u))];});fade(l,0,IN);
+var ln=stroke("underline",[[CX-w/2,CY+h*0.55],[CX+w/2,CY+h*0.55]],ACC,Math.max(4,S*0.012));
+an(ln.trimEnd,IN*0.5,IN*1.5,function(u){return 100*eio(u);});an(ln.trimStart,T0,DUR,function(u){return 100*eio(u);});
+if(SUB){var s=fit(tx(SUB,SSZ,COL),W*0.8);pos(s).setValue([CX,CY+h*0.55+SSZ*1.8]);fade(s,IN,IN*1.6);}
+ecSave();
+"""),
+    "boxed_wipe": ('an accent box wipes in from the left and leaves a label with the text on it', 'news-style labels, locations, explainer call-outs', r"""
+var x0=W*0.06,y=H*0.8;var l=fit(tx(TXT,Math.round(SZ*0.5),COL,FONT,ParagraphJustification.LEFT_JUSTIFY),W*0.7);var w=wd(l),h=ht(l),pd=h*0.45;
+var b=box("label",ACC,w+pd*2,h+pd*1.6,x0,y);anc(b).setValue([0,(h+pd*1.6)/2]);pos(b).setValue([x0,y]);b.moveAfter(l);
+pos(l).setValue([x0+pd,y+h*0.38]);
+an(scl(b),0,IN*0.6,function(u){return [100*ex(u),100];});an(scl(b),T0,DUR,function(u){return [100*(1-ei(u)),100];});
+var o=opa(l);o.setValueAtTime(0,0);o.setValueAtTime(IN*0.5,0);o.setValueAtTime(IN*0.7,100);o.setValueAtTime(T0,100);o.setValueAtTime(T0+OUT*0.3,0);
+if(SUB){var s=fit(tx(SUB,Math.round(SSZ*0.85),COL,FONT,ParagraphJustification.LEFT_JUSTIFY),W*0.7);var sw=wd(s),sh=ht(s);
+  var b2=box("label2",[0,0,0],sw+pd*1.6,sh+pd,x0,y+h+pd*1.6);anc(b2).setValue([0,(sh+pd)/2]);pos(b2).setValue([x0,y+(h+pd*1.6)/2+(sh+pd)/2]);b2.moveAfter(s);
+  pos(s).setValue([x0+pd*0.8,y+(h+pd*1.6)/2+(sh+pd)/2+sh*0.38]);an(scl(b2),IN*0.3,IN*0.9,function(u){return [100*ex(u),100];});an(scl(b2),T0,DUR,function(u){return [100*(1-ei(u)),100];});
+  var o2=opa(s);o2.setValueAtTime(0,0);o2.setValueAtTime(IN*0.8,0);o2.setValueAtTime(IN,100);o2.setValueAtTime(T0,100);o2.setValueAtTime(T0+OUT*0.3,0);}
+ecSave();
+"""),
+    "neon_flicker": ('glowing accent-coloured text that flickers on like a neon tube and stutters off', 'night scenes, music, gaming, bar and club promos', r"""
+var l=fit(tx(TXT,SZ,ACC),W*0.84);pos(l).setValue([CX,CY+ht(l)*0.35]);ecGlow(l,30,S*0.03,2.2);
+var core=fit(tx(TXT,SZ,[1,1,1]),W*0.84);pos(core).setValue([CX,CY+ht(core)*0.35]);core.blendingMode=BlendingMode.ADD;opa(core).setValue(35);
+var seq=[0,1,0,0,1,1,0,1,1,1,0,1],dt=1/FPS*2,o=opa(l);for(var i=0;i<seq.length;i++)o.setValueAtTime(i*dt,seq[i]*100);
+o.setValueAtTime(DUR*0.55,100);o.setValueAtTime(DUR*0.55+dt,40);o.setValueAtTime(DUR*0.55+dt*2,100);o.setValueAtTime(T0,100);
+var off=[0,1,0,0,1,0];for(i=0;i<off.length;i++)o.setValueAtTime(T0+i*dt,off[i]*100);o.setValueAtTime(DUR,0);
+var oc=opa(core);for(i=0;i<seq.length;i++)oc.setValueAtTime(i*dt,seq[i]*35);oc.setValueAtTime(T0,35);for(i=0;i<off.length;i++)oc.setValueAtTime(T0+i*dt,off[i]*35);oc.setValueAtTime(DUR,0);
+if(SUB){var s=fit(tx(SUB,SSZ,COL),W*0.8);pos(s).setValue([CX,CY+ht(l)+SSZ*1.2]);fade(s,IN,IN+0.3);}
+ecSave();
+"""),
+    "glitch_title": ('red, green and blue copies jitter and slice before snapping into clean text', 'tech, gaming, cyber themes, a reveal with an edge', r"""
+var cols=[[1,0,0],[0,1,0],[0,0,1]],L=[];
+for(var c=0;c<3;c++){var l=fit(tx(TXT,SZ,cols[c]),W*0.84);l.blendingMode=BlendingMode.ADD;L.push(l);}
+var y=CY+ht(L[0])*0.35,n=Math.round(DUR*FPS);
+for(c=0;c<3;c++){var pp=pos(L[c]);for(var i=0;i<=n;i++){var t=i/FPS,q=(t<IN?1-t/IN:0)+(t>T0?(t-T0)/OUT:0),j=(rnd(i,c+1)-0.5)*S*0.12*q*(rnd(i,9)>0.4?1:0);
+  pp.setValueAtTime(t,[CX+j+(c-1)*S*0.006*q*10,y+(rnd(i,c+5)-0.5)*S*0.02*q]);}
+  var o=opa(L[c]);for(i=0;i<=n;i++){var t2=i/FPS;o.setValueAtTime(t2,(t2<IN*0.3&&rnd(i,c+11)>0.5)||t2>DUR-OUT*0.3?0:100);}}
+if(SUB){var s=fit(tx(SUB,SSZ,COL),W*0.8);pos(s).setValue([CX,y+SSZ*2]);fade(s,IN,IN+0.1);}
+ecSave();
+"""),
+    "stamp": ('slams down from huge with a slight tilt, an outline frame and a quick shake', 'impact words: NEW, SOLD, DONE, a verdict or a score', r"""
+var l=fit(tx(TXT.toUpperCase(),SZ,ACC),W*0.7);var w=wd(l),h=ht(l);anc(l).setValue([0,-h*0.35]);pos(l).setValue([CX,CY]);rotp(l).setValue(-8);
+var fr=stroke("frame",[[CX-w*0.6,CY-h*0.8],[CX+w*0.6,CY-h*0.8],[CX+w*0.6,CY+h*0.8],[CX-w*0.6,CY+h*0.8]],ACC,Math.max(4,S*0.012),true);anc(fr).setValue([CX,CY]);pos(fr).setValue([CX,CY]);rotp(fr).setValue(-8);
+var ts=[l,fr];for(var k=0;k<2;k++){an(scl(ts[k]),0,0.16,function(u){var v=lerp(320,100,ei(u));return [v,v];});var o=opa(ts[k]);o.setValueAtTime(0,0);o.setValueAtTime(0.04,100);o.setValueAtTime(T0,100);o.setValueAtTime(DUR,0);
+  var pp=pos(ts[k]);for(var i=0;i<=8;i++){var t=0.16+i/FPS;pp.setValueAtTime(t,[CX+(rnd(i,1)-0.5)*S*0.03*(1-i/8),CY+(rnd(i,2)-0.5)*S*0.03*(1-i/8)]);}}
+if(SUB){var s=fit(tx(SUB,SSZ,COL),W*0.8);pos(s).setValue([CX,CY+h*1.3]);fade(s,0.35,0.6);}
+ecSave();
+"""),
+    "side_bar": ('an accent bar grows, then name and subtitle slide out from behind it', 'speaker names, interview lower thirds, documentary captions', r"""
+var x0=W*0.07,y=H*0.78,sz=Math.round(SZ*0.48),sh=SUB?Math.round(SSZ*0.85):0,hb=sz*1.3+(SUB?sh*1.6:0);
+var bar=box("bar",ACC,Math.max(4,S*0.01),hb,x0,y);   // the bar first: a track matte must sit directly above its layer
+var l=fit(tx(TXT,sz,COL,FONT,ParagraphJustification.LEFT_JUSTIFY),W*0.7);var h=ht(l),w=wd(l),g=S*0.025;an(scl(bar),0,IN*0.5,function(u){return [100,100*ex(u)];});an(scl(bar),T0+OUT*0.4,DUR,function(u){return [100,100*(1-ei(u))];});
+var top=y-hb/2+h*0.95;var m=box("matte",[1,1,1],W,hb,x0+g+W/2,y);matte(l,m);
+an(pos(l),IN*0.4,IN*1.2,function(u){return [lerp(x0+g-w-g,x0+g,ex(u)),top];});an(pos(l),T0,T0+OUT*0.6,function(u){return [lerp(x0+g,x0+g-w-g,ei(u)),top];});
+if(SUB){var s=fit(tx(SUB,sh,ACC,FONT,ParagraphJustification.LEFT_JUSTIFY),W*0.7);var sw=wd(s);var m2=box("matte2",[1,1,1],W,hb,x0+g+W/2,y);matte(s,m2);
+  an(pos(s),IN*0.6,IN*1.4,function(u){return [lerp(x0+g-sw-g,x0+g,ex(u)),top+sh*1.5];});an(pos(s),T0,T0+OUT*0.6,function(u){return [lerp(x0+g,x0+g-sw-g,ei(u)),top+sh*1.5];});}
+ecSave();
+"""),
+    "word_cascade": ('words arrive one after another, each sliding up with a small overshoot', 'punchy statements, quotes, lyrics, hooks at the start of a short', r"""
+var ws=TXT.split(" "),L=[],tot=0,sz=SZ,gap;
+for(var i=0;i<ws.length;i++){L.push(tx(ws[i],sz,i==ws.length-1?ACC:COL));}
+gap=sz*0.28;for(i=0;i<L.length;i++)tot+=wd(L[i]);tot+=gap*(L.length-1);
+if(tot>W*0.88){var f=W*0.88/tot;sz=Math.floor(sz*f);for(i=0;i<L.length;i++){var p=doc(L[i]),d=p.value;d.fontSize=sz;p.setValue(d);}gap=sz*0.28;tot=0;for(i=0;i<L.length;i++)tot+=wd(L[i]);tot+=gap*(L.length-1);}
+var x=CX-tot/2,y=CY+sz*0.35,st=Math.min(0.14,(DUR*0.4)/Math.max(1,L.length));
+for(i=0;i<L.length;i++){var w=wd(L[i]),cx=x+w/2;x+=w+gap;(function(l,cx,t0){
+  an(pos(l),t0,t0+0.35,function(u){return [cx,lerp(y+sz*0.5,y,bk(u))];});var o=opa(l);o.setValueAtTime(0,0);o.setValueAtTime(t0,0);o.setValueAtTime(t0+0.12,100);
+  var t1=T0+(t0/(st*L.length))*OUT*0.5;o.setValueAtTime(t1,100);o.setValueAtTime(Math.min(DUR,t1+OUT*0.5),0);an(pos(l),t1,Math.min(DUR,t1+OUT*0.5),function(u){return [cx,lerp(y,y+sz*0.4,ei(u))];});
+ })(L[i],cx,i*st);}
+if(SUB){var s=fit(tx(SUB,SSZ,COL),W*0.8);pos(s).setValue([CX,y+SSZ*2]);fade(s,st*L.length,st*L.length+0.3);}
+ecSave();
+"""),
+    "circle_badge": ('an accent ring draws itself and the text pops in at its centre', 'a number or a short word: step 1, 2x, 90%, a rating', r"""
+var l=fit(tx(TXT,Math.round(SZ*0.9),COL),S*0.34);var h=ht(l),r=Math.max(wd(l),h)*0.78;anc(l).setValue([0,-h*0.35]);pos(l).setValue([CX,CY]);
+var rg=ring("ring",CX,CY,r,ACC,Math.max(5,S*0.014));
+an(rg.trimEnd,0,IN,function(u){return 100*eio(u);});an(rotp(rg),0,IN,function(u){return lerp(-90,0,eo(u));});
+an(scl(l),IN*0.6,IN*1.3,function(u){var v=100*bk(u);return [v,v];});var o=opa(l);o.setValueAtTime(0,0);o.setValueAtTime(IN*0.6,0);o.setValueAtTime(IN*0.65,100);
+var all=[l,rg];for(var k=0;k<2;k++)an(scl(all[k]),T0,DUR,function(u){var v=100-100*ei(u);return [v,v];});
+if(SUB){var s=fit(tx(SUB,SSZ,COL),W*0.8);pos(s).setValue([CX,CY+r+SSZ*1.6]);fade(s,IN,IN*1.5);}
+ecSave();
+"""),
+    "cinematic_bars": ('letterbox bars slide in and a wide-spaced serif title fades up slowly', 'film openers, travel films, trailers, story chapters', r"""
+var bh=H*0.12,bt=box("bar_top",[0,0,0],W,bh,CX,-bh/2),bb=box("bar_bottom",[0,0,0],W,bh,CX,H+bh/2);
+an(pos(bt),0,IN,function(u){return [CX,lerp(-bh/2,bh/2,eo(u))];});an(pos(bb),0,IN,function(u){return [CX,lerp(H+bh/2,H-bh/2,eo(u))];});
+an(pos(bt),T0,DUR,function(u){return [CX,lerp(bh/2,-bh/2,ei(u))];});an(pos(bb),T0,DUR,function(u){return [CX,lerp(H-bh/2,H+bh/2,ei(u))];});
+var l=tx(TXT.toUpperCase(),Math.round(SZ*0.55),COL,"Georgia");var p=doc(l),d=p.value;d.tracking=320;p.setValue(d);fit(l,W*0.82);pos(l).setValue([CX,CY+ht(l)*0.35]);
+an(opa(l),IN*0.5,IN*2,function(u){return 100*eio(u);});an(scl(l),IN*0.5,T0,function(u){var v=lerp(104,100,eo(u));return [v,v];});an(opa(l),T0-OUT*0.3,DUR-OUT*0.3,function(u){return 100*(1-u);});
+if(SUB){var s=tx(SUB,Math.round(SSZ*0.8),ACC,"Georgia");fit(s,W*0.7);pos(s).setValue([CX,CY+ht(l)+SSZ*0.9]);an(opa(s),IN*1.5,IN*2.5,function(u){return 100*u;});an(opa(s),T0-OUT*0.3,DUR-OUT*0.3,function(u){return 100*(1-u);});}
+ecSave();
+"""),
+    "flip_3d": ('flips up into place in 3D around its baseline and flips away at the end', 'topic changes, tech reveals, chaptering in tutorials', r"""
+var l=fit(tx(TXT,SZ,COL),W*0.84);var h=ht(l);l.threeDLayer=true;anc(l).setValue([0,0,0]);pos(l).setValue([CX,CY+h*0.35,0]);var rx=TR(l).property("ADBE Rotate X");
+an(rx,0,IN*1.2,function(u){return lerp(-90,0,bk(u));});an(rx,T0,DUR,function(u){return lerp(0,90,ei(u));});var o=opa(l);o.setValueAtTime(0,0);o.setValueAtTime(0.02,100);o.setValueAtTime(DUR-0.02,100);o.setValueAtTime(DUR,0);
+if(SUB){var s=fit(tx(SUB,SSZ,ACC),W*0.8);s.threeDLayer=true;anc(s).setValue([0,0,0]);pos(s).setValue([CX,CY+h*0.35+SSZ*1.8,0]);var r2=TR(s).property("ADBE Rotate X");
+  an(r2,0.12,IN*1.2+0.12,function(u){return lerp(-90,0,bk(u));});an(r2,T0,DUR,function(u){return lerp(0,90,ei(u));});var o2=opa(s);o2.setValueAtTime(0,0);o2.setValueAtTime(0.13,100);o2.setValueAtTime(DUR-0.02,100);o2.setValueAtTime(DUR,0);}
+ecSave();
+"""),
+    "count_up": ('the number in the text counts up from zero with an ease-out, keeping any prefix and suffix', 'statistics, prices, follower counts, results (the text must contain a number)', r"""
+var m=TXT.match(/^(.*?)(\d[\d,]*(?:\.\d+)?)(.*)$/);if(!m)throw "count_up needs a number in the text";
+var pre=m[1],num=m[2],suf=m[3],dec=(num.split(".")[1]||"").length,val=parseFloat(num.replace(/,/g,"")),comma=num.indexOf(",")>=0;
+function fmt(v){var s=v.toFixed(dec);if(comma){var q=s.split(".");q[0]=q[0].replace(/\B(?=(\d{3})+(?!\d))/g,",");s=q.join(".");}return pre+s+suf;}
+var l=fit(tx(TXT,SZ,COL,"Menlo-Bold"),W*0.84);pos(l).setValue([CX,CY+ht(l)*0.35]);var p=doc(l),d=p.value;
+an(p,0,Math.min(DUR*0.6,1.4),function(u){d.text=fmt(val*eo(u));return d;});fade(l,0,0.15);
+if(SUB){var s=fit(tx(SUB,SSZ,ACC),W*0.8);pos(s).setValue([CX,CY+ht(l)*0.35+SSZ*2]);fade(s,0.3,0.7);}
+ecSave();
+"""),
+    "outline_fill": ('appears as an outline first, then a solid fill wipes across it', 'bold headlines, sports, gym and product launches', r"""
+var o=fit(tx(TXT.toUpperCase(),SZ,COL),W*0.84);var pd=doc(o),d=pd.value;d.applyFill=false;d.applyStroke=true;d.strokeColor=COL;d.strokeWidth=Math.max(2,Math.round(SZ/30));pd.setValue(d);
+var w=wd(o),h=ht(o),y=CY+h*0.35;pos(o).setValue([CX,y]);
+var f=fit(tx(TXT.toUpperCase(),SZ,COL),W*0.84);pos(f).setValue([CX,y]);var m=box("wipe",[1,1,1],w*1.1,h*1.4,CX,CY);anc(m).setValue([0,h*0.7]);pos(m).setValue([CX-w*0.55,CY]);matte(f,m);
+an(scl(m),IN*0.7,IN*1.8,function(u){return [100*eio(u),100];});fade(o,0,IN*0.6);
+var of=opa(f);of.setValueAtTime(T0,100);of.setValueAtTime(DUR,0);
+if(SUB){var s=fit(tx(SUB,SSZ,ACC),W*0.8);pos(s).setValue([CX,y+SSZ*2]);fade(s,IN*1.2,IN*1.8);}
+ecSave();
+"""),
+    "highlight_marker": ('a marker-coloured band sweeps behind the words like a highlighter pen', 'emphasising a phrase, study notes, explainers, reaction captions', r"""
+var l=fit(tx(TXT,Math.round(SZ*0.6),COL),W*0.84);var w=wd(l),h=ht(l),y=CY+h*0.35;pos(l).setValue([CX,y]);
+var b=box("marker",ACC,w*1.08,h*0.75,CX,CY+h*0.05);anc(b).setValue([0,h*0.375]);pos(b).setValue([CX-w*0.54,CY+h*0.05]);rotp(b).setValue(-1.5);b.moveAfter(l);opa(b).setValue(85);
+an(scl(b),IN*0.3,IN*1.2,function(u){return [100*eio(u),100];});fade(l,0,IN*0.3);an(opa(b),T0,DUR,function(u){return 85*(1-u);});
+if(SUB){var s=fit(tx(SUB,SSZ,COL),W*0.8);pos(s).setValue([CX,y+SSZ*2]);fade(s,IN,IN*1.5);}
+ecSave();
+"""),
+}
+_MLT_TITLES = {
+    "lower_third": ("name plate with an accent subtitle bar that slides in and out", "a name or place under a person, kept editable in Kdenlive"),
+    "card": ("centred accent-colour band with the title, fades in and out", "chapter and intro cards that should stay editable in Kdenlive"),
+    "big": ("a huge centred statement that pops in", "one-line statements that should stay editable in Kdenlive"),
+    "corner_tag": ("a small tag in the top-left corner", "a quiet label: episode number, series name, a source"),
+}
+TITLE_STYLES = {**{k: v for k, v in _MLT_TITLES.items()}, **{k: v[:2] for k, v in _EC_TITLES.items()}}
+
+
+def _ec_font(font: str) -> str:
+    """add_title's font is a family name for MLT; EffectCraft wants a PostScript name."""
+    return {"Helvetica Neue": "HelveticaNeue-Bold", "Helvetica": "Helvetica-Bold", "Arial": "Arial-BoldMT"}.get(font, font if "-" in font else font.replace(" ", "") + "-Bold")
+
+
+def _ec_title(project, text, start_s, dur_s, style, subtitle, color, accent, font, track="V3"):
+    if not (text or "").strip():
+        raise ValueError("text is empty: give the words to show")
+    if float(dur_s) <= 0:
+        raise ValueError("dur_s must be > 0")
+    if not re.fullmatch(r"V[1-9]\d?", track or ""):   # the names ensure_track accepts, checked before anything renders
+        raise ValueError("track must be a video track like V3")
+    for v, n in ((color, "color"), (accent, "accent")):
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", v or ""):
+            raise ValueError(f"{n} must be a hex colour like #ffcc00")
+    if style == "count_up" and not re.search(r"\d", text):
+        raise ValueError("count_up needs a number in the text, e.g. '1,250 subscribers'")
+    du = float(dur_s)   # the caller's length, so it never runs into the next clip
+    aid, f = _ec_render(project, _EC_TITLE_LIB + _EC_TITLES[style][2], {"text": text, "sub": subtitle, "color": color, "accent": accent, "font": _ec_font(font)},
+                        du, name="title_" + style)
+    return {"clips": [_ec_place(project, aid, start_s, du, base=int(track[1:]))], "style": style, "file": str(f)}
+
+
 @mcp.tool()
 def add_title(project: str, text: str, start_s: float, dur_s: float, style: str = "lower_third", subtitle: str = "", color: str = "#ffffff",
               accent: str = "#ff3b30", track: str = "V3", animate_in: bool = True, font: str = "Helvetica Neue") -> dict:
     """Designed titles (not just plain text). style: lower_third (name plate + accent subtitle bar, slides in/out) | card (centred accent-colour band with
-    the title: chapter/intro card, fades in/out) | big (huge centred statement, pops in) | corner_tag (small tag top-left).
-    color = text colour, accent = bar/card colour (hex #rrggbb). Returns the clip ids."""
+    the title: chapter/intro card, fades in/out) | big (huge centred statement, pops in) | corner_tag (small tag top-left); those four stay editable text in
+    Kdenlive. EffectCraft styles (rendered with transparency, need EffectCraft): typewriter | slide_up_mask | split_reveal | scale_blur_in | tracking_expand
+    | bounce_pop | drop_in | underline_draw | boxed_wipe | neon_flicker | glitch_title | stamp | side_bar | word_cascade | circle_badge | cinematic_bars
+    | flip_3d | count_up (text must hold a number) | outline_fill | highlight_marker. Each has a preview at docs/previews/title_<style>.png and a
+    use-when note in the skill. color = text colour, accent = bar/card colour (hex #rrggbb). track = the lowest track to use (the first free one from
+    there up). EffectCraft styles always animate in and out (that is the style), so animate_in only applies to the four editable styles. Returns the clip ids."""
+    if style in _EC_TITLES:
+        return _ec_title(project, text, start_s, dur_s, style, subtitle, color, accent, font, track)
     p = load(project)
     W, H = p["width"], p["height"]
     ac = "0x" + accent.lstrip("#") + "ff"
@@ -439,7 +696,7 @@ def add_title(project: str, text: str, start_s: float, dur_s: float, style: str 
     elif style == "corner_tag":
         ids.append(txt(text, "3%/3%:40%x4.5%", max(20, H // 46), ac, "#ffffff", 700))
     else:
-        raise ValueError("style: lower_third card big corner_tag")
+        raise ValueError("style must be one of " + ", ".join(TITLE_STYLES))
     if animate_in:
         p = load(project)
         d, n = min(frames(p, 0.4), max(1, frames(p, dur_s) // 3)), 0
@@ -2426,7 +2683,7 @@ var L=comp.layers.add(app.project.importFile(new ImportOptions(new File(P.win)))
 var T=L.property("Transform"),pos=T.property("Position"),sc=T.property("Scale"),rot=T.property("Rotation");
 var B=pos.value,M=DUR/2,N=Math.max(6,Math.round(DUR*FPS)),K=P.intensity,ST=P.style;
 // styles that move the picture off its frame get a blurred, enlarged copy underneath, so the gaps show picture instead of black bars
-if(ST.indexOf("whip")==0||ST=="spin"||ST=="shake"){var fl=comp.layers.add(L.source);fl.name="fill";fl.moveAfter(L);fl.property("Transform").property("Scale").setValue([160,160]);
+if(ST.indexOf("whip")==0||",spin,shake,roll,twirl,swing,flip_3d,pull_back,stretch,".indexOf(","+ST+",")>=0){var fl=comp.layers.add(L.source);fl.name="fill";fl.moveAfter(L);fl.property("Transform").property("Scale").setValue([160,160]);
   ecFx(fl,"ADBE Gaussian Blur 2").property(1).setValue(90);}
 function a(t){var u=t<M?t/M:(DUR-t)/M;return Math.pow(Math.max(0,Math.min(1,u)),2.2);}   // 0 -> 1 on the cut -> 0
 function sg(t){return t<M?-1:1;}
@@ -2466,10 +2723,80 @@ if(ST.indexOf("whip")==0){
   var gb=ecFx(L,"ADBE Gaussian Blur 2");key(gb.property(1),function(t){return 90*K*a(t);});
   key(sc,function(t){var v=100+14*K*a(t);return [v,v];});
   var bc3=ecFx(L,"ADBE Brightness & Contrast 2");key(bc3.property(1),function(t){return 35*K*a(t);});
+}else if(ST=="pull_back"){
+  var bg=comp.layers.add(L.source);bg.moveAfter(L);var bt=bg.property("Transform");bt.property("Scale").setValue([135,135]);
+  var gbb=ecFx(bg,"ADBE Gaussian Blur 2");gbb.property(1).setValue(70);var dk=ecFx(bg,"ADBE Brightness & Contrast 2");dk.property(1).setValueAtTime(0,-35);dk.property(1).setValueAtTime(DUR,-35);
+  key(bg.property("Transform").property("Opacity"),function(t){return 100*Math.min(1,a(t)*4);});
+  key(sc,function(t){var v=100-38*K*a(t);return [v,v];});key(rot,function(t){return sg(t)*3*K*a(t);});
+}else if(ST=="dip_black"||ST=="dip_white"){
+  var dp=comp.layers.addSolid(ST=="dip_black"?[0,0,0]:[1,1,1],"dip",W,H,1);
+  key(dp.property("Transform").property("Opacity"),function(t){return 100*Math.pow(a(t),0.45);});
+}else if(ST=="twirl"){
+  var tw=ecFx(L,"ADBE Twirl");tw.property(2).setValue(Math.max(W,H)*0.55);tw.property(3).setValue([W/2,H/2]);key(tw.property(1),function(t){return sg(t)*-420*K*a(t);});
+  key(sc,function(t){var v=100+18*K*a(t);return [v,v];});
+}else if(ST=="ripple"){
+  var ww=ecFx(L,"ADBE Wave Warp");ww.property(3).setValue(Math.round(W/9));ww.property(4).setValue(0);ww.property(5).setValue(2);key(ww.property(2),function(t){return 70*K*a(t);});
+  key(sc,function(t){var v=100+10*K*a(t);return [v,v];});
+}else if(ST=="bulge"){
+  var bu=ecFx(L,"ADBE Bulge");bu.property(1).setValue(W*0.42);bu.property(2).setValue(H*0.42);bu.property(3).setValue([W/2,H/2]);key(bu.property(4),function(t){return 3.2*K*a(t);});
+  key(sc,function(t){var v=100+8*K*a(t);return [v,v];});
+}else if(ST=="pixelate"){
+  var mo=ecFx(L,"ADBE Mosaic");key(mo.property(1),function(t){var b=1+70*K*a(t);return Math.max(2,Math.round(W/b));});key(mo.property(2),function(t){var b=1+70*K*a(t);return Math.max(2,Math.round(H/b));});
+}else if(ST=="roll"){
+  key(rot,function(t){var u=t/DUR;var e=u<0.5?4*u*u*u:1-Math.pow(-2*u+2,3)/2;return 360*e;});
+  key(sc,function(t){var v=100+80*K*a(t);return [v,v];});
+  var rb3=ecFx(L,"ADBE Radial Blur");rb3.property(2).setValue([W/2,H/2]);rb3.property(3).setValue(1);key(rb3.property(1),function(t){return 30*K*a(t);});
+}else if(ST=="tv_off"){
+  key(sc,function(t){var q=a(t);return [100+25*K*q,Math.max(1.5,100-98.5*Math.pow(q,0.7))];});
+  var bc4=ecFx(L,"ADBE Brightness & Contrast 2");key(bc4.property(1),function(t){return 90*K*a(t);});
+}else if(ST=="flip_3d"){
+  L.threeDLayer=true;var ry=T.property("ADBE Rotate Y");key(ry,function(t){return -sg(t)*89*Math.min(1,a(t));});
+  key(sc,function(t){var v=100-12*a(t);return [v,v,v];});
+}else if(ST=="stretch"){
+  key(sc,function(t){return [100+110*K*a(t),100-20*K*a(t)];});
+  var mb3=ecFx(L,"ADBE Motion Blur");mb3.property(1).setValue(0);key(mb3.property(2),function(t){return 160*K*a(t);});
+}else if(ST=="strobe"){
+  var bc5=ecFx(L,"ADBE Brightness & Contrast 2");key(bc5.property(1),function(t,i){return a(t)>0.12?(i%2==0?110*K:-60*K):0;});
+  key(sc,function(t,i){var v=100+(a(t)>0.12&&i%2==0?6*K:0);return [v,v];});
+}else if(ST=="stutter"){
+  var pt=ecFx(L,"ADBE Posterize Time");key(pt.property(1),function(t){return Math.max(4,Math.round(FPS-(FPS-5)*Math.min(1,a(t)*1.6)));});
+  key(pos,function(t,i){var q=a(t)>0.25?1:0;var s=Math.floor(i/3);return [B[0]+(rnd(s,12)-0.5)*40*K*q,B[1]+(rnd(s,13)-0.5)*24*K*q];});
+  key(sc,function(t){var v=100+6*K*a(t);return [v,v];});
+}else if(ST=="swing"){
+  T.property("Anchor Point").setValue([0,H]);pos.setValue([0,H]);B=[0,H];
+  key(rot,function(t){return sg(t)*-28*K*a(t);});
+  var mb4=ecFx(L,"ADBE Motion Blur");mb4.property(1).setValue(90);key(mb4.property(2),function(t){return 90*K*a(t);});
 }else{throw "unknown style "+ST;}
 ecSave();
 """
-_EC_TRANS_STYLES = ["whip_left", "whip_right", "whip_up", "whip_down", "punch", "spin", "glitch", "flash", "shake", "blur_pull"]
+# name: (what it does, when to use it). The skill and tools/render_previews.py read this table; the motion itself lives in _EC_TRANS_JSX.
+_EC_TRANS = {
+    "whip_left": ('slide left with heavy motion blur', 'fast montages, travel, moving from one place to the next'),
+    "whip_right": ('slide right with heavy motion blur', 'the same as whip_left, alternating direction between cuts'),
+    "whip_up": ('slide up with vertical motion blur', 'rising energy, a reveal from below, going up a level'),
+    "whip_down": ('slide down with vertical motion blur', 'dropping into detail, landing on a result'),
+    "punch": ('zoom in with radial blur and glow', 'beat drops, hype edits, the hit of a song'),
+    "spin": ('rotation with a spin blur', 'playful or chaotic changes, party and sport edits'),
+    "glitch": ('displacement, hue flicker and jitter', 'tech and gaming, an error or a twist'),
+    "flash": ('a white-hot burn of the picture', 'camera-flash moments, before/after, high energy'),
+    "shake": ('a camera hit with blur', 'impacts, a punchline, bass hits'),
+    "blur_pull": ('defocus and refocus', 'calm changes of scene, memories, a softer edit'),
+    "pull_back": ('the picture shrinks into a blurred copy of itself and grows back', 'stepping back to show the bigger picture, chapter changes'),
+    "dip_black": ('fades to black on the cut and back', 'time passing, endings, serious or emotional beats'),
+    "dip_white": ('fades to flat white on the cut and back', 'dreams, flashbacks, weddings, bright and airy edits'),
+    "twirl": ('the picture swirls like water down a drain', 'a trip, a dream, a surreal or comic change'),
+    "ripple": ('horizontal waves run through the picture', 'memories, under water, music with a wobble'),
+    "bulge": ('the centre of the picture swells like a lens', 'cartoonish emphasis, a zoom on an idea'),
+    "pixelate": ('blocks grow until the picture is a mosaic, then resolve', 'retro, games, a hidden reveal'),
+    "roll": ('one full turn with a spin blur', 'a complete change of topic, skate and action edits'),
+    "tv_off": ('the picture squashes to a bright line like an old TV turning off', 'retro, comedy, switching channels or ending a segment'),
+    "flip_3d": ('the picture turns edge-on in 3D and turns back', 'before/after, the other side of a story, product turns'),
+    "stretch": ('a horizontal squash and stretch with motion blur', 'cartoony energy, fast comedic changes'),
+    "strobe": ('alternate frames flash bright and dark around the cut', 'club and music edits, intense beats'),
+    "stutter": ('the frame rate drops and the picture jumps', 'hip-hop and skate edits, a broken-video feel'),
+    "swing": ('the picture swings away from its bottom-left corner like a door', 'opening a new section, a playful handover'),
+}
+_EC_TRANS_STYLES = list(_EC_TRANS)
 
 
 def _ec_transitions(project: str, items: list[dict]) -> list[dict]:
@@ -2501,7 +2828,9 @@ def _ec_transitions(project: str, items: list[dict]) -> list[dict]:
 def ec_transition(project: str, at_s: float, style: str = "whip_left", dur_s: float = 0.4, intensity: float = 1.0) -> dict:
     """Pro transition ON A CUT at at_s (the cut time on the timeline). The picture around the cut is run through After-Effects-style
     motion: style = whip_left|whip_right|whip_up|whip_down (slide + heavy motion blur) | punch (zoom + radial blur + glow) | spin | glitch (displace + hue flicker + shake)
-    | flash (white-hot burn) | shake (camera hit) | blur_pull (defocus). The effect peaks exactly on the cut so the cut is hidden at full blur.
+    | flash (white-hot burn) | shake (camera hit) | blur_pull (defocus) | pull_back | dip_black | dip_white | twirl | ripple | bulge | pixelate | roll | tv_off
+    | flip_3d | stretch | strobe | stutter | swing. Each has a preview at docs/previews/transition_<style>.png and a use-when note in the skill.
+    The effect peaks exactly on the cut so the cut is hidden at full blur.
     Everything is real footage (no frozen frames). Hard cuts first, then transitions on story turns only, a different style each time. intensity 0.5-1.5."""
     return _ec_transitions(project, [{"at_s": at_s, "style": style, "dur_s": dur_s, "intensity": intensity}])[0]
 

@@ -111,7 +111,7 @@ JSX facts (all verified): shape layers are positioned from the comp centre, so s
 Also available directly: the `effectcraft` MCP server (upstream engine, 700+ commands, confined to Downloads/Movies/Pictures/KdenliveProjects) for hand-built compositions; or run `~/.10xeditor/effectcraft/effectcraft-cli script file.jsx` yourself.
 
 ### H. Pro motion (EffectCraft) — transitions, titles, expressions
-- **`ec_transition(project, at_s, style, dur_s=0.4, intensity=1)` / `ec_transitions(project, cuts=[...])`**: runs the picture around a CUT through After-Effects-style motion that peaks exactly on the cut (so the cut is hidden at full blur, all real footage, no frozen frames). Styles: `whip_left|right|up|down` (slide + motion blur), `punch` (zoom + radial blur + glow), `spin`, `glitch` (displace + hue flicker + shake), `flash`, `shake`, `blur_pull`. All 10 styles were rendered and looked at on a Mac (docs/fx/transitions.jpg); whips, spin and shake fill the frame edges with a blurred copy, never black. Use `ec_transitions` for many cuts (renders the timeline once). Hard cuts by default; transitions only on story turns, a different style each time, durations 0.3-0.5 s.
+- **`ec_transition(project, at_s, style, dur_s=0.4, intensity=1)` / `ec_transitions(project, cuts=[...])`**: runs the picture around a CUT through After-Effects-style motion that peaks exactly on the cut (so the cut is hidden at full blur, all real footage, no frozen frames). 24 styles, each with a one-line description, a use-when note and a preview under "Title and transition styles" below. Styles that move the picture off its frame (whips, spin, shake, roll, twirl, swing, flip_3d, pull_back) fill the edges with a blurred copy, never black; `tv_off` goes to black on purpose. Use `ec_transitions` for many cuts (renders the timeline once). Hard cuts by default; transitions only on story turns, a different style each time, durations 0.3-0.5 s.
 - **Titler**: `add_text(..., titler=True)` makes a real Kdenlive Titler clip (double-click it in the Kdenlive window to edit); auto-fits its box. Default `titler=False` keeps the fast filter text.
 - **Write your own with `ec_script`**: EffectCraft supports text layers + animators, JS expressions (`wiggle`, `loopOut`, `valueAtTime`), cameras + 3D layers, null-object parenting, track mattes (`trackMatteType`), motion-blur switch, time remap, adjustment layers, pre-compose, and importing mp4 footage. Verified in the CLI. Pro habits: animate with eased dense keys, parent everything to one null controller, add motion blur to anything fast, glow ADD-blended light, grain + slight blur last so graphics sit in the plate.
 
@@ -126,7 +126,7 @@ Also available directly: the `effectcraft` MCP server (upstream engine, 700+ com
 | Picture in picture, logo watermark, split screen | `overlay` (picks a free track itself, opacity, position, scale) or `transform` |
 | Part of the picture only (color_pop, spotlight, blur_bg, glow, tint, exposure, glitch, pixelate, zoom) | `ec_region_fx` with a feathered mask; give to_x/to_y to make it follow a subject. All 9 looked at on a Mac (docs/fx/region-effects.jpg) |
 | Subtitles | have an .srt: `import_subtitles`. Need one: `export_srt(media)` then `import_subtitles`. Word-pop captions: `caption_timeline` |
-| Titles | `add_title` (lower_third, card, big, corner_tag), `kinetic_title`, `add_text(titler=True)` for editable Titler clips; quotes, &, <, emoji and newlines are safe |
+| Titles | `add_title` (24 styles, see "Title and transition styles"), `kinetic_title`, `add_text(titler=True)` for editable Titler clips; quotes, &, <, emoji and newlines are safe |
 | Audio clean-up | `audio_fx`: voice_clean, denoise, eq_voice, compress, normalize, radio, telephone, bass_boost, echo, deep_voice, chipmunk; then `duck_music`, `set_target_loudness` |
 | Deliver | `export_media`: youtube_1080, youtube_4k, reels_9x16, square_1x1, whatsapp_small (small file), gif, prores (master), mp3, wav, thumbnail |
 | Finish in another editor | `export_timeline(format="fcpxml")` for Final Cut Pro / DaVinci Resolve, `"edl"` (CMX3600 cuts, one file per track), `"otio"` (OpenTimelineIO, keeps every effect as metadata) or `"all"`. Files land in `<project>/exports`; read `dropped` in the reply (with `format="all"` it is keyed by format) and `missing_media` (source files that have moved), and tell the user what did not carry over (EDL: titles, fades, effects; FCPXML: reverse speed, title backgrounds and outlines, non-standard effects) |
@@ -178,3 +178,63 @@ When the user asks for a known style ("double exposure", "thermal vision", "text
 - **Web or app video**: `capture_webpage(project, url, mobile=True)` for a phone-size shot, `full_page=True` for a scroll; animate the image with `animate` (slow pan down) and put it in a drawn phone frame with `ec_script`. Public https pages only.
 - **Grids**: `layout(..., "grid_3x3")` for the 3x3 travel/photo-wall look, cut between grid and full frame on beats.
 - **What we cannot do** (say so, offer a stand-in): AI presenters, avatars, generated stunt video or illustrations; a full hand portal effect (hand points exist via `track_points`, but no portal graphic follows them yet); photos mapped onto a tracked floor; liquid-glass refraction. Stand-ins: stock or the user's own footage, drawn motion graphics, a voiceover with captions and b-roll.
+
+<!-- styles:start -->
+### Title and transition styles
+
+Each style has a preview image in the 10xeditor repository (not installed with this skill): `docs/previews/title_<name>.png` and `docs/previews/transition_<name>.png` (contact sheets: `docs/previews/contact_sheet_titles.jpg`, `contact_sheet_transitions.jpg`). Show the user the sheet when they want to pick by sight.
+
+Titles: `add_title(project, text, start_s, dur_s, style=..., subtitle=..., color=..., accent=...)`. The first four stay editable text in Kdenlive; the rest are EffectCraft renders.
+
+- **`lower_third`**: name plate with an accent subtitle bar that slides in and out. Use for a name or place under a person, kept editable in Kdenlive.
+- **`card`**: centred accent-colour band with the title, fades in and out. Use for chapter and intro cards that should stay editable in Kdenlive.
+- **`big`**: a huge centred statement that pops in. Use for one-line statements that should stay editable in Kdenlive.
+- **`corner_tag`**: a small tag in the top-left corner. Use for a quiet label: episode number, series name, a source.
+- **`typewriter`**: characters typed one by one in a monospace face, with a blinking cursor. Use for quotes, notes, code, a date or place stamp, anything that should read as written live.
+- **`slide_up_mask`**: rises from behind an invisible line with an expo ease, a thin accent rule grows underneath. Use for clean modern intros, section headers, brand and product names.
+- **`split_reveal`**: two lines slide in from opposite sides and lock together, split by an accent divider. Use for a name and a role, before/after, two-part statements.
+- **`scale_blur_in`**: starts oversized and out of focus, then settles sharp, trailer style. Use for cinematic statements, film and trailer cards, moody openers.
+- **`tracking_expand`**: letters drift apart slowly while the line fades in and out, in a serif face. Use for luxury, fashion, travel, calm or elegant intros.
+- **`bounce_pop`**: pops in from nothing with an elastic overshoot and shrinks away. Use for playful social posts, kids content, upbeat announcements.
+- **`drop_in`**: falls from above and bounces to rest, then drops out of frame. Use for fun reveals, game and sport moments, comedic beats.
+- **`underline_draw`**: text rises a little while an accent underline draws itself from left to right. Use for tutorials, key terms, chapter names in explainers.
+- **`boxed_wipe`**: an accent box wipes in from the left and leaves a label with the text on it. Use for news-style labels, locations, explainer call-outs.
+- **`neon_flicker`**: glowing accent-coloured text that flickers on like a neon tube and stutters off. Use for night scenes, music, gaming, bar and club promos.
+- **`glitch_title`**: red, green and blue copies jitter and slice before snapping into clean text. Use for tech, gaming, cyber themes, a reveal with an edge.
+- **`stamp`**: slams down from huge with a slight tilt, an outline frame and a quick shake. Use for impact words: NEW, SOLD, DONE, a verdict or a score.
+- **`side_bar`**: an accent bar grows, then name and subtitle slide out from behind it. Use for speaker names, interview lower thirds, documentary captions.
+- **`word_cascade`**: words arrive one after another, each sliding up with a small overshoot. Use for punchy statements, quotes, lyrics, hooks at the start of a short.
+- **`circle_badge`**: an accent ring draws itself and the text pops in at its centre. Use for a number or a short word: step 1, 2x, 90%, a rating.
+- **`cinematic_bars`**: letterbox bars slide in and a wide-spaced serif title fades up slowly. Use for film openers, travel films, trailers, story chapters.
+- **`flip_3d`**: flips up into place in 3D around its baseline and flips away at the end. Use for topic changes, tech reveals, chaptering in tutorials.
+- **`count_up`**: the number in the text counts up from zero with an ease-out, keeping any prefix and suffix. Use for statistics, prices, follower counts, results (the text must contain a number).
+- **`outline_fill`**: appears as an outline first, then a solid fill wipes across it. Use for bold headlines, sports, gym and product launches.
+- **`highlight_marker`**: a marker-coloured band sweeps behind the words like a highlighter pen. Use for emphasising a phrase, study notes, explainers, reaction captions.
+
+Transitions: `ec_transition(project, at_s, style=...)` on a cut, or `ec_transitions` for many cuts.
+
+- **`whip_left`**: slide left with heavy motion blur. Use for fast montages, travel, moving from one place to the next.
+- **`whip_right`**: slide right with heavy motion blur. Use for the same as whip_left, alternating direction between cuts.
+- **`whip_up`**: slide up with vertical motion blur. Use for rising energy, a reveal from below, going up a level.
+- **`whip_down`**: slide down with vertical motion blur. Use for dropping into detail, landing on a result.
+- **`punch`**: zoom in with radial blur and glow. Use for beat drops, hype edits, the hit of a song.
+- **`spin`**: rotation with a spin blur. Use for playful or chaotic changes, party and sport edits.
+- **`glitch`**: displacement, hue flicker and jitter. Use for tech and gaming, an error or a twist.
+- **`flash`**: a white-hot burn of the picture. Use for camera-flash moments, before/after, high energy.
+- **`shake`**: a camera hit with blur. Use for impacts, a punchline, bass hits.
+- **`blur_pull`**: defocus and refocus. Use for calm changes of scene, memories, a softer edit.
+- **`pull_back`**: the picture shrinks into a blurred copy of itself and grows back. Use for stepping back to show the bigger picture, chapter changes.
+- **`dip_black`**: fades to black on the cut and back. Use for time passing, endings, serious or emotional beats.
+- **`dip_white`**: fades to flat white on the cut and back. Use for dreams, flashbacks, weddings, bright and airy edits.
+- **`twirl`**: the picture swirls like water down a drain. Use for a trip, a dream, a surreal or comic change.
+- **`ripple`**: horizontal waves run through the picture. Use for memories, under water, music with a wobble.
+- **`bulge`**: the centre of the picture swells like a lens. Use for cartoonish emphasis, a zoom on an idea.
+- **`pixelate`**: blocks grow until the picture is a mosaic, then resolve. Use for retro, games, a hidden reveal.
+- **`roll`**: one full turn with a spin blur. Use for a complete change of topic, skate and action edits.
+- **`tv_off`**: the picture squashes to a bright line like an old TV turning off. Use for retro, comedy, switching channels or ending a segment.
+- **`flip_3d`**: the picture turns edge-on in 3D and turns back. Use for before/after, the other side of a story, product turns.
+- **`stretch`**: a horizontal squash and stretch with motion blur. Use for cartoony energy, fast comedic changes.
+- **`strobe`**: alternate frames flash bright and dark around the cut. Use for club and music edits, intense beats.
+- **`stutter`**: the frame rate drops and the picture jumps. Use for hip-hop and skate edits, a broken-video feel.
+- **`swing`**: the picture swings away from its bottom-left corner like a door. Use for opening a new section, a playful handover.
+<!-- styles:end -->
