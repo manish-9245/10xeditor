@@ -138,3 +138,4 @@ for kind in ("face", "hand"):
 print("RESULT " + json.dumps(result))
 # 184501
 # 183227
+# 174420
