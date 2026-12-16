@@ -10,8 +10,8 @@ f = s.pdir("live") / "live.kdenlive"
 class Fake:
     """Answers the AppleScript that sync_to_kdenlive sends, from a list of window states."""
 
-    def __init__(self, states, undo="false", revert="true", doc="missing value", click_rc=0, click_err=""):
-        self.states, self.undo, self.revert, self.doc = list(states), undo, revert, doc
+    def __init__(self, states, undo="false", revert="true", doc="missing value", click_rc=0, click_err="", button=True):
+        self.states, self.undo, self.revert, self.doc, self.button = list(states), undo, revert, doc, button
         self.click_rc, self.click_err, self.pressed, self.calls = click_rc, click_err, [], 0
 
     def wins(self):
@@ -33,12 +33,13 @@ class Fake:
             return self.doc
         if "entire contents" in script:
             names = [w for w in self.cur if "Revert" in w]
-            if names:
+            if names and self.button:
                 self.pressed.append(names[0])
                 return "clicked"
             return ""
         if "keystroke return" in script:
             self.pressed.append("return")
+            self.states = [[w for w in self.cur if "Revert" not in w]]
         return ""
 
     def popen(self, *a, **k):
@@ -75,6 +76,20 @@ try:
     r = run(k)
     ok(r["reloaded"] and r["confirmed_dialog"] and k.pressed == [" Revert to last saved version"], f"revert question answered: {r} {k.pressed}")
     ok(f.is_file(), "the .kdenlive file is written")
+
+    # a revert question whose buttons accessibility does not name: Return presses its default button, Continue
+    k = Fake([[main], [main, " Revert to last saved version"], [main]], button=False)
+    r = run(k)
+    ok(r["confirmed_dialog"] and k.pressed == ["return"], f"Return pressed when no button matched: {k.pressed}")
+
+    # edits made in the window, shown by * in the title or by Edit > Undo: refused, and nothing written
+    f.unlink()
+    raises(run, Fake([["live* / HD 720p 25 fps"]]), contains="unsaved edits")
+    ok(not f.exists(), "nothing written when the title shows unsaved edits")
+    k = Fake([[main]], undo="true")
+    raises(run, k, contains="Edit > Undo")
+    ok(not f.exists() and k.pressed == [], "nothing written or pressed when Undo is available")
+    s.export_kdenlive("live")
 
     # another project whose name only starts with or contains this one is not this one
     raises(run, Fake([["live2 / HD 720p 25 fps"]]), contains="does not show")
