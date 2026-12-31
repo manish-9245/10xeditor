@@ -50,6 +50,8 @@ This is a minimal MCP stdio transport (newline-delimited JSON-RPC:
 `initialize`, `ping`, `tools/list`, `tools/call`) with tested dispatch.
 Full MCP spec compliance — capability negotiation details,
 notifications, resources, prompts — is the next PR. `preview` returns a
-structured not-implemented error until the FFmpeg renderer lands;
-`render`/`qc`/`analyse` queue daemon jobs whose lifecycle is real but
-whose renderer is still a stub.
+structured not-implemented error for now; `render` queues a real render
+job (it requires an `outputPath` on the daemon machine), while
+`qc`/`analyse` queue daemon jobs whose lifecycle is real but whose
+executors are still stubs. `apply_ops` publishes a `oneOf` schema with
+one variant per supported op.
