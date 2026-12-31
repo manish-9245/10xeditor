@@ -11,9 +11,11 @@
  *
  * Variant plans are expressed as core-ir Ops: the IR has no resize/crop op,
  * so the crop is recorded as `reframe.focalX` / `reframe.focalY` /
- * `reframe.aspectW` / `reframe.aspectH` keyframes on each picture clip,
- * which renderTimeline() already honours for crop fit. Applying the ops to
- * a project therefore makes the variant reproducible from the op-log.
+ * `reframe.aspectW` / `reframe.aspectH` keyframes on each picture clip.
+ * renderTimeline() honours all four (per-clip animated focal crop, and
+ * aspect/fit derived from the aspect keyframes), so applying the ops —
+ * see applyVariantToTimeline() — makes the variant reproducible from the
+ * op-log alone, with each clip's own focal point.
  */
 import { spawn } from "node:child_process";
 import type { Clip, Op, TimelineIR } from "../../core-ir/src/types.ts";
@@ -86,6 +88,9 @@ export function smoothTrack(points: TrackPoint[], window = 3): TrackPoint[] {
 export class SaliencyTracker implements SubjectTracker {
   readonly name = "saliency";
   async track(path: string, opts: { sampleEveryMs?: number; signal?: AbortSignal } = {}): Promise<TrackPoint[]> {
+    // An already-aborted signal never fires the abort listener; check
+    // before spawning ffmpeg so cancellation consumes no resources.
+    if (opts.signal?.aborted) throw new EngineError("cancelled", "saliency tracking cancelled before start");
     const src = await assertReadableFile(path);
     const everyMs = Math.max(200, opts.sampleEveryMs ?? 1000);
     const fps = 1000 / everyMs;
@@ -97,8 +102,12 @@ export class SaliencyTracker implements SubjectTracker {
         "-f", "rawvideo", "pipe:1",
       ], { shell: false, stdio: ["ignore", "pipe", "pipe"] });
       const chunks: Buffer[] = []; let err = "";
-      const onAbort = () => child.kill("SIGTERM");
+      const onAbort = () => {
+        child.kill("SIGTERM");
+        setTimeout(() => child.kill("SIGKILL"), 1500).unref();
+      };
       opts.signal?.addEventListener("abort", onAbort, { once: true });
+      if (opts.signal?.aborted) onAbort();
       child.stdout.on("data", (c: Buffer) => chunks.push(c));
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (c: string) => { err += c; });
@@ -196,4 +205,29 @@ export function planVariants(
       focal: firstFocal, ops,
     };
   });
+}
+
+/**
+ * Apply a variant plan to a copy of the timeline: per-clip focal/aspect
+ * keyframes from `variant.ops` replace any existing reframe keyframes at
+ * the same time, and the frame size becomes the variant size. Render the
+ * returned timeline (no aspect/focal override needed) and every clip is
+ * cropped around ITS focal point — passing only `variant.focal` (the
+ * first clip's) to a render discards the other clips' tracking.
+ * The input timeline is not mutated.
+ */
+export function applyVariantToTimeline(timeline: TimelineIR, variant: VariantPlan): TimelineIR {
+  const copy = structuredClone(timeline);
+  copy.width = variant.width;
+  copy.height = variant.height;
+  for (const op of variant.ops) {
+    if (op.type !== "timeline.addKeyframe") continue;
+    const track = copy.tracks.find((t) => t.id === op.trackId);
+    const clip = track?.clips.find((c) => c.id === op.clipId);
+    if (!clip) continue;
+    clip.keyframes = (clip.keyframes ?? []).filter(
+      (kf) => !(kf.property === op.keyframe.property && kf.atMs === op.keyframe.atMs));
+    clip.keyframes.push({ ...op.keyframe });
+  }
+  return copy;
 }
