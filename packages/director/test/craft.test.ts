@@ -31,9 +31,16 @@ test("cleanup keeps a human breath: pause floor by preset", async () => {
   ];
   const natural = await new Director().plan("clean up the talking head", projectWithWords(6000, words));
   assert.equal(natural.steps[0].params?.pauseFloorMs, 250);
+  // Actual cut boundaries: 500..3000 gap, 125ms pad each side (250 floor).
+  assert.deepEqual(natural.steps[0].params?.cuts, [{ start: 625, end: 2875 }]);
+  const videoSegs = natural.steps[0].ops
+    .filter((o) => o.type === "timeline.addClip" && o.trackId === "track_v1")
+    .map((o) => (o.type === "timeline.addClip" ? [o.clip.startMs, o.clip.durationMs] : []));
+  assert.deepEqual(videoSegs, [[0, 625], [625, 3125]]);
   const retention = await new Director({ craft: { preset: "retention" } })
     .plan("clean up the talking head", projectWithWords(6000, words));
   assert.equal(retention.steps[0].params?.pauseFloorMs, 120);
+  assert.deepEqual(retention.steps[0].params?.cuts, [{ start: 560, end: 2940 }]);
 });
 
 test("restraint budget drops excess cuts and flags the step", async () => {
