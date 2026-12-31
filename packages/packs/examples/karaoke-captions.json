@@ -1,0 +1,21 @@
+{
+  "id": "karaoke-captions",
+  "name": "Karaoke Captions",
+  "version": "1.0.0",
+  "kind": "caption-style",
+  "description": "Bold word-by-word karaoke captions for shorts: white text, yellow highlight on the spoken word.",
+  "author": "10xeditor",
+  "license": "MIT",
+  "tags": ["captions", "shorts", "karaoke"],
+  "payload": {
+    "fontFamily": "Inter, system-ui, sans-serif",
+    "fontSizePx": 54,
+    "color": "#ffffff",
+    "highlightColor": "#ffd60a",
+    "backgroundColor": "#000000",
+    "position": "bottom",
+    "maxWordsPerLine": 4,
+    "animation": "karaoke",
+    "uppercase": true
+  }
+}
