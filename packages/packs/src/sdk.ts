@@ -9,7 +9,9 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Issue } from "../../core-ir/src/index.ts";
-import type { Pack, PackKind } from "./types.ts";
+import { PACK_ID_PATTERN, PACK_KINDS, type Pack, type PackKind } from "./types.ts";
+
+export { PACK_KINDS };
 import { validatePack } from "./validate.ts";
 
 export class PackSdkError extends Error {
@@ -23,8 +25,6 @@ export class PackSdkError extends Error {
   }
 }
 
-const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-export const PACK_KINDS: PackKind[] = ["recipe", "grade", "caption-style", "genre"];
 const MAX_FILES = 500;
 const MAX_BYTES = 100 * 1024 * 1024;
 const SKIP_DIRS = new Set([".git", "node_modules"]);
@@ -107,7 +107,10 @@ export async function validatePackPath(source: string): Promise<PackValidation> 
   }
   issues.push(...validatePack(parsed));
 
-  const sourceIsDir = resolve(source) === rootDir && basename(manifestPath) !== basename(source);
+  // Detect directory-vs-file from the source itself: a directory whose name
+  // happens to match its manifest (e.g. "pack.json/") is still a directory
+  // and must get the size/eval/symlink checks.
+  const sourceIsDir = (await stat(resolve(source)).catch(() => null))?.isDirectory() ?? false;
   if (sourceIsDir) {
     const scan = { files: [] as string[], symlinks: [] as string[], bytes: 0 };
     await walk(rootDir, scan);
@@ -146,7 +149,7 @@ export interface InstalledPack {
   installDir: string;
 }
 
-/** Install a pack dir/manifest into `<installDir>/<pack-id>/`. */
+/** Install a pack dir/manifest into `<installDir>/<kind>/<pack-id>/` (ids are unique per kind). */
 export async function installPack(source: string, opts: InstallOptions = {}): Promise<InstalledPack> {
   const installDir = resolve(opts.installDir ?? defaultInstallDir());
   const validation = await validatePackPath(source);
@@ -159,7 +162,9 @@ export async function installPack(source: string, opts: InstallOptions = {}): Pr
   }
   const pack = validation.pack;
   // pack.id is kebab-case (validatePack), and resolveInside double-checks.
-  const dest = resolveInside(installDir, pack.id);
+  // Namespace by kind: ids are only unique per kind, so a grade and a genre
+  // may share an id without colliding or force-replacing each other.
+  const dest = resolveInside(installDir, pack.kind, pack.id);
   if (dest === installDir) throw new PackSdkError("path_traversal", "pack id resolves to the install directory itself");
   const existing = await stat(dest).catch(() => null);
   if (existing && !opts.force) {
@@ -168,8 +173,7 @@ export async function installPack(source: string, opts: InstallOptions = {}): Pr
   if (existing) await rm(dest, { recursive: true, force: true });
   await mkdir(dest, { recursive: true });
 
-  const sourceAbs = resolve(source);
-  const sourceIsFile = sourceAbs === validation.manifestPath;
+  const sourceIsFile = (await stat(resolve(source)).catch(() => null))?.isFile() ?? false;
   if (sourceIsFile) {
     await copyFile(validation.manifestPath, join(dest, "pack.json"));
   } else {
@@ -206,22 +210,33 @@ export async function listInstalledPacks(installDir: string = defaultInstallDir(
   } catch {
     return { packs, errors, installDir: root };
   }
+  const consider = async (path: string) => {
+    const result = await validatePackPath(path);
+    if (result.ok && result.pack) packs.push({ pack: result.pack, path, installDir: root });
+    else errors.push({ file: path, issues: result.issues });
+  };
   for (const entry of entries) {
     const path = join(root, entry);
     const info = await stat(path).catch(() => null);
     if (!info) continue;
     if (info.isDirectory()) {
-      if (!(await stat(join(path, "pack.json")).catch(() => null))) continue;
-      const result = await validatePackPath(path);
-      if (result.ok && result.pack) packs.push({ pack: result.pack, path, installDir: root });
-      else errors.push({ file: path, issues: result.issues });
+      if (await stat(join(path, "pack.json")).catch(() => null)) {
+        await consider(path); // legacy flat layout: <installDir>/<id>/
+      } else {
+        // Current layout: <installDir>/<kind>/<id>/
+        for (const child of (await readdir(path).catch(() => [])).sort()) {
+          const childPath = join(path, child);
+          const childInfo = await stat(childPath).catch(() => null);
+          if (childInfo?.isDirectory() && (await stat(join(childPath, "pack.json")).catch(() => null))) {
+            await consider(childPath);
+          }
+        }
+      }
     } else if (entry.endsWith(".json")) {
-      const result = await validatePackPath(path);
-      if (result.ok && result.pack) packs.push({ pack: result.pack, path, installDir: root });
-      else errors.push({ file: path, issues: result.issues });
+      await consider(path);
     }
   }
-  packs.sort((a, b) => a.pack.id.localeCompare(b.pack.id));
+  packs.sort((a, b) => a.pack.kind.localeCompare(b.pack.kind) || a.pack.id.localeCompare(b.pack.id));
   return { packs, errors, installDir: root };
 }
 
@@ -237,17 +252,22 @@ function templatesDir(): string {
   return fileURLToPath(new URL("../templates/", import.meta.url));
 }
 
-function fillTemplate(text: string, vars: Record<string, string>): string {
-  return text.replace(/\{\{(id|name|author|kind)\}\}/g, (_m, key: string) => vars[key] ?? "");
+function fillTemplate(text: string, vars: Record<string, string>, json = false): string {
+  return text.replace(/\{\{(id|name|author|kind)\}\}/g, (_m, key: string) => {
+    const value = vars[key] ?? "";
+    // Inside JSON string values, quotes/newlines/backslashes must be escaped
+    // or a name like `My "Cool" Pack` scaffolds invalid JSON.
+    return json ? JSON.stringify(value).slice(1, -1) : value;
+  });
 }
 
 /** Scaffold a new pack from templates/<kind>/ (pack.json + README + eval). */
 export async function createPack(destDir: string, opts: CreatePackOptions): Promise<InstalledPack & { files: string[] }> {
   const kind = opts.kind ?? "recipe";
-  if (!PACK_KINDS.includes(kind)) {
+  if (!(PACK_KINDS as readonly string[]).includes(kind)) {
     throw new PackSdkError("invalid_kind", `kind must be one of ${PACK_KINDS.join(", ")}`);
   }
-  if (!KEBAB.test(opts.id)) {
+  if (!PACK_ID_PATTERN.test(opts.id)) {
     throw new PackSdkError("invalid_id", `id must be kebab-case, got "${opts.id}"`);
   }
   const dest = resolve(destDir);
@@ -268,7 +288,7 @@ export async function createPack(destDir: string, opts: CreatePackOptions): Prom
   for (const entry of (await readdir(templateRoot)).sort()) {
     const text = await readFile(join(templateRoot, entry), "utf8");
     const target = resolveInside(dest, entry);
-    await writeFile(target, fillTemplate(text, vars), "utf8");
+    await writeFile(target, fillTemplate(text, vars, entry.endsWith(".json")), "utf8");
     files.push(target);
   }
   const validation = await validatePackPath(dest);

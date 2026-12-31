@@ -53,7 +53,12 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
       const name = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
       if (VALUE_FLAGS.has(name)) {
         const value = eq >= 0 ? arg.slice(eq + 1) : argv[++i];
-        if (value === undefined) throw new PackSdkError("bad_args", `--${name} needs a value`);
+        // A following option is not a value: `install --dir --force <pack>`
+        // must fail loudly instead of installing into a "--force" directory.
+        // Values that really start with dashes can use the --flag=value form.
+        if (value === undefined || (eq < 0 && value.startsWith("--"))) {
+          throw new PackSdkError("bad_args", `--${name} needs a value`);
+        }
         flags[name] = value;
       } else if (BOOL_FLAGS.has(name)) {
         flags[name] = true;
@@ -111,6 +116,7 @@ export async function runCli(argv: string[], io: CliIo = {
         return 0;
       }
       case "list": {
+        if (positional.length !== 0) throw new PackSdkError("bad_args", "list takes no positional arguments (use --dir <install-dir>)");
         const result = await listInstalledPacks(installDir);
         if (flags.json) {
           io.stdout(JSON.stringify({

@@ -1,6 +1,9 @@
 import type { ColourIR } from "../../core-ir/src/index.ts";
 
-export type PackKind = "recipe" | "grade" | "caption-style" | "genre";
+export const PACK_KINDS = ["recipe", "grade", "caption-style", "genre"] as const;
+export type PackKind = (typeof PACK_KINDS)[number];
+/** Pack ids (and only ids) must be kebab-case. Shared by validator + SDK. */
+export const PACK_ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 export interface RecipeStep {
   id: string;
