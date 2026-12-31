@@ -94,16 +94,16 @@ export default function Preview() {
           </div>
         )}
         <button className="stage-play" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
-      </div>
-
-      <div className="transport">
+        <div className="transport glass-transport">
         <button onClick={() => seek(0)} aria-label="Back to start">⏮</button>
         <button className="play" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
         <button onClick={() => seek(DURATION)} aria-label="Go to end">⏭</button>
         <strong>{fmtTime(playhead)}</strong><span>/ {fmtTime(DURATION)}</span>
         <input aria-label="Scrub" type="range" min={0} max={DURATION} step={0.05} value={playhead} onChange={(e) => seek(Number(e.target.value))} />
-        <span className="badge ghost">Space = play · ⌘K = commands</span>
+          <span className="badge ghost">Space = play · ⌘K = commands</span>
+        </div>
       </div>
+
     </section>
   )
 }
