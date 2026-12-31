@@ -1,5 +1,13 @@
 # Captions & lyrics craft
 
+<!-- dex-doc-header -->
+<p><img src="../assets/dex-director.webp" alt="Dex holding a clapperboard, directing the edit" width="72" /></p>
+
+> **Purpose:** How captions and lyrics are written like a professional: restraint, phrase boundaries, reading-speed budgets.
+>
+> [← Docs index](README.md) · [Project README](../README.md)
+
+
 How 10xeditor writes captions and lyrics like a professional: restraint,
 phrase boundaries, reading-speed budgets, hook-first structure, prosody
 (stress on strong beats), specific imagery over cliché. Implemented in
@@ -166,3 +174,10 @@ loop: title in hook (first/last line, repeated ≥2×), zero clichés in the
 hook, verse/hook density contrast. Ghazal/qawwali forms are treated as
 inspired-by only, with cultural-review flags — sacred forms are never a
 style preset.
+
+---
+
+<!-- dex-doc-footer -->
+<p><img src="../assets/dex-celebrate.webp" alt="Dex celebrating" width="48" /></p>
+
+10xeditor is open source under [Apache-2.0](../LICENSE) — preserve copyright/licence notices and any `NOTICE` file contents on redistribution; third-party media and components keep their own terms ([licensing](licensing.md)). Contributions welcome: [CONTRIBUTING](../CONTRIBUTING.md) · [Docs index](README.md) · [Project README](../README.md). Your agent does the edit — you approve every diff.

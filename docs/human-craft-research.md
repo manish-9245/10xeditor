@@ -1,9 +1,18 @@
 # Human Craft Research — making AI editing look done by a skilled human
 
+<!-- dex-doc-header -->
+<p><img src="../assets/dex-director.webp" alt="Dex holding a clapperboard, directing the edit" width="72" /></p>
+
+> **Purpose:** The research behind human-feeling AI edits: thresholds, rationale and citations.
+>
+> [← Docs index](README.md) · [Project README](../README.md)
+
+
 For 10xeditor Director, recipes and QC. Researched 2026-12-31.
 Thresholds marked **[default]** are implementable starting points to tune with
-evals on real footage — not universal laws. Standards (Netflix/BBC captions,
-EBU R128, Spotify/Apple loudness) are cited as published.
+evals on real footage — not universal laws. Standards (published streaming-service and public-broadcaster caption
+guides, EBU R128, major streaming-service loudness targets) are cited
+as published.
 
 ## 0. The core principle: restraint is the tell
 
@@ -127,7 +136,7 @@ https://cutistic.com/blog/edit-talking-head-videos/
 ## 2. Captions
 
 Published standards (adult, English):
-| Rule | Netflix | BBC |
+| Rule | Streaming-service guide | Public-broadcaster guide |
 |---|---|---|
 | Chars/line | 42 | 37 broadcast; 68% of 16:9 width online; ~25 on 9:16 |
 | Lines | ≤2 | ≤2 landscape, ≤3 vertical |
@@ -279,13 +288,13 @@ https://beatmakingtools.com/techniques/midi-programming-guide
 ### 5.4 Loudness targets (integrated, BS.1770)
 | Destination | LUFS | True peak |
 |---|---|---|
-| YouTube / TikTok / Reels | ≈−14 (not officially published; measured) | ≤−1 dBTP |
-| Spotify music | −14 (Loud −11, Quiet −19) | ≤−1, ≤−2 if master >−14 |
-| Apple Music | −16 | ≤−1 |
-| Apple Podcasts | −16 stereo / −19 mono ±1 | ≤−1 |
+| Social video platforms | ≈−14 (not officially published; measured) | ≤−1 dBTP |
+| Music streaming (normalised) | −14 (Loud −11, Quiet −19) | ≤−1, ≤−2 if master >−14 |
+| Music streaming (album-level) | −16 | ≤−1 |
+| Podcast platforms | −16 stereo / −19 mono ±1 | ≤−1 |
 | EBU R128 broadcast | −23 | ≤−1 |
 | ATSC A/85 US TV | −24 LKFS | ≤−2 |
-Louder than target gets turned down (YouTube down-only; quiet not boosted) —
+Louder than target gets turned down (social platforms normalise down-only; quiet not boosted) —
 mastering hotter only adds limiting damage. One master −14 LUFS / −1 dBTP
 serves social; podcast −16. Check current spec before contractual delivery.
 Sources: https://voicefinder.io/en/blog/what-is-lufs ,
@@ -395,7 +404,14 @@ in long-form (suspiciously clean), breath count zero.
 
 ## Caveats
 Several sources are practitioner guides, not primary standards; caption and
-loudness figures are from published Netflix/BBC/Spotify/Apple/EBU guidance as
+loudness figures are from published streaming-service, broadcaster and EBU guidance as
 summarised by secondary sources checked Dec 2026 — re-verify before
 contractual delivery. All **[default]** thresholds need tuning on Manish's
 real footage/eval set.
+
+---
+
+<!-- dex-doc-footer -->
+<p><img src="../assets/dex-celebrate.webp" alt="Dex celebrating" width="48" /></p>
+
+10xeditor is open source under [Apache-2.0](../LICENSE) — preserve copyright/licence notices and any `NOTICE` file contents on redistribution; third-party media and components keep their own terms ([licensing](licensing.md)). Contributions welcome: [CONTRIBUTING](../CONTRIBUTING.md) · [Docs index](README.md) · [Project README](../README.md). Your agent does the edit — you approve every diff.
