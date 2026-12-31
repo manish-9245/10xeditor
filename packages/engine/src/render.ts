@@ -1,11 +1,14 @@
 /**
  * TimelineIR -> MP4 renderer.
  *
- * Model (v1, deliberately explicit):
- * - The first non-muted video track is the picture track; its clips are laid
- *   out sequentially by startMs (gaps become black). Additional video tracks
- *   are not composited yet — see caveats in the engine README/report.
- * - Embedded audio of picture clips plus every clip on audio tracks is mixed
+ * Model (deliberately explicit):
+ * - Video tracks composite bottom-to-top in timeline order over a black
+ *   canvas (first video track = picture track, gaps are black). Clips carry
+ *   PiP transform / blend mode / transition / mask / key via keyframes or
+ *   RenderRequest.composite — see compositor.ts and mask.ts. Effect-track
+ *   clips (or asset-less video clips) with a gradeId are adjustment layers:
+ *   the grade applies to everything below them during the clip window.
+ * - Embedded audio of video clips plus every clip on audio tracks is mixed
  *   (gainDb honoured, clips delayed to startMs). Tracks/clips whose name or
  *   label matches /music|bgm|score/i are the "music" stem; everything else
  *   is "dialogue". With ducking enabled the music stem is sidechain-
@@ -22,6 +25,18 @@ import {
   EngineError, FFMPEG, assertReadableFile, ensureParentDir, escapeFilterValue,
   localPath, probe, progressLine, run,
 } from "./ffmpeg.ts";
+import {
+  compositeBox, compositeFromClip, overlayLine, planTransition, slideXExpression,
+  wipeFilterChain, zoomFilterChain, blendNeutralColor,
+  type ClipCompositeSpec, type ResolvedComposite, type TransitionPlan,
+} from "./compositor.ts";
+import { titlesToAss, type TitleCard } from "../../captions/src/titles.ts";
+import {
+  keyFilterChain, keyQcWarnings, maskFilterChain, maskQcWarnings,
+} from "./mask.ts";
+
+export * from "./compositor.ts";
+export * from "./mask.ts";
 
 export type Aspect = "9:16" | "1:1" | "16:9" | "4:5";
 export const ASPECTS: Record<Aspect, [number, number]> = {
@@ -68,6 +83,10 @@ export interface RenderRequest {
   /** Explicit .cube LUT applied to every picture clip (grade LUTs also apply per clip). */
   lutPath?: string;
   ducking?: DuckingOptions;
+  /** Per-clip compositing overrides (transform/blend/transition/mask/key), by clip id. */
+  composite?: Record<string, ClipCompositeSpec>;
+  /** Title/lower-third cards burned in via ASS after captions. */
+  titles?: TitleCard[];
   crf?: number;
   preset?: string;
   audioBitrateKbps?: number;
@@ -76,6 +95,9 @@ export interface RenderRequest {
 export interface RenderResult {
   path: string; width: number; height: number; durationMs: number;
   videoClips: number; audioClips: number; captions: number; aspect?: Aspect;
+  /** Compositor counts + non-fatal mask/key QC warnings. */
+  compositedTracks: number; transitions: number; masks: number; keys: number;
+  adjustmentLayers: number; warnings: string[];
 }
 
 export interface RenderHooks {
@@ -300,34 +322,86 @@ export async function renderTimeline(req: RenderRequest, hooks: RenderHooks = {}
   const assetById = new Map(req.assets.map((a) => [a.id, a]));
   const gradeById = new Map((req.grades ?? []).map((g) => [g.id, g]));
 
-  const pictureTrack: Track | undefined = pictureTrackOf(timeline);
-  const pictureClips = [...(pictureTrack?.clips ?? [])].sort((a, b) => a.startMs - b.startMs);
+  // ---- Collect layers: video clips + adjustment layers, bottom-to-top. ----
+  interface VideoEntry {
+    clip: Clip; track: Track; asset: Asset; path: string; hasAudio: boolean;
+    srcAspect?: number; spec: ResolvedComposite;
+    plan?: TransitionPlan; extendMs: number; fadeOutMs: number;
+  }
+  type Layer =
+    | { kind: "clip"; entry: VideoEntry }
+    | { kind: "adjustment"; clip: Clip; track: Track; spec: ResolvedComposite };
+  const layers: Layer[] = [];
+  const videoEntries: VideoEntry[] = [];
   const audioClips: { clip: Clip; track: Track }[] = [];
+  const warnings: string[] = [];
+  const validTimes = (clip: Clip) => {
+    if (!Number.isFinite(clip.startMs) || !Number.isFinite(clip.durationMs)
+        || clip.startMs < 0 || clip.durationMs <= 0) {
+      throw new EngineError("invalid_clip",
+        `clip "${clip.id}" has invalid startMs/durationMs (${clip.startMs}/${clip.durationMs})`);
+    }
+  };
   for (const track of timeline.tracks) {
-    if (track.kind !== "audio" || track.muted) continue;
-    for (const clip of track.clips) audioClips.push({ clip, track });
+    if (track.muted) continue;
+    if (track.kind === "audio") {
+      for (const clip of track.clips) { validTimes(clip); audioClips.push({ clip, track }); }
+      continue;
+    }
+    if (track.kind !== "video" && track.kind !== "effect") continue;
+    const clips = [...track.clips].sort((a, b) => a.startMs - b.startMs);
+    const assetClips = clips.filter((c) => c.assetId);
+    // Same-track overlaps are not composited (use another track for PiP);
+    // transitions synthesise their own handle overlap. Reject rather than
+    // silently misplace.
+    for (let i = 1; i < assetClips.length; i++) {
+      const prev = assetClips[i - 1], next = assetClips[i];
+      if (next.startMs < prev.startMs + prev.durationMs) {
+        throw new EngineError("overlapping_clips",
+          `clips "${prev.id}" and "${next.id}" overlap on track "${track.id}"; ` +
+          "put one on another video track to composite them");
+      }
+    }
+    for (const clip of clips) {
+      validTimes(clip);
+      const spec = compositeFromClip(clip, req.composite?.[clip.id]);
+      if (!clip.assetId) {
+        // Adjustment layer: grade applies to everything below it. Effect
+        // clips without a grade belong to other effect types; ignore them.
+        if (clip.gradeId) layers.push({ kind: "adjustment", clip, track, spec });
+        continue;
+      }
+      if (track.kind === "effect") continue;
+      const entry: VideoEntry = {
+        clip, track, spec, extendMs: 0, fadeOutMs: 0,
+        asset: undefined as unknown as Asset, path: "", hasAudio: false,
+      };
+      videoEntries.push(entry);
+      layers.push({ kind: "clip", entry });
+    }
   }
   // Output length spans every timeline clip (as timelineDurationMs does),
   // so captions extending past the last picture/audio clip are not cut off.
   const totalMs = Math.max(0,
     ...timeline.tracks.flatMap((t) => t.clips.map((c) => c.startMs + c.durationMs)));
   if (totalMs <= 0) throw new EngineError("empty_timeline", "timeline has no clips with duration");
-  for (const clip of [...pictureClips, ...audioClips.map(({ clip }) => clip)]) {
-    if (!Number.isFinite(clip.startMs) || !Number.isFinite(clip.durationMs)
-        || clip.startMs < 0 || clip.durationMs <= 0) {
-      throw new EngineError("invalid_clip",
-        `clip "${clip.id}" has invalid startMs/durationMs (${clip.startMs}/${clip.durationMs})`);
-    }
-  }
-  // The picture track is concatenated sequentially; overlapping clips
-  // would be shifted end-to-end and truncated by -t. Reject instead of
-  // silently misplacing them (compositing is not supported in v1).
-  for (let i = 1; i < pictureClips.length; i++) {
-    const prev = pictureClips[i - 1], next = pictureClips[i];
-    if (next.startMs < prev.startMs + prev.durationMs) {
-      throw new EngineError("overlapping_clips",
-        `picture clips "${prev.id}" and "${next.id}" overlap on track "${pictureTrack?.id}"; ` +
-        "overlapping picture clips are not composited yet — trim or move one");
+
+  // Plan transitions (centred on the cut; see compositor.ts).
+  let transitionCount = 0;
+  for (const entry of videoEntries) {
+    const t = entry.spec.transition;
+    if (!t) continue;
+    const prev = [...videoEntries].reverse().find((e) => e !== entry && e.track === entry.track
+      && e.clip.startMs + e.clip.durationMs <= entry.clip.startMs + 1);
+    const adjacent = prev && Math.abs(prev.clip.startMs + prev.clip.durationMs - entry.clip.startMs) <= 1;
+    const plan = planTransition(t, entry.clip.startMs,
+      adjacent ? prev.clip.durationMs : entry.clip.durationMs, entry.clip.durationMs);
+    if (plan.durationMs < 40) continue;
+    entry.plan = plan;
+    transitionCount++;
+    if (adjacent && prev) {
+      prev.extendMs = Math.max(prev.extendMs, plan.extendMs);
+      prev.fadeOutMs = Math.max(prev.fadeOutMs, plan.fadeOutMs);
     }
   }
 
@@ -337,16 +411,23 @@ export async function renderTimeline(req: RenderRequest, hooks: RenderHooks = {}
     if (!asset) throw new EngineError("asset_not_found", `clip "${clip.id}" references unknown asset "${clip.assetId}"`);
     return { asset, path: await assertReadableFile(asset.uri) };
   };
-  const picture: { clip: Clip; asset: Asset; path: string; hasAudio: boolean }[] = [];
-  for (const clip of pictureClips) {
-    const { asset, path } = await resolveAsset(clip);
-    let hasAudio = false;
-    if (asset.kind !== "image") {
-      // A probe failure is not "no audio": propagate it rather than
-      // silently dropping the clip's embedded audio from the render.
-      hasAudio = (await probe(path, { signal: hooks.signal })).hasAudio;
+  for (const entry of videoEntries) {
+    const { asset, path } = await resolveAsset(entry.clip);
+    entry.asset = asset; entry.path = path;
+    // A probe failure is not "no audio": propagate it rather than silently
+    // dropping the clip's embedded audio (images: dims only, best-effort).
+    try {
+      const info = await probe(path, { signal: hooks.signal });
+      entry.hasAudio = asset.kind !== "image" && info.hasAudio;
+      if (info.width && info.height) entry.srcAspect = info.width / info.height;
+    } catch (e) {
+      if (asset.kind !== "image") throw e;
     }
-    picture.push({ clip, asset, path, hasAudio });
+    if (entry.spec.key) warnings.push(...keyQcWarnings(entry.spec.key).map((w) => `clip "${entry.clip.id}": ${w.message}`));
+    if (entry.spec.mask) warnings.push(...maskQcWarnings(entry.spec.mask, width, height).map((w) => `clip "${entry.clip.id}": ${w.message}`));
+    if (entry.spec.blendMode !== "normal" && entry.spec.key) {
+      warnings.push(`clip "${entry.clip.id}": key alpha cannot combine with blend mode "${entry.spec.blendMode}" in one pass; key ignored for the blend`);
+    }
   }
   const audio: { clip: Clip; track: Track; asset: Asset; path: string }[] = [];
   for (const { clip, track } of audioClips) {
@@ -361,7 +442,7 @@ export async function renderTimeline(req: RenderRequest, hooks: RenderHooks = {}
 
   {
     const inputPaths = new Set<string>([
-      ...picture.map((x) => x.path), ...audio.map((x) => x.path),
+      ...videoEntries.map((x) => x.path), ...audio.map((x) => x.path),
       ...(globalLut ? [globalLut] : []),
       ...[...gradeById.values()]
         .map((g) => g.lut?.assetId ? assetById.get(g.lut.assetId)?.uri : undefined)
@@ -404,63 +485,143 @@ export async function renderTimeline(req: RenderRequest, hooks: RenderHooks = {}
   };
 
   const graph: string[] = [];
-  const videoLabels: string[] = [];
-  let cursorMs = 0;
-  const addBlack = (durationMs: number) => {
-    if (durationMs <= 0) return;
-    const label = `v${videoLabels.length}`;
-    graph.push(`color=c=black:s=${width}x${height}:r=${fps}:d=${sec(durationMs)},format=yuv420p,setsar=1[${label}]`);
-    videoLabels.push(label);
-  };
+  let labelSeq = 0;
+  const nextLabel = (prefix: string) => `${prefix}${labelSeq++}`;
 
-  for (const { clip, asset, path } of picture) {
-    if (clip.startMs > cursorMs) addBlack(clip.startMs - cursorMs);
-    const idx = asset.kind === "image" ? imageInputFor(path, clip.durationMs) : inputFor(path);
-    const label = `v${videoLabels.length}`;
-    const inMs = clip.inMs ?? 0;
-    const grade = clip.gradeId ? gradeById.get(clip.gradeId) : undefined;
+  /** Grade (+ optional LUT) from label `src` to label `out`, via graph lines. */
+  const applyGrade = async (
+    src: string, out: string, grade: ColourIR | undefined, fallbackLut: string | undefined,
+    prefixChain: string[],
+  ) => {
     const { filters, lutAssetId, lutIntensity } = gradeFilters(grade);
-    let lut = globalLut;
+    let lut = fallbackLut;
     if (lutAssetId) {
       const lutAsset = assetById.get(lutAssetId);
       if (lutAsset) lut = await assertReadableFile(lutAsset.uri);
     }
-    const chain = [
-      `trim=start=${sec(inMs)}:end=${sec(inMs + clip.durationMs)}`,
-      "setpts=PTS-STARTPTS",
-      fitFilter(width, height, fit, {
-        x: focalExpression(focalPoints(clip, "reframe.focalX", req.focal?.x ?? 0.5)),
-        y: focalExpression(focalPoints(clip, "reframe.focalY", req.focal?.y ?? 0.5)),
-      }, padColor),
-      `fps=${fps}`, "setsar=1", ...filters,
-    ];
-    if (clip.opacity !== undefined && clip.opacity < 1) {
-      // No compositing in v1: opacity over black approximated by darkening
-      // across the FULL brightness range, so opacity 0 is actually black.
-      chain.push(`eq=brightness=${opacityBrightness(clip.opacity).toFixed(3)}`);
-    }
+    const chain = [...prefixChain, ...filters];
     if (lut && lutIntensity >= 0.999) {
-      chain.push(`lut3d=file='${escapeFilterValue(lut)}'`, "format=yuv420p");
-      graph.push(`[${idx}:v]${chain.join(",")}[${label}]`);
+      graph.push(`[${src}]${[...chain, `lut3d=file='${escapeFilterValue(lut)}'`].join(",")}[${out}]`);
     } else if (lut && lutIntensity > 0) {
-      graph.push(`[${idx}:v]${chain.join(",")},split[${label}base][${label}lut]`);
-      graph.push(`[${label}lut]lut3d=file='${escapeFilterValue(lut)}'[${label}graded]`);
-      graph.push(`[${label}base][${label}graded]blend=all_mode=normal:all_opacity=${lutIntensity.toFixed(3)},format=yuv420p[${label}]`);
+      const base = nextLabel("lutbase"), graded = nextLabel("lutgraded"), lutIn = nextLabel("lutin");
+      graph.push(`[${src}]${chain.join(",")},split[${base}][${lutIn}]`);
+      graph.push(`[${lutIn}]lut3d=file='${escapeFilterValue(lut)}'[${graded}]`);
+      graph.push(`[${base}][${graded}]blend=all_mode=normal:all_opacity=${lutIntensity.toFixed(3)}[${out}]`);
     } else {
-      chain.push("format=yuv420p");
-      graph.push(`[${idx}:v]${chain.join(",")}[${label}]`);
+      graph.push(`[${src}]${chain.length ? chain.join(",") : "null"}[${out}]`);
     }
-    videoLabels.push(label);
-    cursorMs = Math.max(cursorMs, clip.startMs + clip.durationMs);
-  }
-  if (cursorMs < totalMs) addBlack(totalMs - cursorMs);
-  if (videoLabels.length === 0) addBlack(totalMs);
+  };
 
-  let videoOut = videoLabels[0];
-  if (videoLabels.length > 1) {
-    graph.push(`${videoLabels.map((l) => `[${l}]`).join("")}concat=n=${videoLabels.length}:v=1:a=0[vcat]`);
-    videoOut = "vcat";
+  // Black canvas; layers composite over it bottom-to-top.
+  graph.push(`color=c=black:s=${width}x${height}:r=${fps}:d=${sec(totalMs)},format=yuv420p,setsar=1[canvas]`);
+  let current = "canvas";
+  let maskCount = 0, keyCount = 0, adjustmentCount = 0;
+
+  for (const layer of layers) {
+    if (layer.kind === "adjustment") {
+      const { clip, spec } = layer;
+      const grade = clip.gradeId ? gradeById.get(clip.gradeId) : undefined;
+      if (!grade) { warnings.push(`adjustment clip "${clip.id}" references unknown grade "${clip.gradeId}"; skipped`); continue; }
+      adjustmentCount++;
+      const base = nextLabel("adjbase"), branch = nextLabel("adjbranch");
+      const graded = nextLabel("adjgraded"), masked = nextLabel("adjmasked"), out = nextLabel("comp");
+      graph.push(`[${current}]split[${base}][${branch}]`);
+      await applyGrade(branch, graded, grade, undefined, []);
+      const alphaChain = ["format=yuva420p",
+        ...(spec.mask ? maskFilterChain(spec.mask, width, height) : []),
+        ...(spec.opacity < 1 ? [`colorchannelmixer=aa=${spec.opacity.toFixed(3)}`] : [])];
+      if (spec.mask) maskCount++;
+      graph.push(`[${graded}]${alphaChain.join(",")}[${masked}]`);
+      graph.push(overlayLine(base, masked, out, { x: 0, y: 0 },
+        { startMs: clip.startMs, endMs: clip.startMs + clip.durationMs }));
+      current = out;
+      continue;
+    }
+
+    const { clip, asset, path, spec, plan } = layer.entry;
+    const box = compositeBox(spec.transform, width, height, layer.entry.srcAspect);
+    const preRollMs = plan?.preRollMs ?? 0;
+    const windowStartMs = Math.max(0, clip.startMs - preRollMs);
+    const windowEndMs = clip.startMs + clip.durationMs + layer.entry.extendMs;
+    const segDurMs = windowEndMs - windowStartMs;
+    const inMs = clip.inMs ?? 0;
+    const trimStartMs = Math.max(0, inMs - preRollMs);
+    const freezeStartMs = Math.max(0, preRollMs - inMs);
+    const idx = asset.kind === "image" ? imageInputFor(path, segDurMs + trimStartMs) : inputFor(path);
+
+    // Segment: trim (with handle pre-roll/extension, freeze-padded), fit to
+    // its box, grade, key, mask, transition shape, opacity, time offset.
+    const segRaw = nextLabel("segraw"), segGraded = nextLabel("seggraded"), seg = nextLabel("seg");
+    const fitChain = box.fullFrame
+      ? [fitFilter(width, height, fit, {
+          x: focalExpression(focalPoints(clip, "reframe.focalX", req.focal?.x ?? 0.5)),
+          y: focalExpression(focalPoints(clip, "reframe.focalY", req.focal?.y ?? 0.5)),
+        }, padColor)]
+      : [`scale=${box.width}:${box.height}`];
+    graph.push(
+      `[${idx}:v]trim=start=${sec(trimStartMs)}:end=${sec(inMs + clip.durationMs + layer.entry.extendMs)},` +
+      `setpts=PTS-STARTPTS,` +
+      `tpad=start_mode=clone:start_duration=${sec(freezeStartMs)}:stop_mode=clone:stop_duration=${sec(segDurMs)},` +
+      `trim=0:${sec(segDurMs)},setpts=PTS-STARTPTS,${fitChain.join(",")},fps=${fps},setsar=1[${segRaw}]`);
+    const grade = clip.gradeId ? gradeById.get(clip.gradeId) : undefined;
+    await applyGrade(segRaw, segGraded, grade, globalLut, []);
+
+    const chain: string[] = [];
+    if (spec.key && spec.blendMode === "normal") { chain.push(...keyFilterChain(spec.key)); keyCount++; }
+    if (spec.mask && spec.blendMode === "normal") { chain.push(...maskFilterChain(spec.mask, box.width, box.height)); maskCount++; }
+    if (plan?.kind === "wipe") chain.push(...wipeFilterChain(plan));
+    if (plan?.kind === "zoom") chain.push(...zoomFilterChain(box, plan));
+    chain.push("format=yuva420p");
+    if (spec.opacity < 1 && spec.blendMode === "normal") {
+      chain.push(`colorchannelmixer=aa=${spec.opacity.toFixed(3)}`);
+    }
+    if (plan && plan.fadeInMs > 0) {
+      chain.push(`fade=t=in:st=0:d=${sec(plan.fadeInMs)}:alpha=1`);
+    }
+    if (layer.entry.fadeOutMs > 0) {
+      const fadeOutStartMs = (clip.startMs + clip.durationMs - windowStartMs) - layer.entry.fadeOutMs;
+      chain.push(`fade=t=out:st=${sec(fadeOutStartMs)}:d=${sec(layer.entry.fadeOutMs)}:alpha=1`);
+    }
+
+    const out = nextLabel("comp");
+    if (spec.blendMode === "normal") {
+      graph.push(`[${segGraded}]${chain.join(",")},setpts=PTS+${sec(windowStartMs)}/TB[${seg}]`);
+      const pos = plan?.kind === "slide"
+        ? { x: slideXExpression(box, width, plan), y: box.y }
+        : plan?.kind === "zoom"
+          ? { x: `${box.x}+(${box.width}-overlay_w)/2`, y: `${box.y}+(${box.height}-overlay_h)/2` }
+          : { x: box.x, y: box.y };
+      graph.push(overlayLine(current, seg, out, pos, { startMs: windowStartMs, endMs: windowEndMs }));
+    } else {
+      // Blend modes: pad the segment to full frame with the mode's neutral
+      // colour, blend in RGB (blend in YUV would shift chroma), then
+      // overlay the blended frame only during the clip window. Mask/opacity
+      // apply to the blended branch; key alpha cannot (see warning above).
+      const base = nextLabel("blendbase"), branch = nextLabel("blendbranch");
+      const branchRgb = nextLabel("blendbranchrgb"), segRgb = nextLabel("segrgb");
+      const blended = nextLabel("blended"), blendedAlpha = nextLabel("blendedalpha");
+      const padX = clamp(box.x, 0, Math.max(0, width - box.width));
+      const padY = clamp(box.y, 0, Math.max(0, height - box.height));
+      const padChain = box.fullFrame && box.x === 0 && box.y === 0 ? []
+        : [`pad=${width}:${height}:${padX}:${padY}:color=${blendNeutralColor(spec.blendMode)}`];
+      graph.push(`[${segGraded}]${[...chain, ...padChain].join(",")},` +
+        `tpad=start_mode=add:start_duration=${sec(windowStartMs)}:color=${blendNeutralColor(spec.blendMode)},` +
+        `trim=0:${sec(totalMs)},setpts=PTS-STARTPTS,format=gbrp[${segRgb}]`);
+      graph.push(`[${current}]split[${base}][${branch}]`);
+      graph.push(`[${branch}]format=gbrp[${branchRgb}]`);
+      graph.push(`[${segRgb}][${branchRgb}]blend=all_mode=${spec.blendMode}[${blended}]`);
+      const alphaChain = ["format=yuva420p",
+        ...(spec.mask ? maskFilterChain(spec.mask, width, height) : []),
+        ...(spec.opacity < 1 ? [`colorchannelmixer=aa=${spec.opacity.toFixed(3)}`] : [])];
+      if (spec.mask) maskCount++;
+      graph.push(`[${blended}]${alphaChain.join(",")}[${blendedAlpha}]`);
+      graph.push(overlayLine(base, blendedAlpha, out, { x: 0, y: 0 },
+        { startMs: windowStartMs, endMs: windowEndMs }));
+    }
+    current = out;
   }
+  const compositedTracks = new Set(videoEntries.map((e) => e.track.id)).size;
+  let videoOut = current;
 
   // Captions.
   const cues = req.captions === "none" ? [] : collectCaptions(timeline);
@@ -487,6 +648,13 @@ export async function renderTimeline(req: RenderRequest, hooks: RenderHooks = {}
       videoOut = "vcap";
     }
 
+    if (req.titles && req.titles.length > 0) {
+      const titlePath = join(tmp, "titles.ass");
+      await writeFile(titlePath, titlesToAss(req.titles, width, height), "utf8");
+      graph.push(`[${videoOut}]subtitles=filename='${escapeFilterValue(titlePath)}'[vtitle]`);
+      videoOut = "vtitle";
+    }
+
     // Audio stems.
     const dialogue: string[] = [], music: string[] = [];
     let audioSeq = 0;
@@ -501,7 +669,7 @@ export async function renderTimeline(req: RenderRequest, hooks: RenderHooks = {}
         `aresample=48000,aformat=channel_layouts=stereo${gain},adelay=${delay}|${delay}[${label}]`);
       (isMusic ? music : dialogue).push(label);
     };
-    for (const { clip, path, hasAudio } of picture) {
+    for (const { clip, path, hasAudio } of videoEntries) {
       if (hasAudio) addAudio(path, clip, MUSIC_RE.test(clip.label ?? ""));
     }
     for (const { clip, track, path } of audio) {
@@ -566,7 +734,9 @@ export async function renderTimeline(req: RenderRequest, hooks: RenderHooks = {}
   return {
     path: output, width, height,
     durationMs: info?.durationMs ?? totalMs,
-    videoClips: picture.length,
+    videoClips: videoEntries.length,
+    compositedTracks, transitions: transitionCount, masks: maskCount,
+    keys: keyCount, adjustmentLayers: adjustmentCount, warnings,
     audioClips: audio.length,
     captions: cues.length,
     aspect: req.aspect,
