@@ -31,18 +31,18 @@ no credits, no API key required.
 
 ## Install
 
-> ⚠️ **Honest status:** the one-command install lands with the local daemon
-> (foundation in progress — see [roadmap](docs/roadmap.md)). Until then, build
-> from source. We will not print an install command here that doesn't work.
+> **Status:** foundation + hero workflow work from source today (engine,
+> Director, captions, colour, photo, music, craft QC — see below). The
+> published `npx 10xeditor` package is not on npm yet; the bin above is the
+> same entry point. Requires Node ≥22.6 and ffmpeg for rendering.
 
 ```bash
-# Coming with the daemon release:
-# npx 10xeditor        # starts daemon + studio, opens sample project
-
-# From source (today):
 git clone https://github.com/manish-9245/10xeditor
 cd 10xeditor
-pnpm install && pnpm dev
+npm install
+node bin/10xeditor.mjs        # daemon on 127.0.0.1:4317 + studio, opens browser
+node scripts/demo-hero.mjs    # hero workflow end to end (needs ffmpeg), no key
+npm test                      # full test suite
 ```
 
 ## Choose your AI brain — no key required
@@ -112,3 +112,33 @@ recipe, title, music. Core contributions welcome too — start with
 No watermark, no credits, no export limits, ever, in the open-source core.
 Third-party engines/models keep their own licences; anything non-permissive is
 an optional, clearly-labelled, user-installed adapter — never bundled silently.
+
+
+## What works today (verified by tests)
+
+- **Engine** (`packages/engine`): ffmpeg probe/proxy/thumbnail/waveform, timeline
+  render to MP4 (cuts, caption burn-in, grade/LUT, audio mix + music ducking),
+  aspect variants 9:16/1:1/16:9/4:5, persistent jobs with progress/cancel/resume,
+  export QC (LUFS/true-peak, black/silence, caption safe areas), saliency reframe fallback.
+- **Director** (`packages/director`): plan → diff → approve → QC with a builtin
+  brain (talking-head cleanup, captions, punch-ins, grade, music, loudness target),
+  confidence flagging, seeded-defect evals. Coding-tool/API/local brains are
+  detected; invocation adapters are the next step (honest `invoked:false`).
+- **Human craft** (`packages/craft`, [docs/human-craft.md](docs/human-craft.md)):
+  taste presets (Natural default), restraint budgets, Murch cut scoring, J/L cuts,
+  residual pause floors, caption CPS limits, skin-tone QC, LUT ~60% default,
+  texture-retention QC, music humanisation, LUFS targets, QC hard blocks.
+- **Captions** SRT/VTT round-trip, karaoke presets, filler/silence cleanup,
+  cut-by-transcript, whisper.cpp adapter (graceful when absent).
+- **Colour** grade nodes/curves/HSL qualifiers, .cube LUTs, grade-match, scopes,
+  OCIO-ready config, ffmpeg filter export. **Photo** pure pixel pipeline, 8 presets,
+  batch, PhotoIR flatten, ffmpeg file IO. **Music** seeded generation, score-to-video,
+  pure-JS synth to WAV, stems, ducking, MIDI export/import, remix.
+- **Packs** validate/install/list/new CLI + templates. **Studio** Liquid Glass UI
+  with wired colour/photo/music/transcript/render panels and Dex (SVG fallback).
+- **Daemon** projects/ops/undo/providers/packs + `/render /jobs /probe /qc
+  /variants /director/plan|approve|qc` on 127.0.0.1 only.
+
+Needs your machine/models: real face/speaker tracking, whisper.cpp binary+model
+for ASR, provider invocation, HDR/colour-managed pipeline, Mac/Windows packaging.
+CI workflow is paste-ready in [docs/ci/](docs/ci/) (workflows permission).

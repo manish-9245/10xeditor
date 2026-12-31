@@ -1,7 +1,9 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022"],
+    "lib": [
+      "ES2022"
+    ],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
@@ -9,12 +11,43 @@
     "strict": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "paths": {
-      "@10xeditor/core-ir": ["./packages/core-ir/src/index.ts"],
-      "@10xeditor/providers": ["./packages/providers/src/index.ts"],
-      "@10xeditor/packs": ["./packages/packs/src/index.ts"],
-      "@10xeditor/mcp-server": ["./packages/mcp-server/src/index.ts"]
+      "@10xeditor/core-ir": [
+        "./packages/core-ir/src/index.ts"
+      ],
+      "@10xeditor/providers": [
+        "./packages/providers/src/index.ts"
+      ],
+      "@10xeditor/packs": [
+        "./packages/packs/src/index.ts"
+      ],
+      "@10xeditor/mcp-server": [
+        "./packages/mcp-server/src/index.ts"
+      ],
+      "@10xeditor/engine": [
+        "./packages/engine/src/index.ts"
+      ],
+      "@10xeditor/captions": [
+        "./packages/captions/src/index.ts"
+      ],
+      "@10xeditor/colour": [
+        "./packages/colour/src/index.ts"
+      ],
+      "@10xeditor/music": [
+        "./packages/music/src/index.ts"
+      ],
+      "@10xeditor/photo": [
+        "./packages/photo/src/index.ts"
+      ],
+      "@10xeditor/director": [
+        "./packages/director/src/index.ts"
+      ],
+      "@10xeditor/craft": [
+        "./packages/craft/src/index.ts"
+      ]
     }
   }
 }

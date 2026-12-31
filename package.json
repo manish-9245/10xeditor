@@ -2,18 +2,27 @@
   "name": "10xeditor",
   "version": "0.1.0",
   "private": true,
-  "description": "Local-first, open-source AI media studio: video, photo, colour and music. Bring your own brain — coding tool, API key, or local model. No key required.",
+  "description": "Local-first, open-source AI media studio: video, photo, colour and music. Bring your own brain \u2014 coding tool, API key, or local model. No key required.",
   "type": "module",
-  "workspaces": ["apps/*", "packages/*"],
-  "engines": { "node": ">=22.6" },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.6"
+  },
   "scripts": {
     "daemon": "node apps/daemon/src/index.ts",
     "mcp": "node packages/mcp-server/src/server.ts",
-    "test": "node --test packages/core-ir/test/*.test.ts packages/providers/test/*.test.ts packages/packs/test/*.test.ts packages/mcp-server/test/*.test.ts apps/daemon/test/*.test.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "test": "node --test packages/core-ir/test/*.test.ts packages/providers/test/*.test.ts packages/packs/test/*.test.ts packages/mcp-server/test/*.test.ts packages/engine/test/*.test.ts packages/captions/test/*.test.ts packages/colour/test/*.test.ts packages/music/test/*.test.ts packages/photo/test/*.test.ts packages/director/test/*.test.ts packages/craft/test/*.test.ts apps/daemon/test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "node bin/10xeditor.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0"
+  },
+  "bin": {
+    "10xeditor": "bin/10xeditor.mjs"
   }
 }

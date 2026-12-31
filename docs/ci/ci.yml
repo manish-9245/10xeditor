@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (node ${{ matrix.node }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: Install (root workspace)
+        run: npm ci
+      - name: Typecheck
+        run: |
+          npx tsc --noEmit -p tsconfig.json
+          npx tsc --noEmit -p packages/director/tsconfig.json
+      - name: Test
+        run: |
+          npm test
+          node --test packages/director/test/*.test.ts packages/packs/test/sdk.test.ts
+      - name: Pack CLI smoke test
+        run: |
+          node packages/packs/src/cli.ts validate packages/packs/examples/talking-head-cleanup.json
+          node bin/10xeditor.mjs --help
+
+  studio:
+    name: studio build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/studio/package-lock.json
+      - name: Install studio dependencies
+        working-directory: apps/studio
+        run: npm ci
+      - name: Build studio
+        working-directory: apps/studio
+        run: npm run build
