@@ -1,0 +1,1 @@
+{"dependencies":{"@10xeditor/core-ir":"*"},"description":"Deterministic music generation, pure-JS synth rendering, MIDI and remix helpers for 10xeditor. Zero dependencies.","exports":{".":"./src/index.ts"},"name":"@10xeditor/music","private":true,"scripts":{"test":"node --test test/*.test.ts"},"type":"module","version":"0.1.0"}
