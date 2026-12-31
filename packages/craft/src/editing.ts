@@ -72,6 +72,10 @@ export interface CutPlanValidation {
 
 /** Flag every cut below `threshold` (default: "acceptable" floor, 0.6). */
 export function validateCutPlan(cuts: PlannedCut[], threshold = 0.6): CutPlanValidation {
+  // NaN threshold would disable every below-threshold comparison.
+  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+    throw new RangeError(`validateCutPlan: threshold must be 0-1, got ${threshold}`);
+  }
   const flagged: CutPlanValidation["flagged"] = [];
   const violations: Violation[] = [];
   let sum = 0, min = 1;
@@ -92,10 +96,17 @@ export function validateCutPlan(cuts: PlannedCut[], threshold = 0.6): CutPlanVal
       message: `Cut ${index} lands mid-word; cut in a pause or on a blink/thought change.`,
       index, atMs: cut.atMs,
     });
-    if (cut.audioCrossfadeMs !== undefined && cut.audioCrossfadeMs < 5) violations.push({
-      code: "cut.audio-click", severity: cut.audioCrossfadeMs <= 0 ? "hard" : "warn",
+    if (cut.audioCrossfadeMs !== undefined
+        && (!Number.isFinite(cut.audioCrossfadeMs) || cut.audioCrossfadeMs < 5)) violations.push({
+      code: "cut.audio-click",
+      severity: !Number.isFinite(cut.audioCrossfadeMs) || cut.audioCrossfadeMs <= 0 ? "hard" : "warn",
       message: `Cut ${index} audio join crossfade ${cut.audioCrossfadeMs} ms; use 5-20 ms or snap to zero crossing.`,
       value: cut.audioCrossfadeMs, limit: 5, index, atMs: cut.atMs,
+    });
+    else if (cut.audioCrossfadeMs !== undefined && cut.audioCrossfadeMs > 20) violations.push({
+      code: "cut.audio-crossfade-too-long", severity: "warn",
+      message: `Cut ${index} audio join crossfade ${cut.audioCrossfadeMs} ms exceeds the documented 5-20 ms range; long joins smear transients.`,
+      value: cut.audioCrossfadeMs, limit: 20, index, atMs: cut.atMs,
     });
   });
   return {
@@ -173,6 +184,9 @@ export interface CutBoundary {
 export interface JlSuggestion {
   boundaryMs: number;
   type: "J" | "L" | "straight";
+  /** False for mandatory straight cuts (same-speaker jump cuts): excluded
+   *  from the jlShare denominator. Absent = eligible (external plans). */
+  eligible?: boolean;
   /** Audio offset vs picture cut: negative = next audio leads (J),
    *  positive = previous audio trails over new picture (L). */
   audioOffsetMs: number;
@@ -217,41 +231,62 @@ export function planJlCuts(
     : (input as CutBoundary[]);
   const target = getPreset(opts.preset).jlCutShareTarget;
   let jlCount = 0;
-  return boundaries.map((b, i) => {
+  let eligibleSeen = 0; // boundaries where J/L is actually an option
+  return boundaries.map((b) => {
     const sameSpeaker = b.fromSpeakerId !== undefined
       && b.fromSpeakerId === b.toSpeakerId && !b.sectionChange;
     if (sameSpeaker) {
-      return { boundaryMs: b.atMs, type: "straight" as const, audioOffsetMs: 0,
+      return { boundaryMs: b.atMs, type: "straight" as const, audioOffsetMs: 0, eligible: false,
         reason: "Same-speaker jump cut: keep audio straight; disguise with 110-120% punch-in or B-roll cover." };
     }
+    const eligibleIndex = eligibleSeen++;
     // Deterministic alternation, biased to keep cumulative share >= target.
-    const shareIfStraight = boundaries.length ? jlCount / (i + 1) : 1;
-    const wantJl = b.sectionChange || shareIfStraight < target || i % 2 === 0;
+    const shareIfStraight = jlCount / (eligibleIndex + 1);
+    const wantJl = b.sectionChange || shareIfStraight < target || eligibleIndex % 2 === 0;
     if (!wantJl) {
-      return { boundaryMs: b.atMs, type: "straight" as const, audioOffsetMs: 0,
+      return { boundaryMs: b.atMs, type: "straight" as const, audioOffsetMs: 0, eligible: true,
         reason: "Straight cut for variety; J/L share already at target." };
     }
-    jlCount++;
-    if (b.sectionChange || i % 2 === 0) {
-      const room = b.nextDurationMs !== undefined ? Math.max(0, b.nextDurationMs - 200) : Infinity;
-      const lead = Math.min(JL_RANGES.jLeadMs.defaultMax,
-        Math.max(JL_RANGES.jLeadMs.min, Math.min(750, room || JL_RANGES.jLeadMs.min)));
-      return { boundaryMs: b.atMs, type: "J" as const, audioOffsetMs: -lead,
-        reason: b.sectionChange
-          ? "Section change: next scene audio leads picture (J-cut)."
-          : "Speaker change: incoming voice leads picture (J-cut)." };
+    // Alternate J/L by how many J/L cuts have been placed, not by boundary
+    // index: index parity + the share rule otherwise yields J,straight,J,...
+    // and never an L cut. Section changes always lead with J.
+    const type = b.sectionChange || jlCount % 2 === 0 ? "J" as const : "L" as const;
+    // Room is on the picture side the offset audio plays over: a J lead
+    // plays over the PREVIOUS picture, an L trail over the NEXT picture.
+    const roomMs = type === "J" ? b.prevDurationMs : b.nextDurationMs;
+    const room = roomMs !== undefined && Number.isFinite(roomMs)
+      ? Math.max(0, roomMs - 200) : Infinity;
+    const range = type === "J" ? JL_RANGES.jLeadMs : JL_RANGES.lTrailMs;
+    if (room < range.min) {
+      // Not enough adjacent picture for even the minimum offset: fall back
+      // to straight rather than emitting an impossible offset.
+      return { boundaryMs: b.atMs, type: "straight" as const, audioOffsetMs: 0, eligible: true,
+        reason: `Adjacent picture too short for a ${type}-cut offset (room ${Math.round(room)} ms < ${range.min} ms minimum); straight cut.` };
     }
-    const room = b.prevDurationMs !== undefined ? Math.max(0, b.prevDurationMs - 200) : Infinity;
-    const trail = Math.min(JL_RANGES.lTrailMs.defaultMax,
-      Math.max(JL_RANGES.lTrailMs.min, Math.min(600, room || JL_RANGES.lTrailMs.min)));
-    return { boundaryMs: b.atMs, type: "L" as const, audioOffsetMs: trail,
-      reason: "Previous voice trails over new picture/reaction (L-cut)." };
+    jlCount++;
+    const offset = Math.min(range.defaultMax, Math.max(range.min, Math.min(type === "J" ? 750 : 600, room)));
+    return type === "J"
+      ? { boundaryMs: b.atMs, type, audioOffsetMs: -offset, eligible: true,
+          reason: b.sectionChange
+            ? "Section change: next scene audio leads picture (J-cut)."
+            : "Speaker change: incoming voice leads picture (J-cut)." }
+      : { boundaryMs: b.atMs, type, audioOffsetMs: offset, eligible: true,
+          reason: "Previous voice trails over new picture/reaction (L-cut)." };
   });
 }
 
+/**
+ * Share of eligible boundaries that are J/L. Mandatory same-speaker
+ * straight cuts are excluded from the denominator — otherwise timelines
+ * dominated by them could never reach the target. No eligible boundaries
+ * (or no suggestions) is defined as 1 for a non-empty plan: nothing
+ * eligible was missed. Empty plan stays 0.
+ */
 export function jlShare(suggestions: JlSuggestion[]): number {
   if (!suggestions.length) return 0;
-  return suggestions.filter((s) => s.type !== "straight").length / suggestions.length;
+  const eligible = suggestions.filter((s) => s.eligible !== false);
+  if (!eligible.length) return 1;
+  return eligible.filter((s) => s.type !== "straight").length / eligible.length;
 }
 
 /* ------------------------- confidence routing ------------------------- */
@@ -279,6 +314,13 @@ export type Route = "auto" | "diff-approve" | "ask" | "block";
 export function routeDecision(confidence: number, impact: Impact | number): Route {
   if (!(confidence >= 0 && confidence <= 1)) {
     throw new RangeError(`routeDecision: confidence must be 0-1, got ${confidence}`);
+  }
+  if (typeof impact === "number" && !(impact >= 0 && impact <= 1)) {
+    throw new RangeError(`routeDecision: numeric impact must be 0-1, got ${impact}`);
+  }
+  if (typeof impact !== "number"
+      && !["low", "medium", "high", "critical"].includes(impact)) {
+    throw new RangeError(`routeDecision: unknown impact ${String(impact)}`);
   }
   const level: Impact = typeof impact === "number"
     ? impact < 0.25 ? "low" : impact < 0.5 ? "medium" : impact < 0.8 ? "high" : "critical"
