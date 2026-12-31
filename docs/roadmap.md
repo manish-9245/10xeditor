@@ -1,0 +1,54 @@
+# Roadmap
+
+One hero workflow first, studios second, launch claims only for shipped
+features. Milestones map to the foundation issue set (01–22).
+
+## M0 Foundation
+Apache-2.0 licence switch (01) → monorepo scaffold (02) → core IR (03) →
+op-log/undo/diff (04) → daemon + security (05) → studio shell/design system
+(06) → migration of existing work (22).
+**Gate:** clean clone builds; IR round-trips; ops apply/diff/undo; daemon
+serves studio locally with security tests green.
+
+## M1 Hero MVP
+Preview compositor/WebCodecs (07), timeline + transcript + diff UX (08),
+three-brain providers (09), Director plan/diff/QC (10), captions/ASR (12),
+reframe/variants (13), export/QC/jobs (18), MCP server (19) — converging on
+the hero workflow (11): *talking-head/podcast cleanup → captions/reframe/
+grade/music diff → export + shareable recipe*, with sample project, no key,
+no account.
+**Gate:** install → sample → first export <10 min (timed); 30s demo GIF
+reproducible from shipped build; eval scorecard published.
+
+## M2 Studios
+Colour studio (14), photo studio (15), music studio (16), packs
+registry/SDK (17). Studios graduate from packs inside the hero loop; packs
+are the contributor flywheel.
+**Gate:** third-party pack authored in <1 hour; ≥5 external packs or simplify
+the template; grade-match/stem-remix evals pass.
+
+## M3 Launch
+CI/release/one-command install (20; workflow files in dedicated PRs),
+docs/README demo/launch (21): alpha → Show HN → Product Hunt (weeks later,
+creator framing) → weekly recipe content engine; MCP/skills registries.
+**Gate:** activation (first successful export) measured; no launch claim
+without a shipped, reproducible feature.
+
+## Later (explicitly not now)
+Tauri desktop packaging, collaboration (CRDT over op-log), generative
+video/voice cloning (consent + provenance first), hosted sync/render
+(open-core), paid pack marketplace, Resolve/Premiere panels, mobile.
+
+## Migration note (existing work)
+Base: `manish-9245/10xeditor` main `c6ad862`. Open PRs #24/#26/#29–#32 and
+issues #33–#40 (local fixes implemented/tested, not yet pushed; #35 blocked
+on GitHub App `workflows` permission) are dispositioned in issue 22 —
+keep / port / close with successor link, maintainer sign-off before closing.
+Prototype recipes/skills port to packs; Kdenlive/MLT becomes an export
+backend; GarageBand an optional sidecar. Nothing is silently abandoned.
+
+## Kill / pivot criteria
+Activation <15% after demo+install fixes → narrow to one recipe as a
+standalone tool. No external packs by M2 gate → packs are a feature, not a
+flywheel; cut marketplace ambitions. QC can't pass talking-head reliably →
+delay launch; quality is the brand.
