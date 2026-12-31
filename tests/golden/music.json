@@ -1,0 +1,61 @@
+{
+  "meta": {
+    "case": "music",
+    "schemaVersion": 1,
+    "inputs": "generateMusic({genre:'lofi',seed:42,bars:2,bpm:82,key:'F major'}) rendered at 22050Hz, tail 0.2s, reverb 0.22, delay 0.12",
+    "notes": "WAV sha256 is exact: the synth is pure JS with a seeded RNG and this test renders twice asserting byte-identity. RMS/peak carry tolerances so a float-platform wobble is diagnosable from the diff even if the hash trips first."
+  },
+  "tolerances": {
+    "rms": 0.002,
+    "peak": 0.002,
+    "durationMs": 1
+  },
+  "data": {
+    "bpm": 82,
+    "key": "F major",
+    "durationBeats": 8.02,
+    "tracks": [
+      {
+        "id": "chords",
+        "instrument": "rhodes",
+        "noteCount": 8
+      },
+      {
+        "id": "melody",
+        "instrument": "sine-lead",
+        "noteCount": 9
+      },
+      {
+        "id": "bass",
+        "instrument": "upright-bass",
+        "noteCount": 8
+      },
+      {
+        "id": "drums",
+        "instrument": "boom-bap-drums",
+        "noteCount": 27
+      }
+    ],
+    "totalNotes": 52,
+    "pitchMin": 36,
+    "pitchMax": 74,
+    "wav": {
+      "riff": "RIFF",
+      "wave": "WAVE",
+      "fmt": "fmt ",
+      "audioFormat": 1,
+      "channels": 2,
+      "sampleRate": 22050,
+      "byteRate": 88200,
+      "blockAlign": 4,
+      "bitsPerSample": 16,
+      "dataTag": "data",
+      "dataBytes": 535224,
+      "totalBytes": 535268,
+      "sha256": "265ba645bc015bbe3a0f2e16a87f7dcacc036d589418e5603f2e4cc9089f99e3"
+    },
+    "durationMs": 6068.299,
+    "rms": 0.177828,
+    "peak": 0.780961
+  }
+}

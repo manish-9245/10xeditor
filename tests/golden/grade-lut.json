@@ -1,0 +1,144 @@
+{
+  "meta": {
+    "case": "grade-lut",
+    "schemaVersion": 1,
+    "inputs": "fixed GradeNode (CDL+wheels+temp/tint+exposure/contrast/vibrance+master curve+red HSL qualifier) baked via cubeFromGrade(size 5)",
+    "notes": "Sampled lattice/applied values with ±0.0005 tolerance (float order-of-operations may wobble); .cube text hash is exact because serialisation rounds to 6dp strings."
+  },
+  "tolerances": {
+    "lattice.*.rgb.*": 0.0005,
+    "applied.*.out.*": 0.0005
+  },
+  "data": {
+    "size": 5,
+    "title": "Golden Warm",
+    "domainMin": [
+      0,
+      0,
+      0
+    ],
+    "domainMax": [
+      1,
+      1,
+      1
+    ],
+    "lattice": [
+      {
+        "entry": 0,
+        "rgb": [
+          0.036081,
+          0.018609,
+          0.018609
+        ]
+      },
+      {
+        "entry": 1,
+        "rgb": [
+          0.448383,
+          0,
+          0
+        ]
+      },
+      {
+        "entry": 30,
+        "rgb": [
+          0,
+          0.308325,
+          0.231102
+        ]
+      },
+      {
+        "entry": 62,
+        "rgb": [
+          0.685927,
+          0.581737,
+          0.442796
+        ]
+      },
+      {
+        "entry": 93,
+        "rgb": [
+          0.967162,
+          0.834723,
+          0.659184
+        ]
+      },
+      {
+        "entry": 124,
+        "rgb": [
+          0.980937,
+          0.980937,
+          0.87228
+        ]
+      }
+    ],
+    "applied": [
+      {
+        "in": [
+          0,
+          0,
+          0
+        ],
+        "out": [
+          0.036081,
+          0.018609,
+          0.018609
+        ]
+      },
+      {
+        "in": [
+          0.25,
+          0.5,
+          0.75
+        ],
+        "out": [
+          0.304595,
+          0.593186,
+          0.729917
+        ]
+      },
+      {
+        "in": [
+          1,
+          0.2,
+          0.1
+        ],
+        "out": [
+          0.998756,
+          0.20188,
+          0.07349
+        ]
+      },
+      {
+        "in": [
+          0.9,
+          0.9,
+          0.9
+        ],
+        "out": [
+          0.969723,
+          0.920212,
+          0.788532
+        ]
+      },
+      {
+        "in": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "out": [
+          0.685927,
+          0.581737,
+          0.442796
+        ]
+      }
+    ],
+    "cubeLineCount": 127,
+    "cubeHead": [
+      "TITLE \"Golden Warm\"",
+      "LUT_3D_SIZE 5"
+    ],
+    "cubeSha256": "6b8153a8d36741f094854871e6cb464249dffb983be459947355002b491bba99"
+  }
+}

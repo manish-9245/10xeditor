@@ -1,0 +1,38 @@
+{
+  "meta": {
+    "case": "captions",
+    "schemaVersion": 1,
+    "inputs": "4 fixed cues (multiline, unicode, >1h timestamp) via serializeSrt/serializeVtt",
+    "notes": "Exact text + sha256: serialisation is a pure string function, so any diff is a real format change a player would see."
+  },
+  "tolerances": {},
+  "data": {
+    "cueCount": 4,
+    "srt": "1\n00:00:00,000 --> 00:00:01,800\nHello — welcome to 10xeditor.\n\n2\n00:00:02,000 --> 00:00:04,200\nTwo lines\nstay two lines.\n\n3\n00:01:05,000 --> 00:01:07,250\nÜnïcode, émojis 🎬 and punctuation!\n\n4\n01:01:01,000 --> 01:01:03,500\nPast the one-hour mark.\n",
+    "srtSha256": "e54a60c0d8544c18c663fe9f86992a73f6925bcf7242969c9593db2c04ec1541",
+    "vtt": "WEBVTT\n\n00:00:00.000 --> 00:00:01.800\nHello — welcome to 10xeditor.\n\n00:00:02.000 --> 00:00:04.200\nTwo lines\nstay two lines.\n\n00:01:05.000 --> 00:01:07.250\nÜnïcode, émojis 🎬 and punctuation!\n\n01:01:01.000 --> 01:01:03.500\nPast the one-hour mark.\n",
+    "vttSha256": "85dfed7fe82491ec0bd2833ce0dd377d1b5396d4977fedfd2ed45813dca5ae43",
+    "roundTrip": [
+      {
+        "startMs": 0,
+        "endMs": 1800,
+        "text": "Hello — welcome to 10xeditor."
+      },
+      {
+        "startMs": 2000,
+        "endMs": 4200,
+        "text": "Two lines\nstay two lines."
+      },
+      {
+        "startMs": 65000,
+        "endMs": 67250,
+        "text": "Ünïcode, émojis 🎬 and punctuation!"
+      },
+      {
+        "startMs": 3661000,
+        "endMs": 3663500,
+        "text": "Past the one-hour mark."
+      }
+    ]
+  }
+}

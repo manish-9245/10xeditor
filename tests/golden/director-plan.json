@@ -1,0 +1,177 @@
+{
+  "meta": {
+    "case": "director-plan",
+    "schemaVersion": 1,
+    "inputs": "fixed talking-head project (9 words, 8s) + prompt \"clean up the talking head, add captions and a warm grade and lofi music\" via builtin brain, clock pinned to 2026-01-01T00:00:00.000Z",
+    "notes": "Plan id/createdAt/fingerprint are excluded on purpose (counter + clock). What remains is exactly what a user reviews before approving: steps, op counts/types, flagged steps, before/after stats, summaries."
+  },
+  "tolerances": {},
+  "data": {
+    "prompt": "clean up the talking head, add captions and a warm grade and lofi music",
+    "status": "awaiting-approval",
+    "brain": {
+      "name": "builtin-rules",
+      "kind": "builtin"
+    },
+    "validation": {
+      "ok": true,
+      "issues": [
+        {
+          "severity": "warning",
+          "code": "low_confidence",
+          "stepId": "grade"
+        },
+        {
+          "severity": "warning",
+          "code": "low_confidence",
+          "stepId": "music"
+        }
+      ]
+    },
+    "steps": [
+      {
+        "id": "cleanup",
+        "title": "Talking-head cleanup: cut silence & filler",
+        "opCount": 8,
+        "opTypes": [
+          "timeline.addClip",
+          "timeline.removeClip"
+        ],
+        "confidence": 0.9,
+        "needsReview": false,
+        "deferred": false,
+        "cuts": [
+          {
+            "start": 560,
+            "end": 840
+          },
+          {
+            "start": 1525,
+            "end": 2875
+          }
+        ],
+        "cutMs": 1630
+      },
+      {
+        "id": "captions",
+        "title": "Generate 2 caption clip(s)",
+        "opCount": 5,
+        "opTypes": [
+          "timeline.addClip",
+          "timeline.clearCaption"
+        ],
+        "confidence": 0.9,
+        "needsReview": false,
+        "deferred": false
+      },
+      {
+        "id": "punch-in",
+        "title": "Punch in on emphasis (1 clip(s), varied 110-120%)",
+        "opCount": 3,
+        "opTypes": [
+          "timeline.addKeyframe"
+        ],
+        "confidence": 0.75,
+        "needsReview": false,
+        "deferred": false
+      },
+      {
+        "id": "grade",
+        "title": "Apply Warm (Director) grade",
+        "opCount": 4,
+        "opTypes": [
+          "colour.applyToClip",
+          "colour.upsertGrade"
+        ],
+        "confidence": 0.65,
+        "needsReview": true,
+        "deferred": false
+      },
+      {
+        "id": "music",
+        "title": "Generate lofi score (82bpm, F major)",
+        "opCount": 1,
+        "opTypes": [
+          "music.set"
+        ],
+        "confidence": 0.6,
+        "needsReview": true,
+        "deferred": false
+      },
+      {
+        "id": "loudness",
+        "title": "Normalise loudness to -14 LUFS",
+        "opCount": 0,
+        "opTypes": [],
+        "confidence": 0.95,
+        "needsReview": false,
+        "deferred": true
+      }
+    ],
+    "diff": {
+      "opsApplied": 21,
+      "summaries": [
+        "Removed clip \"take\" from V1",
+        "Removed clip \"clip_a1\" from A1",
+        "Added clip \"take\" to V1 at 0ms",
+        "Added clip \"take\" to V1 at 560ms",
+        "Added clip \"take\" to V1 at 1245ms",
+        "Added clip \"clip_a1_seg1\" to A1 at 0ms",
+        "Added clip \"clip_a1_seg2\" to A1 at 320ms",
+        "Added clip \"clip_a1_seg3\" to A1 at 1485ms",
+        "Cleared caption on \"take\"",
+        "Cleared caption on \"take\"",
+        "Cleared caption on \"take\"",
+        "Added clip \"clip_caption_1\" to Captions at 0ms",
+        "Added clip \"clip_caption_2\" to Captions at 3970ms",
+        "Added scale keyframe at 0ms on \"take\"",
+        "Added scale keyframe at 1708ms on \"take\"",
+        "Added scale keyframe at 4000ms on \"take\"",
+        "Added grade \"Warm (Director)\"",
+        "Applied grade \"grade_director_warm\" to clip \"take\"",
+        "Applied grade \"grade_director_warm\" to clip \"take\"",
+        "Applied grade \"grade_director_warm\" to clip \"take\"",
+        "Set music 82bpm (2 tracks)"
+      ],
+      "affectedIds": [
+        "track_v1",
+        "clip_v1",
+        "track_a1",
+        "clip_a1",
+        "clip_v1_seg1",
+        "clip_v1_seg2",
+        "clip_v1_seg3",
+        "clip_a1_seg1",
+        "clip_a1_seg2",
+        "clip_a1_seg3",
+        "track_captions",
+        "clip_caption_1",
+        "clip_caption_2",
+        "grade_director_warm",
+        "proj_golden"
+      ],
+      "flaggedSteps": [
+        "grade",
+        "music"
+      ],
+      "before": {
+        "durationMs": 8000,
+        "videoClips": 1,
+        "audioClips": 1,
+        "captionClips": 0,
+        "grades": 0,
+        "hasMusic": false
+      },
+      "after": {
+        "durationMs": 6370,
+        "videoClips": 3,
+        "audioClips": 3,
+        "captionClips": 2,
+        "grades": 1,
+        "hasMusic": true,
+        "musicBpm": 82
+      },
+      "durationDeltaMs": -1630
+    }
+  }
+}
