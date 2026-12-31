@@ -24,7 +24,9 @@ for the daemon and every package, for three reasons:
   `node_modules` needed at runtime, no build step. `node
   apps/daemon/src/index.ts` just runs. That is the fastest credible
   first-run story for a repo people clone from a viral post.
-- **Reach.** Node ≥ 22.6 is far more widely installed than Bun. The code
+- **Reach.** Node ≥ 22.18 (unflagged TypeScript type stripping; earlier
+  22.x needs `--experimental-strip-types`) is far more widely installed
+  than Bun. The code
   also runs unchanged under Bun (`bun apps/daemon/src/index.ts`), so
   Bun users lose nothing.
 - **Surface area.** The daemon is a handful of JSON endpoints. Hono is
@@ -62,7 +64,7 @@ Every medium has a typed IR: `TimelineIR` (tracks, clips, captions with
 word timings, keyframes), `PhotoIR` (layers + node graph), `MusicIR`
 (MIDI/audio/stem tracks, notes), `ColourIR` (ASC CDL slope/offset/power/
 saturation, lift/gamma/gain wheels, LUT reference). A `Project` bundles
-assets, the IRs, colour grades and an **append-only op-log**.
+assets, the IRs, colour grades and an **op-log**.
 
 Nothing mutates a project directly. Humans, the studio UI and AI brains
 all submit **ops** (`timeline.addClip`, `colour.applyToClip`,
@@ -70,14 +72,23 @@ all submit **ops** (`timeline.addClip`, `colour.applyToClip`,
 
 - validates op shape (untrusted JSON from HTTP/MCP) and project
   invariants (unique ids, asset/grade references resolve, clip timing,
-  no overlaps on video/caption tracks, MIDI ranges, CDL shape, …) with
-  structured errors (`code`, `path`, message);
+  no overlaps on video/caption tracks, MIDI ranges, CDL shape, …).
+  Error shape, precisely: `validateProject` returns structured issues
+  (`code`, `path`, `message`, `severity`), but `applyOps` throws an
+  `OpError` carrying only `code`, `opIndex` and a `message` with the
+  issue paths flattened into it (`path: message; path: message`), and
+  the daemon serialises that. Callers who need structured paths today
+  must run `validateProject` themselves;
 - is **atomic** — a batch either fully applies or the original project
   is returned untouched;
 - records each op with actor, timestamp, a human-readable summary and
-  its **inverse ops**, so `undoLast` is exact and the log doubles as an
-  audit trail of what the AI did. This is what makes an AI-driven editor
-  trustworthy: every change is inspectable and reversible.
+  its **inverse ops**, so `undoLast` is exact. Undo semantics, precisely:
+  `undoLast` pops the most recent record off the op-log and applies its
+  inverse — the log is **not append-only** and undo erases that record
+  from the audit history (the undone record is returned to the caller).
+  Making undo append an explicit undo event instead is a known,
+  not-yet-done improvement; do not rely on the log as a complete audit
+  trail across undos.
 
 ## Providers (`packages/providers`)
 
@@ -133,27 +144,38 @@ set). Storage is in-memory by default, or a JSON file when
 planned store** once projects need querying/history; the store sits
 behind a small interface so that swap touches one file.
 
-Render/preview/qc/analyse jobs are currently an honest stub: the job
-lifecycle (queued → running → done, progress) is real, the result says
-no renderer is wired yet. FFmpeg-backed rendering is the next major PR.
+Real media work runs through the engine routes (`POST /render`,
+`/probe`, `/qc`, `/variants`, persistent jobs with progress/cancel/resume
+via `GET /jobs`). The legacy `POST /jobs` render/preview/qc/analyse kinds
+are still an honest stub (real lifecycle, stub result) — they are what
+the MCP `render`/`qc`/`analyse` tools queue today.
 
 ## MCP server (`packages/mcp-server`)
 
 A minimal stdio JSON-RPC server (newline-delimited, the MCP stdio
-framing) exposing semantic tools — `apply_ops`, `preview`, `render`,
-`qc`, `analyse`, `list_packs`, `list_providers`, project CRUD, `undo` —
-so Claude Code / Codex / Cursor can edit a project by submitting ops,
-never by touching files. Implemented tools proxy to the daemon;
-`preview` returns a structured not-implemented error until the renderer
-exists. Full MCP spec compliance (capability negotiation details,
-notifications, resources/prompts) is a follow-up PR; the tool surface
-and dispatch are tested now.
+framing) exposing exactly 12 semantic tools — `list_projects`,
+`create_project`, `get_project`, `apply_ops`, `undo`, `list_packs`,
+`list_providers`, `render`, `qc`, `analyse`, `preview`, `get_job` — so a
+coding tool can edit a project by submitting ops, never by touching
+files. That is project list/create/read plus op-based editing, **not
+full CRUD: there is no project deletion** in the MCP surface (or the
+daemon API) today. `apply_ops` applies immediately after atomic
+validation — no dry-run or approval gate — and returns the diff.
+`render`/`qc`/`analyse` queue stub jobs; `preview` returns a structured
+not-implemented error. Full MCP spec compliance (capability negotiation
+details, notifications, resources/prompts) is a follow-up PR; the tool
+surface and dispatch are tested now.
 
 ## What is stubbed, honestly
 
-- Renderer: job lifecycle only, no FFmpeg yet.
+- MCP render/qc/analyse: stub jobs (real ffmpeg rendering/QC exists via
+  the daemon engine routes, not yet wired into MCP); MCP preview:
+  not implemented. Legacy daemon `POST /jobs` kinds: stub.
 - Store: in-memory/JSON, SQLite later.
 - Keychain: interface + placeholder; env vars work today.
-- MCP: minimal transport, tested dispatch; full spec later.
-- Provider *calls*: detection and routing are real; actually invoking a
+- MCP: minimal transport, tested dispatch; full spec later. No project
+  deletion.
+- Provider *calls*: detection and routing are real, and the builtin
+  rule-based Director brain is invoked; actually invoking an external
   brain for director/vision/asr/tts/music/image is the next layer.
+- Op-log undo pops the undone record (not append-only audit history).

@@ -5,15 +5,19 @@ This page is the operating summary; numbers are snapshots, re-check before
 publishing comparisons.
 
 ## The bet
-> **10xeditor — the open-source, local-first AI media studio. Your footage
-> never leaves your machine. Your agent does the edit. You approve every diff.**
-> Bring Claude Code/Codex/Cursor over MCP, bring an API key, or run local
-> models. No key, no account, no watermark, no credits.
+> **10xeditor — the open-source, local-first AI media studio. In local mode
+> your footage never leaves your machine. Your agent does the edit. You
+> approve every diff.**
+> Bring your coding tool over MCP, bring an API key, or run local
+> models. No key, no account, no watermark, no in-app credit requirement
+> (third-party licence/notice terms still apply — `docs/licensing.md`).
 
-Named enemies: Cardboard credits ($29–$175/mo tiers), CapCut price/terms,
-Descript/OpusClip per-seat + watermarks, Adobe rent, Suno/Udio rights
-hostage-taking. Wedge we own: privacy/NDA work, commercial use free,
-editable diff/op-log, git-portable projects, NLE export, packs you own.
+What we compete against, generically: credit-metered AI editors
+($29–$175/mo tiers), consumer editors' price/terms changes, per-seat
+transcript editors with watermarks, subscription-rent creative suites, and
+generative-music services that hold your rights hostage. Wedge we own:
+privacy/NDA work, commercial use free, editable diff/op-log,
+git-portable projects, timeline-interchange export (planned), packs you own.
 We do **not** claim: frontier generative video, template-library scale,
 mobile capture, real-time collaboration.
 
@@ -35,12 +39,13 @@ authorship, respect sub rules) → MCP Registry + skills.sh + `llms.txt` →
 once users exist; GitHub Discussions + recipes gallery first.
 
 ## Demo scripts
-- **30s:** messy talking head ("3 hours in Premiere") → drag in, prompt
+- **30s:** messy talking head ("3 hours in a traditional editor") → drag in, prompt
   "tighten, caption, Reel, warm grade, music under" → diff animates (transcript
   strike-throughs, captions, 9:16 face-track) → approve → phone plays export →
   end card with real install command.
 - **2min:** + podcast→shorts, grade-match before/after, recipe remixed by a
-  second person, Resolve XML opened, aeroplane-mode privacy shot, licence line.
+  second person, interchange XML opened in another editor (once shipped),
+  aeroplane-mode privacy shot, licence line.
 
 ## Metrics that matter
 Activation (% installs reaching first successful export; target >40% by v1),

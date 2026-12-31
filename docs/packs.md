@@ -1,51 +1,86 @@
-# Packs — recipes, captions, grades, titles, music
+# Packs — recipes, grades, caption styles, music genres
 
-A pack is a shareable folder that runs: the viral unit of 10xeditor, like a
-ComfyUI workflow or an `.excalidraw` file. Remix = fork. Authoring target:
-**under one hour** from template (see CONTRIBUTING).
+A pack is a shareable, declarative folder: data, never code, so
+installing one can never execute anything. Remix = fork. Authoring
+target: **under one hour** from the shipped templates (see CONTRIBUTING).
 
-## Pack types
-`recipe` (full edit workflow) · `caption` (style preset) · `grade` (look/LUT) ·
-`title` (motion/title template) · `transition` · `music` (loops/genre/score
-template). Photo/colour/music studios all consume the same pack format.
+## Pack kinds (shipped schema)
+Exactly four kinds validate today (`packages/packs/src/types.ts`):
+`recipe` (ordered edit steps) · `grade` (a `ColourIR` look) ·
+`caption-style` (caption preset) · `genre` (music tempo/mood/
+instruments/chord progression). `title` and `transition` packs are
+**planned** — the validator rejects them today, so don't author them yet.
 
 ## Layout
 ```
 my-pack/
-  pack.json        # manifest (below)
-  README.md        # before/after, usage, rights declaration
-  assets/          # fonts/LUTs/loops/titles — original or licence-clear only
-  sample/          # sample input + expected output (consented/licence-clear)
-  eval.json        # fixture the pack CI runs (QC must pass on sample)
+  pack.json        # manifest (below) — the only required file
+  README.md        # before/after, usage, rights declaration (scaffolded)
+  eval.json        # eval fixture (scaffolded; see Lifecycle)
+  assets/          # fonts/LUTs/loops — original or licence-clear only
 ```
+Templates for every shipped kind live in `packages/packs/templates/`
+(`recipe/`, `grade/`, `caption-style/`, `genre/`), and four worked
+examples ship in `packages/packs/examples/`.
 
 ## `pack.json`
+This is the implemented schema — note `kind` (not `type`), `license`
+(not `licence`), a required `description` and `tags`, and a kind-specific
+`payload`. There is no `provenance` or `permissions` field in the schema
+today; declare provenance in the pack README (below).
 ```json
 {
-  "id": "captions-bold-pop",
+  "id": "teal-orange-grade",
+  "name": "Teal & Orange",
   "version": "1.0.0",
-  "type": "caption",
-  "name": "Bold Pop Captions",
+  "kind": "grade",
+  "description": "Cooled lift, warmed gain, gentle saturation lift.",
   "author": "you",
-  "licence": "Apache-2.0",
-  "provenance": "Original style; font: Inter (OFL-1.1), bundled with licence",
-  "requires": { "brains": ["local", "api-key", "coding-tool"], "engines": [] },
-  "permissions": []
+  "license": "Apache-2.0",
+  "tags": ["cinematic"],
+  "payload": {
+    "grade": {
+      "id": "grade_teal_orange",
+      "name": "Teal & Orange",
+      "cdl": { "slope": [1.08, 1.0, 0.92], "offset": [-0.01, 0.0, 0.02],
+               "power": [0.98, 1.0, 1.04], "saturation": 1.18 },
+      "wheels": { "lift": [0.0, 0.02, 0.05], "gamma": [1.0, 1.0, 1.0],
+                  "gain": [1.06, 1.0, 0.94] },
+      "temperature": 250,
+      "tint": 0
+    }
+  }
 }
 ```
-Rules: `licence` + `provenance` are mandatory for every asset (fonts, LUTs,
-loops, samples). Original looks only — no trademarked film-emulation claims,
-no copied footage/audio/text/branding, no Apple Loops, no watermark removal.
-Style-matching a reference is fine; copying its assets is not.
+`id` is kebab-case and unique per kind; `version` is semver; `author`,
+`license` and `requires` (capability names a brain must provide, e.g.
+`["asr", "director"]`) are optional in the schema — but for contribution,
+`license` plus a provenance/rights declaration in the README are
+required by review for every asset (fonts, LUTs, loops, samples).
+Original looks only — no trademarked film-emulation claims, no copied
+footage/audio/text/branding, no bundled sample-library loops, no
+watermark removal. Style-matching a reference is fine; copying its
+assets is not.
 
-## Lifecycle
-1. Scaffold from template (`create-pack`, or the coding-agent prompt in
-   CONTRIBUTING). 2. Run pack validation + eval locally. 3. Publish via
-   registry PR (git index first; no central server). 4. Users install in one
-   click from the in-app gallery; updates/removal are clean and a broken pack
-   can't break the studio. Featured = eval-passed + maintained.
+## Lifecycle (what exists today)
+```bash
+# scaffold from the shipped template for a kind
+node packages/packs/src/cli.ts new my-pack --kind grade --author you
+# validate a pack dir or manifest (schema + layout checks)
+node packages/packs/src/cli.ts validate my-pack
+# install / list (default install dir ~/.10xeditor/packs)
+node packages/packs/src/cli.ts install my-pack
+node packages/packs/src/cli.ts list
+```
+`validate` checks the manifest schema and pack layout, including that
+`eval.json` is valid JSON. There is **no eval runner, pack CI, registry
+or in-app gallery yet**: `eval.json` is a fixture format (sample +
+expected QC codes) for the planned pack CI, and publishing today means
+opening a PR with the pack folder. Registry, one-click gallery install,
+updates/removal UI and "featured = eval-passed" are planned.
 
 ## Safety
-Declarative packs by default — no arbitrary code. Code plugins (later) are
-signed with a permission manifest. Rights complaints follow the takedown
-process in CONTRIBUTING; provenance fields make audits possible.
+Declarative packs by default — no arbitrary code. Code plugins (later)
+are signed with a permission manifest. Rights complaints follow the
+takedown process in CONTRIBUTING; licence + provenance declarations in
+the pack README make audits possible.

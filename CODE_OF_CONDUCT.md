@@ -13,8 +13,10 @@ maintainers/contributors. This applies in issues, PRs, discussions, chat and
 at events, and to project spaces on other platforms.
 
 **Enforcement:** maintainers may edit/remove content, warn, or ban, proportionate
-to the behaviour. Report concerns privately to the maintainer via GitHub
-(profile contact) with links/screenshots; reports are handled confidentially
+to the behaviour. Report concerns privately to the maintainer,
+[Manish (manish-9245) on GitHub](https://github.com/manish-9245), using the
+private contact shown on that profile — do not report in a public issue.
+Include links/screenshots; reports are handled confidentially
 and retaliation is itself a violation.
 
 This is a short-form code adapted in spirit from the Contributor Covenant;
