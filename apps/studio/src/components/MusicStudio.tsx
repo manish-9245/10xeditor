@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react'
 import { useStudio } from '../store'
 import Dex from './Dex'
 
-const PITCHES = [76, 74, 72, 71, 69, 67, 65, 64, 62, 60, 57, 53, 45] // E5..A2 (chord tones + bass)
-const NAMES: Record<number, string> = { 76: 'E5', 74: 'D5', 72: 'C5', 71: 'B4', 69: 'A4', 67: 'G4', 65: 'F4', 64: 'E4', 62: 'D4', 60: 'C4', 57: 'A3', 53: 'F3', 45: 'A2' }
+const BASE_PITCHES = [76, 74, 72, 71, 69, 67, 65, 64, 62, 60, 57, 53, 45] // E5..A2
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+const pitchName = (midi: number) => `${NOTE_NAMES[midi % 12]}${Math.floor(midi / 12) - 1}`
 const STEPS = 16
 const freq = (midi: number) => 440 * Math.pow(2, (midi - 69) / 12)
 
@@ -15,10 +16,16 @@ export default function MusicStudio() {
   const stateRef = useRef(s); stateRef.current = s
 
   const stop = () => {
-    window.clearInterval(timerRef.current)
+    window.clearTimeout(timerRef.current)
     stateRef.current.set({ musicPlaying: false, musicStep: -1 })
   }
-  useEffect(() => () => { window.clearInterval(timerRef.current); void audioRef.current?.close() }, [])
+  // Unmount kills playback, so reset the global flags too — otherwise
+  // returning shows "Stop" for silent audio and eats the first click.
+  useEffect(() => () => {
+    window.clearTimeout(timerRef.current)
+    stateRef.current.set({ musicPlaying: false, musicStep: -1 })
+    void audioRef.current?.close()
+  }, [])
 
   const playNote = (ctx: AudioContext, midi: number, when: number, dur: number) => {
     const osc = ctx.createOscillator(); const gain = ctx.createGain(); const filter = ctx.createBiquadFilter()
@@ -63,8 +70,12 @@ export default function MusicStudio() {
     }
   }, [s.notes, s.musicStep])
 
+  // Rows cover every pitch the generator can emit (any key), so generated
+  // notes are always visible/editable in the roll, not just audible.
+  const pitches = [...new Set([...BASE_PITCHES, ...s.notes.map((n) => n.pitch)])].sort((a, b) => b - a)
   return (
-    <section className="side-card studio-panel" aria-label="Music studio">
+    <section className="side-card studio-panel" aria-label="Music studio"
+      onKeyDown={(e) => { if (e.code === 'Space') e.stopPropagation() }}>
       <div className="panel-head">
         <Dex pose="music" size={30} /><strong>Music studio</strong>
         <span className="badge ghost">{s.genre} · {s.musicKey} · {s.bpm} BPM</span><span className="spacer" />
@@ -86,14 +97,14 @@ export default function MusicStudio() {
       </div>
       <canvas ref={waveRef} className="music-wave" width={880} height={72} aria-label="Waveform of the current pattern" />
       <div className="piano-roll" role="grid" aria-label="Piano roll, click cells to add or remove notes">
-        {PITCHES.map((pitch) => (
+        {pitches.map((pitch) => (
           <div key={pitch} className="roll-row" role="row">
-            <span className="roll-label">{NAMES[pitch]}</span>
+            <span className="roll-label">{pitchName(pitch)}</span>
             {Array.from({ length: STEPS }, (_, step) => {
               const on = s.notes.some((n) => n.pitch === pitch && n.step === step)
               return (
-                <button key={step} role="gridcell" aria-pressed={on}
-                  aria-label={`${NAMES[pitch]} step ${step + 1}${on ? ', note on' : ''}`}
+                <button key={step} role="gridcell" aria-selected={on}
+                  aria-label={`${pitchName(pitch)} step ${step + 1}${on ? ', note on' : ''}`}
                   className={`roll-cell${on ? ' on' : ''}${step === s.musicStep ? ' now' : ''}${step % 4 === 0 ? ' bar' : ''}`}
                   onClick={() => s.toggleNote(pitch, step)} />
               )

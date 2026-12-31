@@ -125,7 +125,7 @@ export async function handleIngestRoute(
       const profile = await analyseReference(String(body.path ?? ""), {
         subtitlesPath: typeof body.subtitlesPath === "string" ? body.subtitlesPath : undefined,
       });
-      send(req, res, 200, { profile, plan: profileToMatchPlan(profile) });
+      send(req, res, 200, { profile, plan: profileToMatchPlan(profile, { hasMusic: body.hasMusic === true }) });
       return true;
     }
     if (path === "/ingest/grade-reference") {

@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react'
-import { CAPTIONS, DURATION } from '../data'
 import { fmtTime, gradeFilter, useStudio } from '../store'
 import { photoFilter } from './PhotoStudio'
 import Dex from './Dex'
@@ -9,10 +8,7 @@ import Dex from './Dex'
  *  loop for a <video>/WebGPU surface when real media lands. */
 export default function Preview() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const { mode, playhead, playing, togglePlay, seek, captionsOn, safeAreas, grade, set, tick, aspect, captionStyle, showBefore, photo, photoPreset, bpm, musicKey } = useStudio()
-  const stateRef = useRef({ playhead, mode, grade })
-  stateRef.current = { playhead, mode, grade }
-
+  const { mode, playhead, playing, togglePlay, seek, captionsOn, safeAreas, grade, set, tick, aspect, captionStyle, showBefore, photo, photoPreset, bpm, musicKey, duration, captions } = useStudio()
   // Playback clock
   useEffect(() => {
     if (!playing) return
@@ -37,7 +33,8 @@ export default function Preview() {
     ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h)
 
     // Sun / disc drifting with the playhead
-    const sx = w * (0.2 + 0.6 * (t / DURATION)), sy = h * (0.62 - 0.3 * Math.sin((t / DURATION) * Math.PI))
+    const frac = Math.min(1, t / Math.max(1, duration))
+    const sx = w * (0.2 + 0.6 * frac), sy = h * (0.62 - 0.3 * Math.sin(frac * Math.PI))
     const glow = ctx.createRadialGradient(sx, sy, 4, sx, sy, 150)
     glow.addColorStop(0, 'rgba(255,236,190,.95)'); glow.addColorStop(0.25, 'rgba(255,190,120,.55)'); glow.addColorStop(1, 'rgba(255,190,120,0)')
     ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(sx, sy, 150, 0, Math.PI * 2); ctx.fill()
@@ -65,10 +62,12 @@ export default function Preview() {
       ctx.fillRect(x, y, 2, 2)
     }
     ctx.globalAlpha = 1
-  }, [playhead, mode])
+  }, [playhead, mode, duration])
 
-  const caption = CAPTIONS.find(([a, b]) => playhead >= a && playhead < b)?.[2]
-  const filter = mode === 'photo' ? photoFilter(photoPreset, photo) : gradeFilter(grade, showBefore)
+  const caption = captions.find(([a, b]) => playhead >= a && playhead < b)?.[2]
+  // BEFORE is a Colour-studio comparison: it must not ungrade other modes.
+  const before = showBefore && mode === 'colour'
+  const filter = mode === 'photo' ? photoFilter(photoPreset, photo) : gradeFilter(grade, before)
   const aspectCss = aspect.replace(':', ' / ')
   const stageWidth = aspect === '9:16' ? 'min(400px,100%)' : aspect === '4:5' ? 'min(560px,100%)' : aspect === '1:1' ? 'min(620px,100%)' : '100%'
 
@@ -79,13 +78,13 @@ export default function Preview() {
         <span className="preview-tools">
           <button className={captionsOn ? 'on' : ''} onClick={() => set({ captionsOn: !captionsOn })}>CC</button>
           <button className={safeAreas ? 'on' : ''} onClick={() => set({ safeAreas: !safeAreas })}>Safe areas</button>
-          <span className="badge">{aspect} · 1080p · local</span>{showBefore && mode === 'colour' && <span className="badge before-badge">BEFORE</span>}
+          <span className="badge">{aspect} · 1080p · local</span>{before && <span className="badge before-badge">BEFORE</span>}
         </span>
       </div>
 
       <div className="stage" style={{ aspectRatio: aspectCss, width: stageWidth, marginInline: 'auto' }}>
         <canvas ref={canvasRef} width={960} height={540} style={{ filter }} aria-label="Program monitor (synthetic demo scene)" />
-        <div className="vignette" style={{ opacity: grade.vignette / 130 }} />
+        {!before && mode !== 'photo' && <div className="vignette" style={{ opacity: grade.vignette / 130 }} />}
         {safeAreas && <><div className="safe safe-action" /><div className="safe safe-title" /><span className="safe-label">9:16 safe</span></>}
         {mode === 'video' && playhead < 3.6 && <div className="hook-title">I rebuilt it<br />in a weekend ✦</div>}
         {mode === 'music' && <div className="hook-title small">{musicKey} · {bpm} BPM · lo-fi</div>}
@@ -100,9 +99,9 @@ export default function Preview() {
         <div className="transport glass-transport">
         <button onClick={() => seek(0)} aria-label="Back to start">⏮</button>
         <button className="play" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
-        <button onClick={() => seek(DURATION)} aria-label="Go to end">⏭</button>
-        <strong>{fmtTime(playhead)}</strong><span>/ {fmtTime(DURATION)}</span>
-        <input aria-label="Scrub" type="range" min={0} max={DURATION} step={0.05} value={playhead} onChange={(e) => seek(Number(e.target.value))} />
+        <button onClick={() => seek(duration)} aria-label="Go to end">⏭</button>
+        <strong>{fmtTime(playhead)}</strong><span>/ {fmtTime(duration)}</span>
+        <input aria-label="Scrub" type="range" min={0} max={duration} step={0.05} value={Math.min(playhead, duration)} onChange={(e) => seek(Number(e.target.value))} />
           <span className="badge ghost">Space = play · ⌘K = commands</span>
         </div>
       </div>

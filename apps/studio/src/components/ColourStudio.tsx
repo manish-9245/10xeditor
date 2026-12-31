@@ -26,7 +26,15 @@ function ColourWheel({ label, value, onChange }: { label: string; value: Wheel; 
         }}
         onKeyDown={(e) => {
           const d = 0.08
-          if (e.key.startsWith('Arrow')) { e.preventDefault(); onChange({ x: Math.max(-1, Math.min(1, value.x + (e.key === 'ArrowRight' ? d : e.key === 'ArrowLeft' ? -d : 0))), y: Math.max(-1, Math.min(1, value.y + (e.key === 'ArrowDown' ? d : e.key === 'ArrowUp' ? -d : 0))) }) }
+          if (!e.key.startsWith('Arrow')) return
+          e.preventDefault()
+          let x = value.x + (e.key === 'ArrowRight' ? d : e.key === 'ArrowLeft' ? -d : 0)
+          let y = value.y + (e.key === 'ArrowDown' ? d : e.key === 'ArrowUp' ? -d : 0)
+          // Same unit-circle limit as pointer drag: diagonals must not
+          // reach (1,1) outside the wheel.
+          const len = Math.hypot(x, y)
+          if (len > 1) { x /= len; y /= len }
+          onChange({ x: +x.toFixed(2), y: +y.toFixed(2) })
         }}>
         <span className="wheel-dot" style={{ left: `${50 + value.x * 44}%`, top: `${50 + value.y * 44}%` }} />
       </div>
@@ -38,13 +46,19 @@ function ColourWheel({ label, value, onChange }: { label: string; value: Wheel; 
 
 function Curves({ grade, setGrade }: { grade: Grade; setGrade: (p: Partial<Grade>) => void }) {
   const ref = useRef<SVGSVGElement>(null)
+  const gradeRef = useRef(grade); gradeRef.current = grade
+  const setPoint = (i: number, x: number, y: number) => {
+    const curves = gradeRef.current.curves
+    const cx = i === 0 ? 0 : i === curves.length - 1 ? 1 : Math.max(0.05, Math.min(0.95, x))
+    const cy = Math.max(0, Math.min(1, y))
+    setGrade({ curves: curves.map((pt, j) => (j === i ? { x: +cx.toFixed(2), y: +cy.toFixed(2) } : pt)) })
+  }
   const drag = (i: number) => (e: React.PointerEvent) => {
     e.preventDefault()
     const move = (ev: PointerEvent) => {
       const r = ref.current?.getBoundingClientRect(); if (!r) return
-      const x = i === 0 ? 0 : i === grade.curves.length - 1 ? 1 : Math.max(0.05, Math.min(0.95, (ev.clientX - r.left) / r.width))
-      const y = Math.max(0, Math.min(1, 1 - (ev.clientY - r.top) / r.height))
-      setGrade({ curves: grade.curves.map((p, j) => (j === i ? { x: +x.toFixed(2), y: +y.toFixed(2) } : p)) })
+      // preserveAspectRatio="none" below makes client<->viewBox mapping linear.
+      setPoint(i, (ev.clientX - r.left) / r.width, 1 - (ev.clientY - r.top) / r.height)
     }
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up)
@@ -53,16 +67,26 @@ function Curves({ grade, setGrade }: { grade: Grade; setGrade: (p: Partial<Grade
   return (
     <div className="curves-box">
       <div className="sub-head"><strong>Curves</strong><button className="mini-btn" onClick={() => setGrade({ curves: DEFAULT_GRADE.curves })}>reset</button></div>
-      <svg ref={ref} viewBox="0 0 200 120" className="curves-svg" aria-label="Tone curve editor, drag points">
+      <svg ref={ref} viewBox="0 0 200 120" preserveAspectRatio="none" className="curves-svg" aria-label="Tone curve editor, drag points or focus a point and use arrow keys">
         {[0.25, 0.5, 0.75].map((f) => <g key={f} stroke="rgba(255,255,255,.12)"><line x1={f * 200} y1="0" x2={f * 200} y2="120" /><line x1="0" y1={f * 120} x2="200" y2={f * 120} /></g>)}
         <line x1="0" y1="120" x2="200" y2="0" stroke="rgba(255,255,255,.25)" strokeDasharray="4 4" />
-        <polyline points={pts} fill="none" stroke="#d4ff3a" strokeWidth="2.5" />
+        <polyline points={pts} fill="none" stroke="#d4ff3a" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
         {grade.curves.map((p, i) => (
           <circle key={i} cx={p.x * 200} cy={(1 - p.y) * 120} r="7" fill="#7c3aed" stroke="#fff" strokeWidth="2"
-            style={{ cursor: 'grab', touchAction: 'none' }} onPointerDown={drag(i)} />
+            style={{ cursor: 'grab', touchAction: 'none' }} onPointerDown={drag(i)}
+            tabIndex={0} role="slider" aria-label={`Curve point ${i + 1}`}
+            aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p.y * 100)}
+            aria-valuetext={`input ${Math.round(p.x * 100)}%, output ${Math.round(p.y * 100)}%`}
+            onKeyDown={(e) => {
+              const d = e.shiftKey ? 0.01 : 0.04
+              if (e.key === 'ArrowUp') { e.preventDefault(); setPoint(i, p.x, p.y + d) }
+              else if (e.key === 'ArrowDown') { e.preventDefault(); setPoint(i, p.x, p.y - d) }
+              else if (e.key === 'ArrowRight') { e.preventDefault(); setPoint(i, p.x + d, p.y) }
+              else if (e.key === 'ArrowLeft') { e.preventDefault(); setPoint(i, p.x - d, p.y) }
+            }} />
         ))}
       </svg>
-      <small className="muted">Drag points — preview contrast/lift update live.</small>
+      <small className="muted">Drag points, or focus one and use arrow keys — preview updates live.</small>
     </div>
   )
 }
@@ -73,12 +97,35 @@ function Scopes({ grade, playhead }: { grade: Grade; playhead: number }) {
   const wave = useRef<HTMLCanvasElement>(null)
   const vec = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    const sat = 1 + grade.saturation / 110
+    // Apply the same grade the preview shows — sliders, wheels, curves and
+    // LUT — to the synthetic scope samples, so scopes move with every control.
+    const lutSat: Record<string, number> = {
+      none: 1, 'teal-ember': 1.12, 'kodak-sunday': 1.08, noir: 0, 'pastel-pop': 0.82, golden: 1.25,
+    }
+    const lutBright: Record<string, number> = {
+      none: 1, 'teal-ember': 1, 'kodak-sunday': 1.04, noir: 1, 'pastel-pop': 1.09, golden: 1.06,
+    }
+    const sat = Math.max(0, (1 + grade.saturation / 110) * (lutSat[grade.lut] ?? 1))
+    const wheelMag = Math.hypot(grade.lift.x, grade.lift.y) + Math.hypot(grade.gamma.x, grade.gamma.y)
+      + Math.hypot(grade.gain.x, grade.gain.y)
+    const wheelShift = (grade.lift.y + grade.gamma.y + grade.gain.y) * 0.06
+    const curveAt = (x: number) => {
+      const pts = grade.curves
+      for (let i = 1; i < pts.length; i++) {
+        if (x <= pts[i].x) {
+          const [a, b] = [pts[i - 1], pts[i]]
+          return a.y + (b.y - a.y) * ((x - a.x) / Math.max(0.001, b.x - a.x))
+        }
+      }
+      return pts[pts.length - 1].y
+    }
     const bins = new Array(48).fill(0) as number[]
     const cols: number[] = []
     for (let i = 0; i < 2400; i++) {
       const v = Math.abs(Math.sin(i * 0.37 + playhead) * 0.6 + Math.sin(i * 0.041) * 0.4)
-      const graded = Math.max(0, Math.min(1, v * (1 + grade.contrast / 160) + grade.exposure / 400))
+      const graded = Math.max(0, Math.min(1,
+        curveAt(v) * (1 + grade.contrast / 160) * (lutBright[grade.lut] ?? 1)
+        + grade.exposure / 400 + wheelShift + grade.temperature / 4000))
       bins[Math.min(47, Math.floor(graded * 48))]++
       if (i % 10 === 0) cols.push(graded)
     }
@@ -105,7 +152,8 @@ function Scopes({ grade, playhead }: { grade: Grade; playhead: number }) {
       ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke()
       for (let i = 0; i < 420; i++) {
         const a = i * 2.399 + grade.temperature / 40 + grade.tint / 60
-        const r = (0.12 + Math.abs(Math.sin(i * 0.7 + playhead)) * 0.3) * sat * h
+          + (grade.lift.x + grade.gamma.x + grade.gain.x) * 0.8
+        const r = (0.12 + Math.abs(Math.sin(i * 0.7 + playhead)) * 0.3) * sat * (1 + wheelMag * 0.12) * h
         ctx.fillStyle = `hsla(${(a * 57) % 360} 90% 65% / .75)`
         ctx.fillRect(w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r, 2, 2)
       }

@@ -37,24 +37,60 @@ export default function PhotoStudio() {
     const canvas = canvasRef.current; if (!canvas || !current) return
     const ctx = canvas.getContext('2d'); if (!ctx) return
     const { width: w, height: h } = canvas
+    // Same composition as the visible After scene (.photo-sky/.photo-sun/
+    // .photo-ridge in styles.css), scaled to the export canvas: 160deg sky,
+    // sun at right:18%/top:16%, two ridge layers with their clip polygons.
     ctx.filter = filter
-    const sky = ctx.createLinearGradient(0, 0, w, h)
+    const sky = ctx.createLinearGradient(0, 0, w * 0.34, h)
     sky.addColorStop(0, `hsl(${current.hue} 75% 30%)`); sky.addColorStop(0.6, `hsl(${current.hue + 70} 80% 52%)`); sky.addColorStop(1, `hsl(${current.hue + 130} 85% 62%)`)
     ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h)
-    ctx.fillStyle = '#fff3d6'; ctx.beginPath(); ctx.arc(w * 0.68, h * 0.34, 54, 0, Math.PI * 2); ctx.fill()
-    ctx.fillStyle = `hsla(${current.hue + 40} 60% 16% / .9)`
-    ctx.beginPath(); ctx.moveTo(0, h); ctx.lineTo(w * 0.35, h * 0.55); ctx.lineTo(w * 0.62, h * 0.78); ctx.lineTo(w, h * 0.5); ctx.lineTo(w, h); ctx.closePath(); ctx.fill()
-    ctx.filter = 'none'; ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.font = '700 22px system-ui'
-    ctx.fillText(`${current.name} · ${PHOTO_PRESETS.find((p) => p.id === s.photoPreset)?.name} · 10xeditor`, 24, h - 24)
+    const sunR = (74 / 960) * w
+    const sunX = w - 0.18 * w - sunR; const sunY = 0.16 * h + sunR
+    const glow = ctx.createRadialGradient(sunX, sunY, sunR, sunX, sunY, sunR + 70 * (w / 960))
+    glow.addColorStop(0, 'rgba(255,190,120,.55)'); glow.addColorStop(1, 'rgba(255,190,120,0)')
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(sunX, sunY, sunR + 70 * (w / 960), 0, Math.PI * 2); ctx.fill()
+    ctx.fillStyle = '#fff3d6'; ctx.beginPath(); ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2); ctx.fill()
+    const ridge = (heightFrac: number, pts: [number, number][], alpha: number) => {
+      const top = h * (1 - heightFrac); const rh = h * heightFrac
+      const grad = ctx.createLinearGradient(0, top, w * 0.34, h)
+      grad.addColorStop(0, `rgba(16,16,40,${0.25 * alpha})`); grad.addColorStop(1, `rgba(10,10,26,${0.92 * alpha})`)
+      ctx.fillStyle = grad; ctx.beginPath()
+      pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * w, top + y * rh) : ctx.moveTo(x * w, top + y * rh)))
+      ctx.closePath(); ctx.fill()
+    }
+    ridge(0.52, [[0, 0.62], [0.26, 0.30], [0.48, 0.55], [0.72, 0.22], [1, 0.48], [1, 1], [0, 1]], 1)
+    ridge(0.36, [[0, 0.55], [0.34, 0.24], [0.62, 0.50], [1, 0.30], [1, 1], [0, 1]], 0.85)
+    ctx.filter = 'none'
+    // After-tag pill, top-right like the preview.
+    const label = `${current.name} · ${PHOTO_PRESETS.find((pr) => pr.id === s.photoPreset)?.name} · 10xeditor`
+    ctx.font = '700 20px system-ui'
+    const tw = ctx.measureText(label).width
+    ctx.fillStyle = 'rgba(124,58,237,.85)'
+    ctx.beginPath(); ctx.roundRect(w - tw - 44, 16, tw + 28, 36, 18); ctx.fill()
+    ctx.fillStyle = '#fff'; ctx.fillText(label, w - tw - 30, 40)
+    const exportedId = current.id; const exportedName = current.name
     canvas.toBlob((blob) => {
       if (!blob) return
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
-      a.download = current.name.replace(/\.RAW$/i, '') + '-10x.png'
+      a.download = exportedName.replace(/\.RAW$/i, '') + '-10x.png'
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000)
-      s.set({ batch: s.batch.map((b) => (b.id === current.id ? { ...b, status: 'exported' } : b)) })
-      s.showToast(`Exported ${a.download} — saved locally`)
+      // Read latest state: batch may have changed while encoding; never
+      // resurrect a deleted photo or drop a newly added one.
+      const latest = useStudio.getState()
+      latest.set({ batch: latest.batch.map((b) => (b.id === exportedId ? { ...b, status: 'exported' as const } : b)) })
+      latest.showToast(`Exported ${a.download} — saved locally`)
     }, 'image/png')
+  }
+
+  const removePhoto = (id: string) => {
+    const idx = s.batch.findIndex((b) => b.id === id)
+    const batch = s.batch.filter((b) => b.id !== id)
+    // Keep selection pointing at a real row (next, else previous).
+    const selectedPhoto = s.selectedPhoto === id
+      ? (batch[Math.min(idx, batch.length - 1)]?.id ?? '')
+      : s.selectedPhoto
+    s.set({ batch, selectedPhoto })
   }
 
   const applyToBatch = () => {
@@ -68,7 +104,7 @@ export default function PhotoStudio() {
       <div className="panel-head">
         <Dex pose="photo" size={30} /><strong>Photo studio</strong>
         <span className="badge ghost">{current?.name}</span><span className="spacer" />
-        <button className="approve export-photo" onClick={exportPng}>Export PNG ⤒</button>
+        <button className="approve export-photo" onClick={exportPng} disabled={!current}>Export PNG ⤒</button>
       </div>
       <canvas ref={canvasRef} width={960} height={640} hidden aria-hidden />
       <div className="ba-wrap">
@@ -116,7 +152,7 @@ export default function PhotoStudio() {
               <strong>{b.name}</strong><small>{b.status}</small>
             </button>
             <button className="mini-btn" aria-label={`Remove ${b.name}`}
-              onClick={() => s.set({ batch: s.batch.filter((x) => x.id !== b.id) })}>✕</button>
+              onClick={() => removePhoto(b.id)}>✕</button>
           </li>
         ))}
       </ul>
