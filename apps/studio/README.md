@@ -1,18 +1,23 @@
 # @10xeditor/studio
 
 The local web UI for **10xeditor** — an open-source, local-first AI media
-studio for **video, photo, colour and music**, in the spirit of Cardboard AI
-but yours: it runs on your machine, your media never leaves it, and **no API
+studio for **video, photo, colour and music**: an agent-first editor that is
+yours — it runs on your machine, your media never leaves it, and **no API
 key is required**.
 
 ## AI brain — your choice
 
 Pick in the top bar:
 
-1. **Coding tool** (default) — drive the agent through a CLI you already have
-   (Claude Code / Codex / Cursor …).
-2. **API key** — optional, bring your own (OpenAI / Anthropic / Gemini).
-3. **Local model** — Ollama / LM Studio, fully offline and private.
+1. **Coding tool** (default) — a coding-agent CLI you already have installed.
+2. **API key** — optional, bring your own key for a hosted model provider.
+3. **Local model** — a model server running on this machine, fully offline
+   and private.
+
+> **Not connected yet:** picking a brain currently only records the selection
+> (and shows daemon detection status when available). The agent panel runs a
+> hard-coded demo planner; no provider is called until the daemon's
+> plan/approve endpoints are wired into the studio.
 
 Detection status comes from the optional local daemon at
 `http://127.0.0.1:4317` (`GET /health`, `GET /providers`). If the daemon is
@@ -31,7 +36,9 @@ labelled mock provider statuses — nothing blocks, nothing phones home.
   click-to-select, **draggable playhead** (drag ruler/lanes), zoom
 - Agent chat with the core loop: **prompt → plan → diff → approve/reject**
   (mock planner until the daemon streams real plans)
-- Packs gallery: recipe / grade / title / music packs, apply in place
+- Packs gallery: recipe / grade / title / music packs — **demo only for now**:
+  applying a pack records an applied state and shows a toast; it does not yet
+  change the project's recipe, grade, titles or music
 - Inspector: selected-clip metadata + exposure/contrast/saturation/
   temperature/vignette sliders wired live to the preview, scopes strip
 - Command palette: **Cmd/Ctrl+K** (studios, transport, captions, packs, export)
