@@ -1,7 +1,7 @@
 # Music theory & remixing in 10xeditor
 
 <!-- dex-doc-header -->
-<p><img src="../assets/dex-animated-music.svg" alt="Dex DJing with headphones" width="72" /></p>
+<p><img src="../assets/dex-animated-music.svg" width="48" height="48" style="max-width:100%;height:auto" alt="Dex DJing with headphones" /></p>
 
 > **Purpose:** Modes, groove, harmony and remix compatibility: how the music studio composes like a human.
 >
@@ -163,6 +163,6 @@ the code implements):
 ---
 
 <!-- dex-doc-footer -->
-<p><img src="../assets/dex-animated-celebrate.svg" alt="Dex celebrating" width="48" /></p>
+<p><img src="../assets/dex-animated-celebrate.svg" width="48" height="48" style="max-width:100%;height:auto" alt="Dex celebrating" /></p>
 
 10xeditor is open source under [Apache-2.0](../LICENSE) — preserve copyright/licence notices and any `NOTICE` file contents on redistribution; third-party media and components keep their own terms ([licensing](licensing.md)). Contributions welcome: [CONTRIBUTING](../CONTRIBUTING.md) · [Docs index](README.md) · [Project README](../README.md). Your agent does the edit — you approve every diff.

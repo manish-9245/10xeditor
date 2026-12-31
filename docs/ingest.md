@@ -1,7 +1,7 @@
 # Reference & media ingest
 
 <!-- dex-doc-header -->
-<p><img src="../assets/dex-animated-photo.svg" alt="Dex taking a photo" width="72" /></p>
+<p><img src="../assets/dex-animated-photo.svg" width="48" height="49" style="max-width:100%;height:auto" alt="Dex taking a photo" /></p>
 
 > **Purpose:** Reference and media ingest: links, downloads, clone-a-reel analysis and grade-from-reference, with rights gates.
 >
@@ -86,6 +86,6 @@ POST /ingest/link             {url, rights, kind?}
 ---
 
 <!-- dex-doc-footer -->
-<p><img src="../assets/dex-animated-celebrate.svg" alt="Dex celebrating" width="48" /></p>
+<p><img src="../assets/dex-animated-celebrate.svg" width="48" height="48" style="max-width:100%;height:auto" alt="Dex celebrating" /></p>
 
 10xeditor is open source under [Apache-2.0](../LICENSE) — preserve copyright/licence notices and any `NOTICE` file contents on redistribution; third-party media and components keep their own terms ([licensing](licensing.md)). Contributions welcome: [CONTRIBUTING](../CONTRIBUTING.md) · [Docs index](README.md) · [Project README](../README.md). Your agent does the edit — you approve every diff.
