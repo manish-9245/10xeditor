@@ -41,7 +41,7 @@ export default function TopBar() {
           </button>
           {pickerOpen && (
             <div className="provider-menu" role="listbox" aria-label="Choose AI provider">
-              <p>Pick your brain — <b>no API key required</b>.{daemonOnline ? '' : ' Statuses below are demo data until the daemon is running.'} Selection only for now — the planner is a demo until provider calls land.</p>
+              <p>Pick your brain — <b>no API key required</b>.{daemonOnline ? '' : ' Statuses below are demo data until the daemon is running.'} The Director invokes your chosen brain through the local daemon; offline falls back to the labelled demo planner.</p>
               {providers.map((p) => (
                 <button
                   key={p.id} role="option" aria-selected={provider === p.id}
