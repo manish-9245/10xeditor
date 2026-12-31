@@ -286,3 +286,227 @@ input{font:inherit} ::selection{background:rgba(236,72,153,.45)}
   .dex-notes,.dex-frames,.dex-confetti,.dex-playhead{display:none}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ==========================================================================
+   Liquid Glass layer (Apple iOS 26 / macOS Tahoe principles, web-approximated)
+   Glass is the CONTROL layer only: floating bars, switcher, side panels,
+   transport, palette, packs. Preview + timeline + scopes stay matte neutral
+   (Resolve rule) — no glass/gradient/aurora behind footage or grading.
+   Hierarchy: footage brightest, Dex second, chrome third.
+   Perf budget: backdrop-filter only on chrome surfaces listed below; never
+   animated; transform/opacity for motion; solid fallbacks for reduced
+   transparency / no backdrop-filter support. See docs/design-system.md.
+   ========================================================================== */
+:root{
+  /* material tokens — regular glass (default, legible) */
+  --glass-regular:rgba(20,20,38,.58);
+  --glass-regular-strong:rgba(18,18,34,.74);
+  --glass-clear:rgba(255,255,255,.08);          /* over media, bold glyphs only */
+  --glass-tint:rgba(139,92,246,.16);
+  --glass-blur:20px; --glass-saturate:1.65; --glass-brightness:1.06;
+  --glass-filter:blur(var(--glass-blur)) saturate(var(--glass-saturate)) brightness(var(--glass-brightness));
+  --glass-filter-soft:blur(14px) saturate(1.5) brightness(1.04);
+  /* specular edge: bright top rim, faint bottom bounce, hairline all round */
+  --glass-edge:rgba(255,255,255,.28);
+  --glass-specular:inset 0 1px 0 rgba(255,255,255,.38),inset 0 -1px 0 rgba(255,255,255,.07),
+    inset 1px 0 0 rgba(255,255,255,.10),inset -1px 0 0 rgba(255,255,255,.10);
+  --glass-shadow:0 18px 44px rgba(0,0,0,.46),0 3px 10px rgba(0,0,0,.34);
+  --glass-sheen:linear-gradient(135deg,rgba(255,255,255,.16),rgba(255,255,255,.03) 38%,transparent 62%);
+  --glass-sheen-violet:linear-gradient(135deg,rgba(196,181,253,.20),rgba(212,255,58,.05) 55%,transparent 78%);
+  /* concentric radii: outer = inner + padding, stepping down like hardware */
+  --r-window:28px; --r-panel:22px; --r-inner:16px; --r-control:12px; --r-pill:999px;
+  /* spring motion (spatial) + calm fades (state) */
+  --ease-spring:cubic-bezier(.34,1.45,.64,1);
+  --ease-out:cubic-bezier(.22,1,.36,1);
+  --dur-press:110ms; --dur-state:170ms; --dur-panel:260ms;
+  /* matte neutral grading surround — deliberately NOT glass */
+  --matte:#101016; --matte-2:#14141c; --matte-line:rgba(255,255,255,.08);
+  --radius:var(--r-panel);
+  font-family:Geist,Inter,ui-sans-system,system-ui,-apple-system,"Segoe UI",sans-serif;
+  letter-spacing:-.011em;
+}
+html{scroll-padding-top:104px}
+body{background:
+  radial-gradient(1100px 620px at 12% -8%,rgba(124,58,237,.20),transparent 62%),
+  radial-gradient(900px 560px at 88% -4%,rgba(34,211,238,.10),transparent 60%),
+  radial-gradient(760px 520px at 55% 108%,rgba(236,72,153,.10),transparent 62%),
+  var(--bg)}
+/* aurora lives in chrome atmosphere only; it is behind glass, never footage */
+.aurora{opacity:.5}
+
+/* shared glass recipe */
+.topbar,.mode-tabs,.provider-btn,.provider-menu,.chat-card,.side-card,.packs-card,
+.palette,.toast,.statusbar,.transport,.preview-dex,.stage-play,.pack,.ghost-btn{
+  -webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter);
+  border:1px solid var(--glass-edge);
+  box-shadow:var(--glass-specular),var(--glass-shadow);
+}
+/* ---- floating glass top bar: content scrolls under, edge-faded ---- */
+.topbar{
+  top:12px;margin:12px 14px 2px;padding:10px 14px;border-radius:var(--r-window);
+  background:var(--glass-sheen),var(--glass-regular);
+}
+.topbar::after{content:"";position:absolute;left:24px;right:24px;bottom:-13px;height:12px;pointer-events:none;
+  background:linear-gradient(180deg,rgba(8,8,15,.42),transparent)}
+.brand strong{letter-spacing:-.03em}
+.brand small{color:#c9c6e4} /* vibrant label: brighter than muted, AA on glass */
+/* ---- glass studio switcher pill (concentric: pill > pill buttons) ---- */
+.mode-tabs{padding:4px;border-radius:var(--r-pill);background:var(--glass-sheen),rgba(255,255,255,.06);
+  -webkit-backdrop-filter:var(--glass-filter-soft);backdrop-filter:var(--glass-filter-soft)}
+.mode-tabs button{border-radius:var(--r-pill);color:#cfccE8;
+  transition:transform var(--dur-press) var(--ease-spring),background var(--dur-state) var(--ease-out),color var(--dur-state) var(--ease-out)}
+.mode-tabs button:hover{color:#fff;background:rgba(255,255,255,.09)}
+.mode-tabs button:active{transform:scale(.95)}
+.mode-tabs button.active{color:#fff;
+  background:linear-gradient(120deg,rgba(139,92,246,.88),rgba(236,72,153,.82));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(0,0,0,.18),0 8px 22px rgba(139,92,246,.42)}
+/* ---- glass buttons / pills: press = scale + brighten (interactive glass) ---- */
+.provider-btn,.ghost-btn{border-radius:var(--r-inner);background:var(--glass-sheen),rgba(255,255,255,.07);
+  transition:transform var(--dur-press) var(--ease-spring),background var(--dur-state) var(--ease-out)}
+.provider-btn:hover,.ghost-btn:hover{background:var(--glass-sheen),rgba(255,255,255,.13);color:#fff}
+.provider-btn:active,.ghost-btn:active,.export-btn:active,.chat-input button:active,
+.approve:active,.suggestions button:active,.pack button:active{transform:scale(.96)}
+.export-btn{border-radius:var(--r-inner);border:1px solid rgba(255,255,255,.35);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(0,0,0,.2),0 10px 26px rgba(236,72,153,.42);
+  transition:transform var(--dur-press) var(--ease-spring),filter var(--dur-state) var(--ease-out)}
+.provider-menu{border-radius:var(--r-panel);background:var(--glass-sheen-violet),var(--glass-regular-strong);
+  animation:glass-pop var(--dur-panel) var(--ease-spring) both;transform-origin:top right}
+@keyframes glass-pop{from{opacity:0;transform:translateY(-6px) scale(.97)}}
+.provider-menu>button{border-radius:var(--r-inner);transition:background var(--dur-state) var(--ease-out)}
+.provider-menu>button.selected{background:linear-gradient(120deg,rgba(139,92,246,.34),rgba(236,72,153,.24));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28)}
+.daemon{padding:7px 12px;border-radius:var(--r-pill);background:rgba(255,255,255,.06);
+  border:1px solid rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.2);color:#d6d3ef}
+
+/* ---- glass side panels / agent chat / packs (control + identity layer) ---- */
+.chat-card,.side-card,.packs-card{border-radius:var(--r-panel);
+  background:var(--glass-sheen),var(--glass-regular)}
+.msg{border-radius:var(--r-inner);background:rgba(255,255,255,.07);
+  border:1px solid rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.16)}
+.msg.user{background:linear-gradient(135deg,rgba(139,92,246,.72),rgba(236,72,153,.6));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 8px 20px rgba(139,92,246,.32)}
+.suggestions button{border-radius:var(--r-pill);background:rgba(255,255,255,.07);
+  border:1px solid rgba(255,255,255,.16);box-shadow:inset 0 1px 0 rgba(255,255,255,.22);
+  transition:transform var(--dur-press) var(--ease-spring),background var(--dur-state) var(--ease-out)}
+.suggestions button:hover{background:rgba(139,92,246,.34)}
+.chat-input input{border-radius:var(--r-inner);background:rgba(0,0,0,.34);
+  border:1px solid rgba(255,255,255,.16);box-shadow:inset 0 1px 3px rgba(0,0,0,.4),inset 0 -1px 0 rgba(255,255,255,.08)}
+.chat-input button{border-radius:var(--r-inner);border:1px solid rgba(255,255,255,.32);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 8px 20px rgba(236,72,153,.36);
+  transition:transform var(--dur-press) var(--ease-spring),filter var(--dur-state) var(--ease-out)}
+.approve,.reject{border-radius:var(--r-control)}
+.approve{box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 8px 20px rgba(52,211,153,.3);
+  transition:transform var(--dur-press) var(--ease-spring),filter var(--dur-state) var(--ease-out)}
+.clip-meta,.scopes{border-radius:var(--r-inner)}
+.scopes{background:#0a0a10;border:1px solid var(--matte-line)} /* scopes: matte, no glass */
+.pack{border-radius:var(--r-inner);background:var(--glass-sheen),rgba(255,255,255,.055);
+  border:1px solid rgba(255,255,255,.14);
+  transition:transform var(--dur-panel) var(--ease-spring),border-color var(--dur-state) var(--ease-out),background var(--dur-state) var(--ease-out)}
+.pack:hover{transform:translateY(-4px) scale(1.012);border-color:rgba(255,255,255,.34)}
+.pack-art{border-radius:calc(var(--r-inner) - 4px);box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.pack button{border-radius:var(--r-control);border:1px solid rgba(255,255,255,.22);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.3);
+  transition:transform var(--dur-press) var(--ease-spring),background var(--dur-state) var(--ease-out)}
+
+/* ---- preview + timeline: MATTE NEUTRAL, explicitly not glass ---- */
+.preview-card,.timeline-card{border-radius:var(--r-panel);background:var(--matte);
+  border:1px solid var(--matte-line);box-shadow:0 18px 44px rgba(0,0,0,.5);
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+.stage{border-radius:var(--r-inner);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
+.preview-tools button{border-radius:var(--r-pill);background:rgba(255,255,255,.05);
+  border:1px solid rgba(255,255,255,.14);transition:transform var(--dur-press) var(--ease-spring),background var(--dur-state) var(--ease-out)}
+.preview-tools button:active{transform:scale(.94)}
+.caption{bottom:84px} /* clear of floating transport */
+.preview-dex{bottom:84px;border-radius:var(--r-pill);
+  background:linear-gradient(120deg,rgba(10,10,22,.55),rgba(124,58,237,.35));
+  border:1px solid rgba(212,255,58,.4)}
+.stage-play{top:14px;bottom:auto;background:var(--glass-clear);
+  transition:transform var(--dur-press) var(--ease-spring),background var(--dur-state) var(--ease-out)}
+.stage-play:hover{background:linear-gradient(120deg,rgba(139,92,246,.75),rgba(236,72,153,.7))}
+.stage-play:active{transform:scale(.92)}
+/* floating glass transport over the preview (clear glass + dimming for AA) */
+.transport{
+  position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:5;
+  width:min(680px,calc(100% - 28px));margin:0;padding:8px 14px;border-radius:var(--r-pill);
+  background:linear-gradient(180deg,rgba(12,12,24,.52),rgba(12,12,24,.62));
+  color:#e6e3ff;font-variant-numeric:tabular-nums;
+}
+.transport button{flex:none;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35);
+  transition:transform var(--dur-press) var(--ease-spring),background var(--dur-state) var(--ease-out)}
+.transport button:hover{background:rgba(255,255,255,.2)}
+.transport button:active{transform:scale(.92)}
+.transport button.play{background:linear-gradient(120deg,#d4ff3a,#34d399);color:#0a1405;border-color:rgba(255,255,255,.5);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 8px 22px rgba(212,255,58,.35)}
+.transport .badge.ghost{color:#d6d3ef;border-color:rgba(255,255,255,.2)}
+/* timeline stays data-calm: no glass, no decorative motion, lime playhead */
+.playhead{background:var(--dex-lime,#d4ff3a);box-shadow:0 0 12px rgba(212,255,58,.75)}
+.playhead-handle{background:var(--dex-lime,#d4ff3a)}
+.clip{border-radius:8px}
+
+/* ---- glass command palette / toast / status bar ---- */
+.palette-backdrop{background:rgba(4,4,10,.5);-webkit-backdrop-filter:blur(10px) saturate(1.4);backdrop-filter:blur(10px) saturate(1.4)}
+.palette{border-radius:var(--r-window);background:var(--glass-sheen-violet),var(--glass-regular-strong);
+  animation:glass-pop var(--dur-panel) var(--ease-spring) both;transform-origin:top center}
+.palette li button{border-radius:var(--r-inner);transition:background var(--dur-state) var(--ease-out)}
+.palette li button.active{background:linear-gradient(120deg,rgba(139,92,246,.55),rgba(236,72,153,.42));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.toast{border-radius:var(--r-pill);background:var(--glass-sheen),var(--glass-regular-strong)}
+.statusbar{position:sticky;bottom:12px;margin:2px 14px 12px;border-radius:var(--r-pill);
+  background:var(--glass-sheen),var(--glass-regular);color:#cfcce8}
+.badge{border-radius:var(--r-pill);box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
+.badge.ghost{color:#d6d3ef;border-color:rgba(255,255,255,.18);background:rgba(255,255,255,.06)}
+:focus-visible{outline:2px solid var(--dex-lime,#d4ff3a);outline-offset:2px}
+
+/* ---- light appearance: same material, adaptive tint ---- */
+@media (prefers-color-scheme:light){
+  :root{--bg:#f4f2fb;--text:#17142b;--muted:#4c4870;--line:rgba(80,60,180,.18);
+    --glass-regular:rgba(255,255,255,.55);--glass-regular-strong:rgba(255,255,255,.72);
+    --glass-edge:rgba(255,255,255,.75);
+    --glass-specular:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(90,70,180,.12),
+      inset 1px 0 0 rgba(255,255,255,.6),inset -1px 0 0 rgba(255,255,255,.6);
+    --glass-shadow:0 18px 44px rgba(70,50,160,.18),0 3px 10px rgba(70,50,160,.12);
+    --matte:#17171f;--matte-line:rgba(255,255,255,.1)}
+  body{background:radial-gradient(1100px 620px at 12% -8%,rgba(167,139,250,.35),transparent 62%),
+    radial-gradient(900px 560px at 88% -4%,rgba(34,211,238,.22),transparent 60%),var(--bg)}
+  .brand small,.daemon,.statusbar,.mode-tabs button{color:#3d3866}
+  .mode-tabs button:hover{color:#17142b;background:rgba(255,255,255,.55)}
+  .provider-btn,.ghost-btn,.suggestions button,.pack{background:var(--glass-sheen),rgba(255,255,255,.5)}
+  .provider-btn:hover,.ghost-btn:hover{color:#17142b;background:rgba(255,255,255,.75)}
+  .msg{background:rgba(255,255,255,.55);border-color:rgba(90,70,180,.16)}
+  .msg.user{color:#fff}
+  .chat-input input{background:rgba(255,255,255,.7);color:#17142b;border-color:rgba(90,70,180,.25)}
+  .pack p,.muted,.chat-note,.timeline-hint{color:#4c4870}
+  /* preview/timeline remain dark matte islands in light mode (grading truth) */
+  .preview-card,.timeline-card{color:#f4f2ff}
+  .preview-card .muted,.timeline-card .muted,.timeline-head label,.track-label,.ruler span{color:#a5a3c0}
+}
+/* ---- accessibility + perf fallbacks ---- */
+@media (prefers-reduced-transparency:reduce){
+  .topbar,.mode-tabs,.provider-btn,.provider-menu,.chat-card,.side-card,.packs-card,
+  .palette,.toast,.statusbar,.transport,.preview-dex,.stage-play,.pack,.ghost-btn,.palette-backdrop{
+    -webkit-backdrop-filter:none;backdrop-filter:none;background:#17172a}
+  @media (prefers-color-scheme:light){
+    .topbar,.mode-tabs,.provider-btn,.provider-menu,.chat-card,.side-card,.packs-card,
+    .palette,.toast,.statusbar,.pack,.ghost-btn{background:#fff}
+  }
+}
+@media (prefers-contrast:more){
+  :root{--glass-regular:rgba(14,14,28,.9);--glass-regular-strong:rgba(12,12,24,.96);
+    --glass-edge:rgba(255,255,255,.55);--muted:#d6d3ef}
+}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .topbar,.mode-tabs,.provider-btn,.provider-menu,.chat-card,.side-card,.packs-card,
+  .palette,.toast,.statusbar,.transport,.preview-dex,.stage-play,.pack,.ghost-btn{background:#1b1b30}
+}
+@media (prefers-reduced-motion:reduce){
+  .provider-menu,.palette{animation:none}
+  .mode-tabs button:active,.provider-btn:active,.ghost-btn:active,.export-btn:active,
+  .transport button:active,.stage-play:active,.pack:hover{transform:none}
+}
+@media (max-width:680px){
+  .topbar{margin:8px 8px 2px;border-radius:var(--r-panel)}
+  .statusbar{margin:2px 8px 8px}
+  .transport .badge{display:none}
+  .caption{bottom:78px}
+}
