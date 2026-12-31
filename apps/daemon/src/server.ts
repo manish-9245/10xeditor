@@ -9,22 +9,13 @@ import {
 } from "../../../packages/providers/src/index.ts";
 import { builtinPacks, type Pack } from "../../../packages/packs/src/index.ts";
 import { MemoryStore, type ProjectStore } from "./store.ts";
+import { createEngineContext, handleEngineRoute } from "./engine-routes.ts";
+import { Director, type DirectorPlan } from "../../../packages/director/src/index.ts";
+import { handleIngestRoute } from "./ingest-routes.ts";
+import { MAX_BODY_BYTES, isLocalOrigin, readJsonObject, readJsonValue, sendJson } from "./http.ts";
 
 export const DAEMON_VERSION = "0.1.0";
-const MAX_BODY_BYTES = 1_000_000;
 const CAPABILITIES = new Set(["director", "vision", "asr", "tts", "music", "image"]);
-const JOB_KINDS = new Set(["render", "preview", "qc", "analyse"]);
-
-export interface Job {
-  id: string;
-  kind: string;
-  projectId?: string;
-  status: "queued" | "running" | "done" | "failed";
-  progress: number;
-  createdAt: string;
-  result?: Record<string, unknown>;
-  error?: string;
-}
 
 export interface DaemonOptions {
   store?: ProjectStore;
@@ -34,27 +25,29 @@ export interface DaemonOptions {
   listProviders?: () => Promise<Provider[]>;
   /** Injectable for tests; defaults to the builtin example packs. */
   listPacks?: () => Promise<Pack[]>;
-  /** Job progress tick. The renderer is a stub; see README. */
+  /** Delay for stub qc/analyse/preview job executors. See engine-routes. */
   jobTickMs?: number;
-}
-
-function isLocalOrigin(origin: string | undefined): origin is string {
-  if (!origin) return false;
-  try {
-    const url = new URL(origin);
-    return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
-  } catch {
-    return false;
-  }
+  /** Directory for persisted engine jobs. Defaults to TENX_JOBS_DIR / tmp. */
+  jobsDir?: string;
+  /** When set, engine input/output paths must resolve under one root. */
+  allowedRoots?: string[];
 }
 
 export function createDaemon(opts: DaemonOptions = {}): Server {
   const store = opts.store ?? new MemoryStore();
   const token = opts.token;
-  const jobTickMs = opts.jobTickMs ?? 400;
   const startedAt = Date.now();
-  const jobs = new Map<string, Job>();
-  let jobCounter = 0;
+  // One job manager for every job path (POST /render, POST /jobs, GET
+  // /jobs, cancel/resume): there is no separate legacy stub job store.
+  const engineCtx = createEngineContext({
+    getProject: (id: string) => store.get(id),
+    jobsDir: opts.jobsDir,
+    allowedRoots: opts.allowedRoots,
+    maxBodyBytes: MAX_BODY_BYTES,
+    stubJobDelayMs: opts.jobTickMs,
+  });
+  const director = new Director();
+  const plans = new Map<string, DirectorPlan>();
   let providerCache: { at: number; providers: Provider[] } | null = null;
 
   async function getProviders(refresh: boolean): Promise<Provider[]> {
@@ -66,43 +59,19 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
     return providers;
   }
 
+  // All responses go through the shared helper (CORS + security headers).
   function send(req: IncomingMessage, res: ServerResponse, status: number, body: unknown): void {
-    const origin = req.headers.origin;
-    const headers: Record<string, string> = {
-      "content-type": "application/json; charset=utf-8",
-      "x-content-type-options": "nosniff",
-      "x-frame-options": "DENY",
-      "referrer-policy": "no-referrer",
-      "cache-control": "no-store",
-      "content-security-policy": "default-src 'none'",
-    };
-    if (isLocalOrigin(origin)) {
-      headers["access-control-allow-origin"] = origin;
-      headers["vary"] = "Origin";
-    }
-    res.writeHead(status, headers);
-    res.end(JSON.stringify(body));
+    sendJson(req, res, status, body);
   }
 
   function fail(req: IncomingMessage, res: ServerResponse, status: number, code: string, message: string): void {
     send(req, res, status, { error: { code, message } });
   }
 
-  async function readJson(req: IncomingMessage): Promise<unknown> {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of req) {
-      size += (chunk as Buffer).length;
-      if (size > MAX_BODY_BYTES) throw new OpError("body_too_large", `request body exceeds ${MAX_BODY_BYTES} bytes`);
-      chunks.push(chunk as Buffer);
-    }
-    const text = Buffer.concat(chunks).toString("utf8");
-    if (!text) return {};
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new OpError("invalid_json", "request body is not valid JSON");
-    }
+  const bodyError = (code: string, message: string): OpError => new OpError(code, message);
+  /** Object bodies only: `null`/array/scalar JSON is a 400, never a 500. */
+  function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+    return readJsonObject(req, MAX_BODY_BYTES, bodyError);
   }
 
   function projectSummary(project: Project): Record<string, unknown> {
@@ -112,36 +81,9 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
       createdAt: project.createdAt,
       updatedAt: project.updatedAt,
       durationMs: timelineDurationMs(project),
-      assets: project.assets.length,
-      ops: project.opLog.length,
+      assets: project.assets?.length ?? 0,
+      ops: project.opLog?.length ?? 0,
     };
-  }
-
-  function startJob(kind: string, projectId: string | undefined): Job {
-    jobCounter += 1;
-    const job: Job = {
-      id: `job_${Date.now().toString(36)}${jobCounter}`,
-      kind,
-      projectId,
-      status: "queued",
-      progress: 0,
-      createdAt: new Date().toISOString(),
-    };
-    jobs.set(job.id, job);
-    const timer = setInterval(() => {
-      if (job.status === "queued") job.status = "running";
-      job.progress = Math.min(100, job.progress + 25);
-      if (job.progress >= 100) {
-        job.status = "done";
-        job.result = {
-          stub: true,
-          note: "Job lifecycle is real; no renderer is wired yet. FFmpeg-backed render/preview/qc/analyse is the next major PR.",
-        };
-        clearInterval(timer);
-      }
-    }, jobTickMs);
-    timer.unref();
-    return job;
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -192,7 +134,11 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
             "GET /health", "GET /providers?capability=director&refresh=1",
             "GET /projects", "POST /projects", "GET /projects/:id",
             "POST /projects/:id/ops", "POST /projects/:id/undo",
-            "GET /packs", "POST /jobs", "GET /jobs/:id",
+            "GET /packs", "POST /render", "POST /jobs", "GET /jobs", "GET /jobs/:id",
+            "POST /jobs/:id/cancel", "POST /jobs/:id/resume", "POST /probe", "POST /qc", "POST /variants",
+            "POST /director/plan", "POST /director/approve", "POST /director/qc",
+            "GET /ingest/status", "POST /ingest/url", "POST /ingest/youtube", "POST /ingest/metadata",
+            "POST /ingest/reference", "POST /ingest/grade-reference", "POST /ingest/extract-audio", "POST /ingest/link",
           ],
         });
         return;
@@ -222,8 +168,22 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
       }
 
       if (method === "POST" && path === "/projects") {
-        const body = (await readJson(req)) as Record<string, unknown>;
+        const body = await readJson(req);
         const name = typeof body.name === "string" && body.name ? body.name : "Untitled project";
+        // Validate dimensions/fps before storing: persisting an invalid
+        // timeline would make every later mutation fail validation.
+        for (const field of ["width", "height"] as const) {
+          if (body[field] !== undefined
+            && (typeof body[field] !== "number" || !Number.isFinite(body[field]) || (body[field] as number) <= 0)) {
+            fail(req, res, 400, "invalid_project", `${field} must be a positive number`);
+            return;
+          }
+        }
+        if (body.fps !== undefined
+          && (typeof body.fps !== "number" || !Number.isFinite(body.fps) || body.fps < 1 || body.fps > 240)) {
+          fail(req, res, 400, "invalid_project", "fps must be between 1 and 240");
+          return;
+        }
         const project = createProject(name, {
           width: typeof body.width === "number" ? body.width : undefined,
           height: typeof body.height === "number" ? body.height : undefined,
@@ -246,11 +206,12 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
       if (method === "POST" && opsMatch) {
         const project = store.get(decodeURIComponent(opsMatch[1]));
         if (!project) { fail(req, res, 404, "project_not_found", `no project "${opsMatch[1]}"`); return; }
-        const body = await readJson(req);
-        const ops = (Array.isArray(body) ? body : (body as { ops?: unknown }).ops) as Op[];
-        const actor = !Array.isArray(body) && typeof (body as { actor?: unknown }).actor === "string"
-          ? (body as { actor: string }).actor
-          : "studio";
+        const body = await readJsonValue(req, MAX_BODY_BYTES, bodyError);
+        const bodyObj = body && typeof body === "object" && !Array.isArray(body)
+          ? body as Record<string, unknown>
+          : null;
+        const ops = (Array.isArray(body) ? body : bodyObj?.ops) as Op[];
+        const actor = typeof bodyObj?.actor === "string" ? bodyObj.actor : "studio";
         if (!Array.isArray(ops) || ops.length === 0) {
           fail(req, res, 400, "invalid_ops", 'body must be {"ops": [ ... ]} with at least one op');
           return;
@@ -277,28 +238,24 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
         return;
       }
 
-      if (method === "POST" && path === "/jobs") {
-        const body = (await readJson(req)) as Record<string, unknown>;
-        const kind = typeof body.kind === "string" ? body.kind : "render";
-        if (!JOB_KINDS.has(kind)) {
-          fail(req, res, 400, "invalid_job_kind", `kind must be one of ${[...JOB_KINDS].join(", ")}`);
-          return;
-        }
-        const projectId = typeof body.projectId === "string" ? body.projectId : undefined;
-        if (projectId && !store.get(projectId)) {
-          fail(req, res, 404, "project_not_found", `no project "${projectId}"`);
-          return;
-        }
-        send(req, res, 202, { job: startJob(kind, projectId) });
-        return;
-      }
+      if (await handleIngestRoute(req, res, { getProject: (id) => store.get(id), putProject: (p) => store.put(p) })) return;
+      if (await handleEngineRoute(req, res, engineCtx)) return;
 
-      const jobMatch = path.match(/^\/jobs\/([^/]+)$/);
-      if (method === "GET" && jobMatch) {
-        const job = jobs.get(decodeURIComponent(jobMatch[1]));
-        if (!job) { fail(req, res, 404, "job_not_found", `no job "${jobMatch[1]}"`); return; }
-        send(req, res, 200, { job });
-        return;
+      if (method === "POST" && (path === "/director/plan" || path === "/director/approve" || path === "/director/qc")) {
+        const body = await readJson(req);
+        const project = typeof body.projectId === "string" ? store.get(body.projectId) : undefined;
+        if (!project) { fail(req, res, 404, "project_not_found", "director needs a valid projectId"); return; }
+        if (path === "/director/qc") { send(req, res, 200, { qc: director.qc(project) }); return; }
+        if (path === "/director/plan") {
+          const plan = await director.plan(String(body.prompt ?? ""), project);
+          plans.set(project.id, plan);
+          send(req, res, 200, { plan }); return;
+        }
+        const plan = plans.get(project.id);
+        if (!plan) { fail(req, res, 404, "plan_not_found", "no stored plan; call /director/plan first"); return; }
+        const result = director.approve(plan, project, { acknowledgeFlagged: body.acknowledgeFlagged === true });
+        await store.put(result.project);
+        send(req, res, 200, { project: result.project, qc: result.qc, diff: result.diff }); return;
       }
 
       fail(req, res, 404, "not_found", `no endpoint ${method} ${path}`);

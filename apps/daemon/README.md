@@ -34,7 +34,7 @@ Also runs under Bun: `bun apps/daemon/src/index.ts`.
 | `POST /projects/:id/ops` | `{ ops: [...], actor? }` | `{ project, diff }` — atomic; invalid batch = `400`, project unchanged |
 | `POST /projects/:id/undo` | — | `{ project, undone }` |
 | `GET /packs` | — | Builtin example packs |
-| `POST /jobs` | `{ kind: render\|preview\|qc\|analyse, projectId? }` | `202 { job }` |
+| `POST /jobs` | `{ kind: qc\|analyse\|preview, projectId? }` or `{ kind: render, projectId, outputPath }` | `202 { job }` |
 | `GET /jobs/:id` | — | `{ job }` with status/progress |
 
 Errors are `{ error: { code, message, opIndex? } }`.
@@ -43,11 +43,16 @@ CORS reflects only `localhost` / `127.0.0.1` origins (the studio), and
 every response carries security headers. Request bodies are capped at
 1 MB.
 
-## Honest stub: jobs
+## Engine + Director routes
 
-The job lifecycle (queued → running → done, progress) is real, but no
-renderer is wired yet — a finished job's result says so. FFmpeg-backed
-render/preview/qc/analyse is the next major PR.
+Real ffmpeg rendering is wired: `POST /render` (202 + job, or `wait:true`),
+`GET /jobs`, `GET /jobs/:id`, `POST /jobs/:id/cancel|resume`, `POST /probe`,
+`POST /qc`, `POST /variants`, plus `POST /director/plan|approve|qc`
+(plan → diff → approve → QC, Natural taste preset by default).
+All jobs (render, qc, analyse, preview) live in one job manager: jobs
+created via `POST /jobs` or `POST /render` are all listed by `GET /jobs`
+and managed by the cancel/resume routes. qc/analyse/preview executors are
+honest stubs for now; render is real and requires `outputPath`.
 
 ## Example
 

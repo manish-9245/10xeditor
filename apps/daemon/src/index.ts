@@ -1,9 +1,17 @@
 import { createDaemon } from "./server.ts";
-import { JsonFileStore, MemoryStore } from "./store.ts";
+import { JsonFileStore, MemoryStore, type ProjectStore } from "./store.ts";
+import { parsePort } from "./http.ts";
 
-const port = Number(process.env.PORT ?? 4317);
+let port: number;
+let store: ProjectStore;
 const dataFile = process.env.TENX_DATA_FILE;
-const store = dataFile ? new JsonFileStore(dataFile) : new MemoryStore();
+try {
+  port = parsePort(process.env.PORT);
+  store = dataFile ? new JsonFileStore(dataFile) : new MemoryStore();
+} catch (e) {
+  console.error(`10xeditor daemon: ${e instanceof Error ? e.message : String(e)}`);
+  process.exit(1);
+}
 
 const server = createDaemon({ store, token: process.env.TENX_TOKEN || undefined });
 
