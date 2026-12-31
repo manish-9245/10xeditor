@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-labelledby="title desc">
+  <title id="title">10xeditor — the open-source, local-first AI media studio</title>
+  <desc id="desc">Dex, a lime and violet aperture and play-button mascot wearing headphones and a film-strip scarf, waves beside the 10xeditor wordmark. Tagline: your agent does the edit, you approve every diff.</desc>
+  <defs>
+    <linearGradient id="body-hero" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d4ff3a"/><stop offset=".55" stop-color="#7ee787"/><stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="belly-hero" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffbe6"/><stop offset="1" stop-color="#e9e4ff"/>
+    </linearGradient>
+    <linearGradient id="word-hero" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#d4ff3a"/><stop offset=".55" stop-color="#22d3ee"/><stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+    <linearGradient id="rule-hero" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#d4ff3a"/><stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <radialGradient id="glowL-hero" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#d4ff3a" stop-opacity=".28"/><stop offset="1" stop-color="#d4ff3a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowV-hero" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#7c3aed" stop-opacity=".45"/><stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots-hero" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.6" fill="#8b5cf6" opacity=".22"/>
+    </pattern>
+  </defs>
+  <!-- Self-contained dark canvas: legible on GitHub light and dark themes. No external fonts or images. -->
+  <rect width="1280" height="360" fill="#08080f"/>
+  <rect width="1280" height="360" fill="url(#dots-hero)"/>
+  <ellipse cx="210" cy="170" rx="330" ry="230" fill="url(#glowL-hero)"/>
+  <ellipse cx="1080" cy="40" rx="430" ry="260" fill="url(#glowV-hero)"/>
+  <rect x="1" y="1" width="1278" height="358" fill="none" stroke="rgba(167,139,250,.35)" stroke-width="2"/>
+  <g transform="translate(58,38) scale(2.35)">
+  <g>
+    <path d="M96 92 q18 6 15 -14" fill="none" stroke="#d4ff3a" stroke-width="4" stroke-linecap="round"/>
+    <path d="M103 68 l11 9 -13 4 z" fill="#d4ff3a"/>
+    <path d="M28 52 a34 34 0 0 1 64 0" fill="none" stroke="#2a2150" stroke-width="7" stroke-linecap="round"/>
+    <rect x="17" y="47" width="15" height="25" rx="7.5" fill="#7c3aed" stroke="#241a4d" stroke-width="2"/>
+    <rect x="88" y="47" width="15" height="25" rx="7.5" fill="#7c3aed" stroke="#241a4d" stroke-width="2"/>
+    <circle cx="24.5" cy="59.5" r="4" fill="#d4ff3a"/><circle cx="95.5" cy="59.5" r="4" fill="#d4ff3a"/>
+    <g style="transform-origin:94px 62px">
+      <path d="M94 62 q16 -6 18 -21" fill="none" stroke="#241a4d" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="113" cy="39" r="6.5" fill="#d4ff3a" stroke="#241a4d" stroke-width="2.4"/>
+    </g>
+    <circle cx="60" cy="62" r="38" fill="url(#body-hero)" stroke="#241a4d" stroke-width="3"/>
+    <g stroke="#241a4d" stroke-width="2.4" opacity=".5" fill="none">
+      <path d="M60 24 L74 48 M93 44 L70 56 M93 82 L68 72 M60 100 L46 76 M27 82 L50 68 M27 44 L52 52"/>
+    </g>
+    <ellipse cx="60" cy="77" rx="22" ry="18" fill="url(#belly-hero)" opacity=".94"/>
+    <g style="transform-origin:60px 56px">
+      <circle cx="47" cy="56" r="6.5" fill="#ffffff"/><circle cx="73" cy="56" r="6.5" fill="#ffffff"/>
+      <circle cx="48" cy="57" r="3.4" fill="#1b1438"/><circle cx="74" cy="57" r="3.4" fill="#1b1438"/>
+      <circle cx="49.4" cy="55.4" r="1.2" fill="#ffffff"/><circle cx="75.4" cy="55.4" r="1.2" fill="#ffffff"/>
+    </g>
+    <path d="M54 66 l15 7.5 -15 7.5 z" fill="#241a4d" stroke="#d4ff3a" stroke-width="1.6" stroke-linejoin="round"/>
+    <g style="transform-origin:86px 72px">
+      <circle cx="86" cy="72" r="8.5" fill="#ffffff" stroke="#241a4d" stroke-width="2"/>
+      <path d="M86 63.5 a8.5 8.5 0 0 1 7.4 4.3 L86 72 z" fill="#ec4899"/>
+      <path d="M93.4 67.8 a8.5 8.5 0 0 1 -2.1 9.6 L86 72 z" fill="#f59e0b"/>
+      <path d="M91.3 77.4 a8.5 8.5 0 0 1 -10.6 0 L86 72 z" fill="#22d3ee"/>
+      <path d="M80.7 77.4 a8.5 8.5 0 0 1 -2.1-9.6 L86 72 z" fill="#7c3aed"/>
+    </g>
+    <circle cx="34" cy="72" r="5" fill="#f9a8d4" opacity=".85"/>
+    <path d="M33 93 q27 13 54 0 l-3 11 q-24 10 -48 0 z" fill="#241a4d"/>
+    <g fill="#d4ff3a"><rect x="41" y="97" width="7" height="5" rx="1"/><rect x="53" y="99" width="7" height="5" rx="1"/><rect x="65" y="99" width="7" height="5" rx="1"/><rect x="77" y="97" width="7" height="5" rx="1"/></g>
+  </g></g>
+  <text x="392" y="128" font-family="Geist, Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="88" font-weight="800" letter-spacing="-2"><tspan fill="url(#word-hero)">10x</tspan><tspan fill="#f4f2ff">editor</tspan></text>
+  <rect x="396" y="148" width="180" height="6" rx="3" fill="url(#rule-hero)"/>
+  <text x="396" y="196" font-family="Geist, Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="30" font-weight="600" fill="#e6e3ff">Your agent does the edit. You approve every diff.</text>
+  <text x="396" y="232" font-family="Geist, Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="20" fill="#c9c6e4">Video · Photo · Colour · Music — one local-first, open-source AI studio.</text>
+  <g><rect x="396" y="252" width="168" height="34" rx="17" fill="rgba(255,255,255,0.06)" stroke="#d4ff3a" stroke-opacity=".55"/><circle cx="414" cy="269" r="4" fill="#d4ff3a"/><text x="426" y="274" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" letter-spacing="1.5" fill="#e6e3ff">LOCAL-FIRST</text></g>
+    <g><rect x="578" y="252" width="228" height="34" rx="17" fill="rgba(255,255,255,0.06)" stroke="#22d3ee" stroke-opacity=".55"/><circle cx="596" cy="269" r="4" fill="#22d3ee"/><text x="608" y="274" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" letter-spacing="1.5" fill="#e6e3ff">NO API KEY REQUIRED</text></g>
+    <g><rect x="820" y="252" width="152" height="34" rx="17" fill="rgba(255,255,255,0.06)" stroke="#8b5cf6" stroke-opacity=".55"/><circle cx="838" cy="269" r="4" fill="#8b5cf6"/><text x="850" y="274" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" letter-spacing="1.5" fill="#e6e3ff">APACHE-2.0</text></g>
+  <g opacity=".9"><rect x="392" y="302" width="820" height="46" rx="10" fill="#101016" stroke="rgba(167,139,250,.28)"/>
+    <path d="M392 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M424 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M456 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M488 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M520 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M552 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M584 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M616 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M648 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M680 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M712 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M744 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M776 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M808 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M840 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M872 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M904 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M936 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M968 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M1000 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M1032 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M1064 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M1096 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M1128 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M1160 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <path d="M1192 308 v6" stroke="#a5a3c0" stroke-width="1.4" opacity=".5"/>
+    <rect x="402" y="320" width="150" height="18" rx="5" fill="#7c3aed" opacity=".78"/>
+    <rect x="560" y="320" width="110" height="18" rx="5" fill="#ec4899" opacity=".78"/>
+    <rect x="678" y="320" width="180" height="18" rx="5" fill="#22d3ee" opacity=".78"/>
+    <rect x="866" y="320" width="120" height="18" rx="5" fill="#f59e0b" opacity=".78"/>
+    <path d="M900 298 v54" stroke="#d4ff3a" stroke-width="3" stroke-linecap="round"/><path d="M893 292 h14 l-7 9 z" fill="#d4ff3a"/></g>
+</svg>

@@ -117,7 +117,8 @@ input{font:inherit} ::selection{background:rgba(236,72,153,.45)}
 .track-label span{width:24px;height:24px;flex:none;display:grid;place-items:center;border-radius:7px;font-size:11px;
   background:rgba(139,92,246,.22);color:#c4b5fd}
 .lanes-scroll{flex:1;overflow-x:auto;overflow-y:hidden}
-.lanes{position:relative;min-width:100%;cursor:ew-resize;touch-action:none}
+/* width follows zoom (incl. <100%); pan-x/pan-y keeps native touch scrolling of zoomed lanes (pointercancel ends scrub) */
+.lanes{position:relative;cursor:ew-resize;touch-action:pan-x pan-y}
 .ruler{position:relative;height:24px;border-bottom:1px solid rgba(255,255,255,.07)}
 .ruler span{position:absolute;top:4px;transform:translateX(3px);font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .ruler span::before{content:"";position:absolute;left:-3px;top:13px;width:1px;height:7px;background:rgba(255,255,255,.3)}
@@ -157,8 +158,8 @@ input{font:inherit} ::selection{background:rgba(236,72,153,.45)}
 .state-pill.approved{color:var(--green);background:rgba(52,211,153,.15)}
 .state-pill.rejected{color:#fb7185;background:rgba(244,63,94,.15)}
 .thinking{display:flex;gap:5px;align-items:center;color:var(--muted)}
-.thinking span{width:7px;height:7px;border-radius:99px;background:var(--pink);animation:pulse 1s infinite}
-.thinking span:nth-child(2){animation-delay:.15s}.thinking span:nth-child(3){animation-delay:.3s}
+.thinking .thinking-dot{width:7px;height:7px;flex:none;border-radius:99px;background:var(--pink);animation:pulse 1s infinite}
+.thinking .thinking-dot:nth-child(3){animation-delay:.15s}.thinking .thinking-dot:nth-child(4){animation-delay:.3s}
 .suggestions{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0 10px}
 .suggestions button{font-size:12px;padding:7px 11px;border-radius:99px;border:1px solid var(--line);color:#d8d3ff;background:rgba(139,92,246,.1)}
 .suggestions button:hover{background:rgba(139,92,246,.28)}
@@ -203,8 +204,8 @@ input{font:inherit} ::selection{background:rgba(236,72,153,.45)}
   border-radius:18px;box-shadow:var(--shadow);overflow:hidden;animation:rise .18s ease both}
 .palette input{width:100%;padding:17px 19px;font-size:16px;background:none;border:0;border-bottom:1px solid var(--line);color:var(--text);outline:none}
 .palette ul{list-style:none;margin:0;padding:8px;max-height:46vh;overflow-y:auto}
-.palette li button{display:flex;justify-content:space-between;gap:14px;width:100%;text-align:left;padding:11px 13px;border-radius:11px;font-size:14px}
-.palette li button.active{background:linear-gradient(120deg,rgba(139,92,246,.45),rgba(236,72,153,.35))}
+.palette li[role="option"]{display:flex;justify-content:space-between;gap:14px;width:100%;text-align:left;padding:11px 13px;border-radius:11px;font-size:14px;cursor:pointer}
+.palette li[role="option"].active{background:linear-gradient(120deg,rgba(139,92,246,.45),rgba(236,72,153,.35))}
 .palette li small{color:var(--muted)} .palette .empty{padding:16px;color:var(--muted)}
 .palette footer{padding:10px 16px;border-top:1px solid var(--line);color:var(--muted);font-size:11.5px}
 .toast{position:fixed;left:50%;bottom:52px;transform:translateX(-50%);z-index:60;padding:12px 19px;border-radius:99px;
@@ -369,7 +370,7 @@ body{background:
 .export-btn{border-radius:var(--r-inner);border:1px solid rgba(255,255,255,.35);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(0,0,0,.2),0 10px 26px rgba(236,72,153,.42);
   transition:transform var(--dur-press) var(--ease-spring),filter var(--dur-state) var(--ease-out)}
-.provider-menu{border-radius:var(--r-panel);background:linear-gradient(rgba(18,13,38,.94),rgba(18,13,38,.94)),var(--glass-sheen-violet),var(--glass-regular-strong);
+.provider-menu{border-radius:var(--r-panel);background:var(--glass-sheen-violet),var(--glass-regular-strong);
   animation:glass-pop var(--dur-panel) var(--ease-spring) both;transform-origin:top right}
 @keyframes glass-pop{from{opacity:0;transform:translateY(-6px) scale(.97)}}
 .provider-menu>button{border-radius:var(--r-inner);transition:background var(--dur-state) var(--ease-out)}
@@ -448,8 +449,8 @@ body{background:
 .palette-backdrop{background:rgba(4,4,10,.5);-webkit-backdrop-filter:blur(10px) saturate(1.4);backdrop-filter:blur(10px) saturate(1.4)}
 .palette{border-radius:var(--r-window);background:var(--glass-sheen-violet),var(--glass-regular-strong);
   animation:glass-pop var(--dur-panel) var(--ease-spring) both;transform-origin:top center}
-.palette li button{border-radius:var(--r-inner);transition:background var(--dur-state) var(--ease-out)}
-.palette li button.active{background:linear-gradient(120deg,rgba(139,92,246,.55),rgba(236,72,153,.42));
+.palette li[role="option"]{border-radius:var(--r-inner);transition:background var(--dur-state) var(--ease-out)}
+.palette li[role="option"].active{background:linear-gradient(120deg,rgba(139,92,246,.55),rgba(236,72,153,.42));
   box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
 .toast{border-radius:var(--r-pill);background:var(--glass-sheen),var(--glass-regular-strong)}
 .statusbar{position:sticky;bottom:12px;margin:2px 14px 12px;border-radius:var(--r-pill);
@@ -710,109 +711,63 @@ body{background:
   .job-bar span{transition:none}
 }
 
-/* =====================================================================
-   PRO DARK THEME — matte charcoal chrome, hairline borders, white
-   primary actions, Dex lime as the single accent. An editing surface
-   stays dark regardless of OS appearance (the preview is colour truth);
-   saturated gradients live in the footage/captions, never the chrome.
-   ===================================================================== */
-:root{
-  --dex-lime:#d4ff3a;
-  --bg:#0c0c0e;
-  --panel:#151517; --panel2:#1b1b1e;
-  --line:rgba(255,255,255,.08);
-  --text:#f5f5f4; --muted:#a3a3a8;
-  --violet:#a1a1aa; --pink:#d4ff3a;
-  --grad:linear-gradient(120deg,#fafafa,#d4d4d8);
-  --glass-regular:#151517; --glass-regular-strong:#17171a;
-  --glass-edge:rgba(255,255,255,.09);
-  --glass-specular:none;
-  --glass-shadow:0 10px 32px rgba(0,0,0,.45);
-  --glass-sheen:none; --glass-sheen-violet:none;
-  --r-window:16px; --r-panel:14px; --r-inner:10px; --r-control:8px;
-  --matte:#101012; --matte-2:#151517; --matte-line:rgba(255,255,255,.08);
+/* ---- Cubic-review fixes: focus visibility + wrapped-topbar rail ---- */
+.palette input:focus-visible{outline:2px solid var(--dex-lime,#d4ff3a);outline-offset:-2px;border-bottom-color:rgba(212,255,58,.65)}
+/* Between the single-column breakpoint and full width the glass top bar can
+   wrap taller than the rail's 78px sticky offset, so the rail would slide
+   underneath it. Drop stickiness in that range instead of guessing height. */
+@media (max-width:1280px){.right-col{position:static}}
+
+/* Cubic: prefers-reduced-transparency is not Baseline — opaque by default,
+   glass only when the browser confirms no-preference (unsupported browsers
+   stay opaque instead of ignoring an opt-out). */
+:root{--glass-regular:#141426;--glass-regular-strong:#121222;--glass-filter:none;--glass-filter-soft:none}
+@media (prefers-color-scheme:light){:root{--glass-regular:#ffffff;--glass-regular-strong:#ffffff}}
+@media (prefers-reduced-transparency:no-preference){
+  :root{--glass-regular:rgba(20,20,38,.58);--glass-regular-strong:rgba(18,18,34,.74);
+    --glass-filter:blur(var(--glass-blur)) saturate(var(--glass-saturate)) brightness(var(--glass-brightness));
+    --glass-filter-soft:blur(14px) saturate(1.5) brightness(1.04)}
+  @media (prefers-color-scheme:light){:root{--glass-regular:rgba(255,255,255,.55);--glass-regular-strong:rgba(255,255,255,.72)}}
 }
-body{background:#0c0c0e}
-.aurora{display:none}
-.topbar,.chat-card,.side-card,.packs-card,.studio-panel,.palette,.toast,.statusbar{
-  -webkit-backdrop-filter:none;backdrop-filter:none;
-  background:#151517;border:1px solid rgba(255,255,255,.08);box-shadow:none;
+
+/* ---- Cubic-review fixes (studio): contrast fallbacks, transport, preview ---- */
+/* Non-16:9 stages crop/reframe the 16:9 canvas instead of distorting it. */
+.stage canvas{object-fit:cover}
+/* Transport is a floating pill inside the (possibly narrow 9:16) stage:
+   shrink the scrubber first, never overflow the stage, keep time legible
+   on the dark pill in both colour schemes. */
+.transport{max-width:calc(100% - 20px)}
+.transport input{flex:1 1 40px;min-width:40px}
+.transport strong,.transport>span{flex:none;white-space:nowrap;color:#f4f2ff}
+@media (max-width:900px){.transport .badge{display:none}}
+@media (max-width:480px){.transport{gap:6px;padding:6px 10px}.transport button{width:32px;height:32px}}
+/* Curve points are keyboard-focusable sliders: visible focus ring. */
+.curves-svg circle:focus{outline:none;stroke:#d4ff3a;stroke-width:3.5}
+/* High contrast must follow the active scheme: light mode gets opaque
+   light panels with dark text, not dark panels under dark text. */
+@media (prefers-contrast:more){
+  :root{--glass-regular:rgba(14,14,28,.94);--glass-regular-strong:rgba(12,12,24,.97);
+    --glass-edge:rgba(255,255,255,.6);--muted:#e2def7;--line:rgba(255,255,255,.35)}
+  @media (prefers-color-scheme:light){
+    :root{--glass-regular:rgba(255,255,255,.96);--glass-regular-strong:#fff;
+      --glass-edge:rgba(40,30,110,.55);--muted:#2e2a52;--text:#100d24;--line:rgba(40,30,110,.4)}
+    .brand small,.daemon,.statusbar,.mode-tabs button,.pack p,.muted,.chat-note{color:#2e2a52}
+    .preview-card,.timeline-card{color:#f4f2ff}
+    .preview-card .muted,.timeline-card .muted{color:#d6d3ef}
+  }
 }
-.topbar{border-bottom:1px solid rgba(255,255,255,.08)}
-.topbar::after{display:none}
-.logo{background:#1f1f23;box-shadow:none;border:1px solid rgba(255,255,255,.1)}
-.brand strong span{background:none;color:var(--dex-lime);-webkit-background-clip:initial;background-clip:initial}
-.brand small{color:#8e8e96}
-.mode-tabs{background:#101012;border:1px solid rgba(255,255,255,.08);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
-.mode-tabs button{color:#a3a3a8}
-.mode-tabs button:hover{color:#f5f5f4;background:rgba(255,255,255,.07)}
-.mode-tabs button.active{color:#111113;background:#fafafa;box-shadow:none}
-.provider-btn,.ghost-btn{background:#1b1b1e;border:1px solid rgba(255,255,255,.1);box-shadow:none}
-.provider-btn:hover,.ghost-btn:hover{background:#222227;border-color:rgba(255,255,255,.16);color:#fff}
-.provider-menu{background:#17171a;border:1px solid rgba(255,255,255,.1);box-shadow:0 18px 50px rgba(0,0,0,.55)}
-.provider-menu>button.selected{background:rgba(255,255,255,.07);border-color:rgba(212,255,58,.45)}
-.provider-menu em{color:var(--dex-lime)}
-.export-btn{background:#fafafa;color:#111113;border:1px solid rgba(255,255,255,.2);box-shadow:none}
-.export-btn:hover{filter:none;background:#fff}
-.brain{color:var(--dex-lime)}
-.daemon{color:#a3a3a8;background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.08);box-shadow:none}
-.msg{background:#1b1b1e;border:1px solid rgba(255,255,255,.07);box-shadow:none}
-.msg.user{background:#26262b;border-color:rgba(255,255,255,.12);box-shadow:none}
-.suggestions button{background:#1b1b1e;border:1px solid rgba(255,255,255,.1);box-shadow:none;color:#d4d4d8}
-.suggestions button:hover{background:#26262b}
-.chat-input input{background:#0f0f11;border-color:rgba(255,255,255,.12);box-shadow:none;color:#f5f5f4}
-.chat-input button{background:#fafafa;color:#111113;border-color:transparent;box-shadow:none}
-.approve{background:var(--dex-lime);color:#131703;border-color:transparent;box-shadow:none;font-weight:700}
-.approve:hover{filter:brightness(1.06)}
-.reject{background:transparent;border:1px solid rgba(255,255,255,.14);color:#a3a3a8;box-shadow:none}
-.pack{background:#17171a;border:1px solid rgba(255,255,255,.08);box-shadow:none}
-.pack:hover{border-color:rgba(255,255,255,.2);transform:none}
-.pack button{background:#26262b;border:1px solid rgba(255,255,255,.1);box-shadow:none;color:#f5f5f4}
-.pack button:hover{background:#2e2e34}
-.badge{background:#26262b;color:#d4d4d8;border:1px solid rgba(255,255,255,.1);box-shadow:none}
-.badge.ghost{background:transparent;border-color:rgba(255,255,255,.12);color:#a3a3a8}
-.preview-tools button.on{background:#fafafa;color:#111113;border-color:transparent}
-.stage-play:hover{background:rgba(255,255,255,.16)}
-.transport{background:rgba(16,16,20,.82);border:1px solid rgba(255,255,255,.1);box-shadow:0 10px 30px rgba(0,0,0,.5)}
-.transport button.play{background:var(--dex-lime);color:#131703;box-shadow:none}
-.transport input{accent-color:var(--dex-lime)}
-.timeline-head input{accent-color:var(--dex-lime)}
-input[type=range]{accent-color:var(--dex-lime)}
-.preview-dex{top:12px;bottom:auto;background:rgba(14,14,17,.82);border-color:rgba(212,255,58,.35)}
-.palette li button.active{background:rgba(255,255,255,.09);box-shadow:none}
-.statusbar{background:#121214;border:1px solid rgba(255,255,255,.08);box-shadow:none;color:#a3a3a8}
-::selection{background:rgba(212,255,58,.35)}
-::-webkit-scrollbar-thumb{background:#3a3a41}
-:focus-visible{outline-color:var(--dex-lime)}
-.job-bar span{background:var(--dex-lime)}
-/* segmented mini tabs: one panel at a time (bottom panel + right rail) */
-.mini-tabs{display:flex;align-items:center;gap:4px;padding:4px;border-radius:999px;
-  background:#101012;border:1px solid rgba(255,255,255,.08);align-self:flex-start;max-width:100%;overflow-x:auto}
-.mini-tabs button{padding:6px 14px;border-radius:999px;color:#a3a3a8;font-size:12.5px;font-weight:600;white-space:nowrap}
-.mini-tabs button:hover{color:#f5f5f4;background:rgba(255,255,255,.07)}
-.mini-tabs button.active{background:#fafafa;color:#111113}
-.right-col .mini-tabs{align-self:stretch}
-.right-col .mini-tabs button{flex:1}
-.clip{border:1px solid rgba(255,255,255,.1)}
-/* OS light appearance no longer inverts the studio: pro surfaces stay dark. */
-@media (prefers-color-scheme:light){
-  :root{--bg:#0c0c0e;--text:#f5f5f4;--muted:#a3a3a8;--line:rgba(255,255,255,.08);
-    --glass-regular:#151517;--glass-regular-strong:#17171a;--glass-edge:rgba(255,255,255,.09);
-    --glass-specular:none;--glass-shadow:0 10px 32px rgba(0,0,0,.45);
-    --matte:#101012;--matte-line:rgba(255,255,255,.08)}
-  body{background:#0c0c0e}
-  .brand small,.daemon,.statusbar,.mode-tabs button{color:#a3a3a8}
-  .mode-tabs button:hover{color:#f5f5f4;background:rgba(255,255,255,.07)}
-  .provider-btn,.ghost-btn,.suggestions button,.pack{background:#1b1b1e}
-  .provider-btn:hover,.ghost-btn:hover{color:#fff;background:#222227}
-  .msg{background:#1b1b1e;border-color:rgba(255,255,255,.07)}
-  .chat-input input{background:#0f0f11;color:#f5f5f4;border-color:rgba(255,255,255,.12)}
-  .pack p,.muted,.chat-note,.timeline-hint{color:#a3a3a8}
-  .studio-panel{background:#151517}
-  .studio-panel select{background:#26262b;color:#f5f5f4}
-  .mini-btn,.lut-list button,.preset-gallery button,.aspect-row button{background:#26262b;color:#f5f5f4}
-  .batch-list li,.job-list li,.qc-list li{background:#1b1b1e}
-  .tword.silence{color:#fda4af}
-  .preview-card,.timeline-card{color:#f5f5f4}
-  .preview-card .muted,.timeline-card .muted,.timeline-head label,.track-label,.ruler span{color:#a3a3a8}
+/* No backdrop-filter support: solid surfaces, light in light mode. */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .topbar,.mode-tabs,.provider-btn,.provider-menu,.chat-card,.side-card,.packs-card,
+  .palette,.toast,.statusbar,.pack,.ghost-btn,.studio-panel{background:#1b1b30}
+  /* Transport/stage-play sit over footage: stay dark in both schemes. */
+  .transport,.preview-dex,.stage-play{background:rgba(12,12,24,.92)}
+  @media (prefers-color-scheme:light){
+    .topbar,.mode-tabs,.provider-btn,.provider-menu,.chat-card,.side-card,.packs-card,
+    .palette,.toast,.statusbar,.pack,.ghost-btn,.studio-panel{background:#fff}
+  }
+}
+@media (forced-colors:active){
+  .transport,.stage-play,.preview-dex{forced-color-adjust:none}
+  .roll-cell.on,.tword.now{outline:2px solid Highlight}
 }

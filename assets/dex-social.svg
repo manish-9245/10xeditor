@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
+  <title id="title">10xeditor — the open-source, local-first AI media studio</title>
+  <desc id="desc">Dex, a lime and violet aperture and play-button mascot wearing headphones and a film-strip scarf, waves beside the 10xeditor wordmark and the tagline: your agent does the edit, you approve every diff.</desc>
+  <defs>
+    <linearGradient id="body-social" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d4ff3a"/><stop offset=".55" stop-color="#7ee787"/><stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="belly-social" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffbe6"/><stop offset="1" stop-color="#e9e4ff"/>
+    </linearGradient>
+    <linearGradient id="word-social" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#d4ff3a"/><stop offset=".55" stop-color="#22d3ee"/><stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+    <linearGradient id="rule-social" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#d4ff3a"/><stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <radialGradient id="glowL-social" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#d4ff3a" stop-opacity=".28"/><stop offset="1" stop-color="#d4ff3a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowV-social" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#7c3aed" stop-opacity=".45"/><stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots-social" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.6" fill="#8b5cf6" opacity=".22"/>
+    </pattern>
+  </defs>
+  <!-- 1280x640 social preview. Self-contained dark canvas; export/upload as PNG for GitHub social preview (see docs/brand.md). -->
+  <rect width="1280" height="640" fill="#08080f"/>
+  <rect width="1280" height="640" fill="url(#dots-social)"/>
+  <ellipse cx="1020" cy="300" rx="420" ry="360" fill="url(#glowL-social)"/>
+  <ellipse cx="120" cy="60" rx="520" ry="340" fill="url(#glowV-social)"/>
+  <rect x="1" y="1" width="1278" height="638" fill="none" stroke="rgba(167,139,250,.35)" stroke-width="2"/>
+  <g transform="translate(848,128) scale(3.15)">
+  <g>
+    <path d="M96 92 q18 6 15 -14" fill="none" stroke="#d4ff3a" stroke-width="4" stroke-linecap="round"/>
+    <path d="M103 68 l11 9 -13 4 z" fill="#d4ff3a"/>
+    <path d="M28 52 a34 34 0 0 1 64 0" fill="none" stroke="#2a2150" stroke-width="7" stroke-linecap="round"/>
+    <rect x="17" y="47" width="15" height="25" rx="7.5" fill="#7c3aed" stroke="#241a4d" stroke-width="2"/>
+    <rect x="88" y="47" width="15" height="25" rx="7.5" fill="#7c3aed" stroke="#241a4d" stroke-width="2"/>
+    <circle cx="24.5" cy="59.5" r="4" fill="#d4ff3a"/><circle cx="95.5" cy="59.5" r="4" fill="#d4ff3a"/>
+    <g style="transform-origin:94px 62px">
+      <path d="M94 62 q16 -6 18 -21" fill="none" stroke="#241a4d" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="113" cy="39" r="6.5" fill="#d4ff3a" stroke="#241a4d" stroke-width="2.4"/>
+    </g>
+    <circle cx="60" cy="62" r="38" fill="url(#body-social)" stroke="#241a4d" stroke-width="3"/>
+    <g stroke="#241a4d" stroke-width="2.4" opacity=".5" fill="none">
+      <path d="M60 24 L74 48 M93 44 L70 56 M93 82 L68 72 M60 100 L46 76 M27 82 L50 68 M27 44 L52 52"/>
+    </g>
+    <ellipse cx="60" cy="77" rx="22" ry="18" fill="url(#belly-social)" opacity=".94"/>
+    <g style="transform-origin:60px 56px">
+      <circle cx="47" cy="56" r="6.5" fill="#ffffff"/><circle cx="73" cy="56" r="6.5" fill="#ffffff"/>
+      <circle cx="48" cy="57" r="3.4" fill="#1b1438"/><circle cx="74" cy="57" r="3.4" fill="#1b1438"/>
+      <circle cx="49.4" cy="55.4" r="1.2" fill="#ffffff"/><circle cx="75.4" cy="55.4" r="1.2" fill="#ffffff"/>
+    </g>
+    <path d="M54 66 l15 7.5 -15 7.5 z" fill="#241a4d" stroke="#d4ff3a" stroke-width="1.6" stroke-linejoin="round"/>
+    <g style="transform-origin:86px 72px">
+      <circle cx="86" cy="72" r="8.5" fill="#ffffff" stroke="#241a4d" stroke-width="2"/>
+      <path d="M86 63.5 a8.5 8.5 0 0 1 7.4 4.3 L86 72 z" fill="#ec4899"/>
+      <path d="M93.4 67.8 a8.5 8.5 0 0 1 -2.1 9.6 L86 72 z" fill="#f59e0b"/>
+      <path d="M91.3 77.4 a8.5 8.5 0 0 1 -10.6 0 L86 72 z" fill="#22d3ee"/>
+      <path d="M80.7 77.4 a8.5 8.5 0 0 1 -2.1-9.6 L86 72 z" fill="#7c3aed"/>
+    </g>
+    <circle cx="34" cy="72" r="5" fill="#f9a8d4" opacity=".85"/>
+    <path d="M33 93 q27 13 54 0 l-3 11 q-24 10 -48 0 z" fill="#241a4d"/>
+    <g fill="#d4ff3a"><rect x="41" y="97" width="7" height="5" rx="1"/><rect x="53" y="99" width="7" height="5" rx="1"/><rect x="65" y="99" width="7" height="5" rx="1"/><rect x="77" y="97" width="7" height="5" rx="1"/></g>
+  </g></g>
+  <text x="84" y="196" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19" letter-spacing="4" fill="#d4ff3a">OPEN SOURCE · LOCAL-FIRST · NO KEY REQUIRED</text>
+  <text x="80" y="292" font-family="Geist, Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="118" font-weight="800" letter-spacing="-3"><tspan fill="url(#word-social)">10x</tspan><tspan fill="#f4f2ff">editor</tspan></text>
+  <rect x="86" y="322" width="220" height="7" rx="3.5" fill="url(#rule-social)"/>
+  <text x="84" y="382" font-family="Geist, Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="36" font-weight="600" fill="#e6e3ff">Your agent does the edit.</text>
+  <text x="84" y="428" font-family="Geist, Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="36" font-weight="600" fill="#e6e3ff">You approve every diff.</text>
+  <text x="84" y="478" font-family="Geist, Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="22" fill="#c9c6e4">Video · Photo · Colour · Music — in local mode,</text>
+  <text x="84" y="508" font-family="Geist, Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="22" fill="#c9c6e4">your footage never leaves your machine.</text>
+  <g><rect x="84" y="536" width="118" height="34" rx="17" fill="rgba(255,255,255,0.06)" stroke="#8b5cf6" stroke-opacity=".55"/><circle cx="102" cy="553" r="4" fill="#8b5cf6"/><text x="114" y="558" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" letter-spacing="1.5" fill="#e6e3ff">VIDEO</text></g>
+    <g><rect x="216" y="536" width="118" height="34" rx="17" fill="rgba(255,255,255,0.06)" stroke="#22d3ee" stroke-opacity=".55"/><circle cx="234" cy="553" r="4" fill="#22d3ee"/><text x="246" y="558" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" letter-spacing="1.5" fill="#e6e3ff">PHOTO</text></g>
+    <g><rect x="348" y="536" width="132" height="34" rx="17" fill="rgba(255,255,255,0.06)" stroke="#ec4899" stroke-opacity=".55"/><circle cx="366" cy="553" r="4" fill="#ec4899"/><text x="378" y="558" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" letter-spacing="1.5" fill="#e6e3ff">COLOUR</text></g>
+    <g><rect x="494" y="536" width="118" height="34" rx="17" fill="rgba(255,255,255,0.06)" stroke="#d4ff3a" stroke-opacity=".55"/><circle cx="512" cy="553" r="4" fill="#d4ff3a"/><text x="524" y="558" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" letter-spacing="1.5" fill="#e6e3ff">MUSIC</text></g>
+  <text x="84" y="612" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#a5a3c0">github.com/manish-9245/10xeditor · Apache-2.0</text>
+</svg>

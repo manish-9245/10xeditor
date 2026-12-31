@@ -1,11 +1,10 @@
-/** Colour grading lives inside Photo/Video (Grade tab), not as a mode. */
-export type StudioMode = 'video' | 'photo' | 'music'
+export type StudioMode = 'video' | 'photo' | 'colour' | 'music'
 export type ProviderKind = 'coding-tool' | 'api-key' | 'local-model'
 export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:5'
 export type CaptionStyle = 'classic' | 'kinetic' | 'karaoke' | 'minimal'
 
 export interface ProviderInfo {
-  /** Unique per provider (daemon id, e.g. "claude"); kind groups families. */
+  /** Stable unique identity (daemon provider id); `kind` is only a category. */
   id: string
   kind: ProviderKind; label: string; detail: string
   status: 'detected' | 'ready' | 'not-configured' | 'offline'; statusLabel: string
@@ -26,9 +25,13 @@ export interface Grade {
   curves: { x: number; y: number }[]; lut: string
 }
 export interface AgentOp {
-  kind: 'add-clip' | 'trim-silence' | 'grade' | 'aspect' | 'captions' | 'music' | 'lut'
+  kind: 'add-clip' | 'trim-silence' | 'grade' | 'photo-grade' | 'aspect' | 'captions' | 'music' | 'lut'
   label: string; trackId?: string; clipLabel?: string; hue?: number
   seconds?: number; grade?: Partial<Grade>; aspect?: AspectRatio; captionStyle?: CaptionStyle
+  /** photo-grade: patches PhotoStudio state (not the video/colour grade). */
+  photo?: { exposure: number; contrast: number; saturation: number }; photoPreset?: string
+  /** music: requested genre/key/tempo, preserved instead of forcing lo-fi. */
+  genre?: string; musicKey?: string; bpm?: number
 }
 export interface ChatMessage {
   id: number; role: 'user' | 'agent' | 'system'; text: string
@@ -45,4 +48,6 @@ export interface RenderJob {
   id: string; label: string; format: string; aspect: AspectRatio
   progress: number; status: 'queued' | 'rendering' | 'done' | 'cancelled' | 'failed'
   via: 'daemon' | 'demo'; detail: string
+  /** Daemon job id (GET /jobs/:id) when via==='daemon'; output path sent. */
+  daemonJobId?: string; outputPath?: string
 }
