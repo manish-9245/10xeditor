@@ -3,7 +3,7 @@ import type {
   AgentOp, AspectRatio, BatchItem, CaptionStyle, ChatMessage, Grade, MusicNote,
   ProviderInfo, RenderJob, StudioMode, Track, TranscriptWord,
 } from './types'
-import { DURATION, MOCK_PROVIDERS, TRACKS, TRANSCRIPT } from './data'
+import { CAPTIONS, DURATION, MOCK_PROVIDERS, TRACKS, TRANSCRIPT } from './data'
 
 export type { Grade }
 export const DEFAULT_GRADE: Grade = {
@@ -37,9 +37,14 @@ export function gradeFilter(g: Grade, before = false): string {
 export interface PhotoGrade { exposure: number; contrast: number; saturation: number }
 const cloneTracks = (): Record<StudioMode, Track[]> =>
   JSON.parse(JSON.stringify(TRACKS)) as Record<StudioMode, Track[]>
+export const MUSIC_ROOTS: Record<string, number> = {
+  'A minor': 57, 'C major': 60, 'F major': 53, 'G major': 55, 'D minor': 50,
+}
+export const GENRE_BPM: Record<string, number> = { 'Lo-fi': 92, House: 124, Trailer: 76, Ambient: 72 }
 export const lofiNotes = (root = 57): MusicNote[] => {
-  // Am7 – Fmaj7 – Cmaj7 – G6 arpeggio, transposed from A (MIDI 57)
-  const chords = [[0, 3, 7, 10], [-4, 0, 4, 7], [-9, -5, 0, 4], [-2, 2, 5, 9]]
+  // Am7 – Fmaj7 – Cmaj7 – G6 arpeggio, transposed from A (MIDI 57):
+  // Am7=A C E G, Fmaj7=F A C E, Cmaj7=C E G B, G6=G B D E (intervals from A).
+  const chords = [[0, 3, 7, 10], [-4, 0, 3, 7], [-9, -5, -2, 2], [-2, 2, 5, 7]]
   const notes: MusicNote[] = []
   chords.forEach((chord, bar) => chord.forEach((iv, i) => {
     notes.push({ id: `n-${bar}-${i}`, pitch: root + 12 + iv, step: bar * 4 + i })
@@ -48,21 +53,18 @@ export const lofiNotes = (root = 57): MusicNote[] => {
   return notes
 }
 
-/** First bottom-panel tab per mode (Grade is a tab inside Photo/Video). */
-export const DEFAULT_PANEL_TAB: Record<StudioMode, string> = {
-  video: 'transcript', photo: 'photo', music: 'studio',
-}
-
 interface StudioState {
-  mode: StudioMode; provider: string; providers: ProviderInfo[]
-  /** Active bottom panel tab (transcript/grade/reference/render/photo/studio/lyrics/packs). */
-  panelTab: string
+  mode: StudioMode; /** Selected provider id (ProviderInfo.id), not its kind. */ provider: string; providers: ProviderInfo[]
   daemonOnline: boolean; daemonLabel: string
   playing: boolean; playhead: number; zoom: number; selectedClip: string | null
   captionsOn: boolean; safeAreas: boolean; paletteOpen: boolean
   grade: Grade; showBefore: boolean; appliedPacks: string[]
   messages: ChatMessage[]; toast: string | null
   tracks: Record<StudioMode, Track[]>
+  /** Video timeline length (s); shrinks as ripple cuts remove media. */
+  duration: number
+  /** Caption cues [start,end,text], shifted with ripple cuts. */
+  captions: [number, number, string][]
   aspect: AspectRatio; captionStyle: CaptionStyle; transcript: TranscriptWord[]
   photo: PhotoGrade; photoPreset: string; photoSplit: number; batch: BatchItem[]; selectedPhoto: string
   notes: MusicNote[]; bpm: number; musicKey: string; genre: string; musicStep: number; musicPlaying: boolean
@@ -86,31 +88,81 @@ let nextId = 100
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 const uid = (p: string) => `${p}-${nextId++}`
 
-/** Ripple-trim the video track: shorten clips and pull later clips earlier. */
-function rippleTrim(tracks: Record<StudioMode, Track[]>, seconds: number) {
-  const next = JSON.parse(JSON.stringify(tracks)) as Record<StudioMode, Track[]>
-  const v = next.video.find((t) => t.id === 'v1')
-  if (v && seconds > 0) {
-    let cursor = 0
-    v.clips = v.clips.map((clip) => {
-      const duration = Math.max(1.2, clip.duration - seconds / v.clips.length)
-      const out = { ...clip, start: cursor, duration }
-      cursor += duration
-      return out
-    })
+export interface RippleResult {
+  tracks: Record<StudioMode, Track[]>
+  transcript: TranscriptWord[]
+  captions: [number, number, string][]
+  duration: number
+  playhead: number
+  removedSeconds: number
+}
+
+/**
+ * Proper ripple edit: delete [start,end) intervals from the video timeline
+ * and pull everything after each cut earlier by the cut length. Every video
+ * track (titles, picture, captions, audio) is remapped through the same
+ * intervals — clips spanning a cut shrink, clips inside a cut vanish — and
+ * transcript words, caption cues, playhead and total duration shift with
+ * them, so nothing desynchronises. Other studios' timelines are untouched.
+ */
+export function rippleRemove(
+  state: Pick<StudioState, 'tracks' | 'transcript' | 'captions' | 'duration' | 'playhead'>,
+  rawIntervals: [number, number][],
+): RippleResult {
+  const intervals = rawIntervals
+    .filter(([a, b]) => b > a)
+    .sort((a, b) => a[0] - b[0])
+    .reduce<[number, number][]>((acc, iv) => {
+      const last = acc[acc.length - 1]
+      if (last && iv[0] <= last[1]) last[1] = Math.max(last[1], iv[1])
+      else acc.push([...iv])
+      return acc
+    }, [])
+  const removedSeconds = intervals.reduce((a, [x, y]) => a + (y - x), 0)
+  // Map a timeline instant to its post-cut position (instants inside a cut
+  // land on the splice point).
+  const mapTime = (time: number) => {
+    let shift = 0
+    for (const [a, b] of intervals) {
+      if (time <= a) break
+      shift += Math.min(time, b) - a
+    }
+    return Math.max(0, +(time - shift).toFixed(3))
   }
-  return next
+  const tracks = JSON.parse(JSON.stringify(state.tracks)) as Record<StudioMode, Track[]>
+  if (removedSeconds > 0) {
+    for (const track of tracks.video) {
+      track.clips = track.clips.flatMap((clip) => {
+        const start = mapTime(clip.start)
+        const end = mapTime(clip.start + clip.duration)
+        return end - start > 0.01 ? [{ ...clip, start, duration: +(end - start).toFixed(3) }] : []
+      })
+    }
+  }
+  const duration = Math.max(0, +(state.duration - removedSeconds).toFixed(3))
+  return {
+    tracks,
+    transcript: state.transcript.map((w) => ({ ...w, start: mapTime(w.start), end: Math.max(mapTime(w.start), mapTime(w.end)) })),
+    captions: state.captions.flatMap(([a, b, text]) => {
+      const start = mapTime(a); const end = mapTime(b)
+      return end - start > 0.01 ? [[start, end, text] as [number, number, string]] : []
+    }),
+    duration,
+    playhead: Math.min(duration, mapTime(state.playhead)),
+    removedSeconds,
+  }
 }
 
 export const useStudio = create<StudioState>((set, get) => ({
-  mode: 'video', provider: 'coding-tool', providers: MOCK_PROVIDERS, panelTab: 'transcript',
+  mode: 'video', provider: 'mock:coding-tool', providers: MOCK_PROVIDERS,
   daemonOnline: false, daemonLabel: 'Probing daemon…',
   playing: false, playhead: 4.2, zoom: 1, selectedClip: 'v1a',
   captionsOn: true, safeAreas: true, paletteOpen: false,
   grade: DEFAULT_GRADE, showBefore: false, appliedPacks: [],
-  messages: [{ id: 1, role: 'agent', text: 'Hey — I can cut, grade, caption and score this project. I run through your coding tool by default, so no API key is needed. Try a prompt below, or press ⌘K.' }],
+  messages: [], // empty-state Dex greeting renders until the first prompt
   toast: null,
-  tracks: cloneTracks(), aspect: '16:9', captionStyle: 'kinetic',
+  tracks: cloneTracks(), duration: DURATION, captions: CAPTIONS.map((c) => [...c] as [number, number, string]),
+  aspect: '16:9', captionStyle: 'kinetic',
   transcript: TRANSCRIPT.map((w) => ({ ...w })),
   photo: { exposure: 12, contrast: 10, saturation: 18 }, photoPreset: 'golden', photoSplit: 50,
   batch: [
@@ -124,14 +176,19 @@ export const useStudio = create<StudioState>((set, get) => ({
   renderJobs: [],
   qc: { captions: true, safe: true, loudness: false, colour: false, spelling: false, thumbnail: false },
   set: (p) => set(p),
-  setMode: (mode) => set({ mode, selectedClip: null, panelTab: DEFAULT_PANEL_TAB[mode] }),
-  togglePlay: () => set((s) => ({ playing: !s.playing })),
-  seek: (t) => set({ playhead: Math.min(DURATION, Math.max(0, t)) }),
+  setMode: (mode) => set({ mode, selectedClip: null }),
+  // Pressing play at the end is an explicit replay from the start.
+  togglePlay: () => set((s) => {
+    const limit = s.mode === 'video' ? s.duration : DURATION
+    return !s.playing && s.playhead >= limit ? { playhead: 0, playing: true } : { playing: !s.playing }
+  }),
+  seek: (t) => set((s) => ({ playhead: Math.min(s.mode === 'video' ? s.duration : DURATION, Math.max(0, t)) })),
   tick: (dt) => {
-    const { playing, playhead } = get()
+    const { playing, playhead, mode } = get()
+    const duration = mode === 'video' ? get().duration : DURATION
     if (!playing) return
     const next = playhead + dt
-    set(next >= DURATION ? { playhead: 0, playing: false } : { playhead: next })
+    set(next >= duration ? { playhead: duration, playing: false } : { playhead: next })
   },
   setGrade: (p) => set((s) => ({ grade: { ...s.grade, ...p } })),
   applyPack: (id, name) => {
@@ -148,42 +205,71 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
   applyOps: (ops) => {
     const s = get()
-    let tracks = s.tracks
+    // Working copy threaded through ops so sequential ops compose.
+    let work: Pick<StudioState, 'tracks' | 'transcript' | 'captions' | 'duration' | 'playhead'> = {
+      tracks: s.tracks, transcript: s.transcript, captions: s.captions,
+      duration: s.duration, playhead: s.playhead,
+    }
     const patch: Partial<StudioState> = {}
     for (const op of ops) {
       if (op.kind === 'trim-silence') {
-        tracks = rippleTrim(tracks, op.seconds ?? 2.4)
-        patch.transcript = s.transcript.map((w) => (w.kind !== 'word' ? { ...w, removed: true } : w))
+        // Derive the cut from the actual unremoved filler/silence targets —
+        // never a planner-supplied fixed number — and ripple every track,
+        // the transcript and the captions through the same intervals.
+        const targets = work.transcript.filter((w) => !w.removed && w.kind !== 'word')
+        if (targets.length) {
+          const cut = rippleRemove(work, targets.map((w) => [w.start, w.end] as [number, number]))
+          const ids = new Set(targets.map((w) => w.id))
+          work = { ...cut, transcript: cut.transcript.map((w) => (ids.has(w.id) ? { ...w, removed: true } : w)) }
+        }
       } else if (op.kind === 'add-clip' && op.trackId) {
-        const next = JSON.parse(JSON.stringify(tracks)) as Record<StudioMode, Track[]>
+        const next = JSON.parse(JSON.stringify(work.tracks)) as Record<StudioMode, Track[]>
         for (const mode of Object.keys(next) as StudioMode[]) {
-          const track = next[mode].find((t) => t.id === op.trackId)
+          const track = next[mode].find((tr) => tr.id === op.trackId)
           if (track) {
-            const start = Math.min(24, Math.max(0, s.playhead))
+            const limit = mode === 'video' ? work.duration : DURATION
+            const start = Math.min(Math.max(0, limit - 4), Math.max(0, work.playhead))
             track.clips.push({
               id: uid('clip'), label: op.clipLabel ?? op.label, start, duration: 4,
-              hue: op.hue ?? 265, kind: op.trackId === 'cc' ? 'caption' : op.trackId === 'a1' ? 'audio' : 'title',
+              hue: op.hue ?? 265,
+              kind: op.trackId === 'cc' ? 'caption' : op.trackId === 'a1' || op.trackId === 'vox' ? 'audio'
+                : op.trackId === 'lead' ? 'midi' : op.trackId === 'ov' || op.trackId === 'v2' ? 'title' : 'grade',
             })
             track.clips.sort((a, b) => a.start - b.start)
           }
         }
-        tracks = next
+        work = { ...work, tracks: next }
       } else if (op.kind === 'grade' || op.kind === 'lut') {
         patch.grade = { ...(patch.grade ?? s.grade), ...op.grade }
+      } else if (op.kind === 'photo-grade') {
+        // Photo preview/export read `photo`/`photoPreset`, not `grade`.
+        if (op.photo) patch.photo = { ...(patch.photo ?? s.photo), ...op.photo }
+        if (op.photoPreset) patch.photoPreset = op.photoPreset
       } else if (op.kind === 'aspect' && op.aspect) patch.aspect = op.aspect
       else if (op.kind === 'captions') { patch.captionsOn = true; if (op.captionStyle) patch.captionStyle = op.captionStyle }
-      else if (op.kind === 'music') { patch.notes = lofiNotes(); patch.bpm = 92; patch.genre = 'Lo-fi' }
+      else if (op.kind === 'music') {
+        // Preserve the requested genre/key/tempo; fall back to current state
+        // (never silently reset a chosen key to A minor / 92 BPM lo-fi).
+        const genre = op.genre ?? patch.genre ?? s.genre
+        const musicKey = op.musicKey ?? patch.musicKey ?? s.musicKey
+        patch.genre = genre
+        patch.musicKey = musicKey
+        patch.bpm = op.bpm ?? GENRE_BPM[genre] ?? s.bpm
+        patch.notes = lofiNotes(MUSIC_ROOTS[musicKey] ?? 57)
+      }
     }
-    set({ ...patch, tracks })
+    set({ ...patch, tracks: work.tracks, transcript: work.transcript, captions: work.captions,
+      duration: work.duration, playhead: work.playhead })
   },
   removeTranscript: (kind) => {
     const s = get()
     const targets = s.transcript.filter((w) => !w.removed && (kind === 'all' ? w.kind !== 'word' : w.kind === kind))
     if (!targets.length) return 0
-    const seconds = targets.reduce((a, w) => a + (w.end - w.start), 0)
+    const cut = rippleRemove(s, targets.map((w) => [w.start, w.end] as [number, number]))
+    const ids = new Set(targets.map((w) => w.id))
     set({
-      transcript: s.transcript.map((w) => (targets.some((t) => t.id === w.id) ? { ...w, removed: true } : w)),
-      tracks: rippleTrim(s.tracks, seconds),
+      tracks: cut.tracks, captions: cut.captions, duration: cut.duration, playhead: cut.playhead,
+      transcript: cut.transcript.map((w) => (ids.has(w.id) ? { ...w, removed: true } : w)),
     })
     return targets.length
   },
@@ -193,9 +279,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       : [...s.notes, { id: uid('note'), pitch, step }],
   })),
   generateMusic: () => {
-    const roots: Record<string, number> = { 'A minor': 57, 'C major': 60, 'F major': 53, 'G major': 55, 'D minor': 50 }
     const s = get()
-    set({ notes: lofiNotes(roots[s.musicKey] ?? 57), bpm: s.genre === 'Trailer' ? 76 : s.genre === 'House' ? 124 : 92 })
+    set({ notes: lofiNotes(MUSIC_ROOTS[s.musicKey] ?? 57), bpm: GENRE_BPM[s.genre] ?? s.bpm })
   },
   upsertJob: (job) => set((s) => ({
     renderJobs: s.renderJobs.some((j) => j.id === job.id)

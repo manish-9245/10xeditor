@@ -3,20 +3,27 @@ import { DURATION } from '../data'
 import { useStudio } from '../store'
 
 export default function Timeline() {
-  const { mode, playhead, seek, zoom, set, selectedClip, showToast, tracks: allTracks } = useStudio()
+  const { mode, playhead, seek, zoom, set, selectedClip, showToast, tracks: allTracks, duration: videoDuration } = useStudio()
+  const duration = mode === 'video' ? videoDuration : DURATION
   const laneRef = useRef<HTMLDivElement>(null)
   const tracks = allTracks[mode]
 
   const seekFromPointer = (clientX: number) => {
     const el = laneRef.current; if (!el) return
     const r = el.getBoundingClientRect()
-    seek(((clientX - r.left) / r.width) * DURATION)
+    seek(((clientX - r.left) / r.width) * duration)
   }
   const onPointerDown = (e: React.PointerEvent) => {
     seekFromPointer(e.clientX)
     const move = (ev: PointerEvent) => seekFromPointer(ev.clientX)
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
-    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up)
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
   }
 
   return (
@@ -39,8 +46,8 @@ export default function Timeline() {
         <div className="lanes-scroll">
           <div className="lanes" ref={laneRef} style={{ width: `${zoom * 100}%` }} onPointerDown={onPointerDown}>
             <div className="ruler">
-              {Array.from({ length: DURATION / 5 + 1 }, (_, i) => (
-                <span key={i} style={{ left: `${(i * 5 / DURATION) * 100}%` }}>{i * 5}s</span>
+              {Array.from({ length: Math.floor(duration / 5) + 1 }, (_, i) => (
+                <span key={i} style={{ left: `${(i * 5 / duration) * 100}%` }}>{i * 5}s</span>
               ))}
             </div>
             {tracks.map((track) => (
@@ -50,8 +57,8 @@ export default function Timeline() {
                     key={clip.id}
                     className={`clip ${clip.kind} ${selectedClip === clip.id ? 'selected' : ''}`}
                     style={{
-                      left: `${(clip.start / DURATION) * 100}%`,
-                      width: `${(clip.duration / DURATION) * 100}%`,
+                      left: `${(clip.start / duration) * 100}%`,
+                      width: `${(clip.duration / duration) * 100}%`,
                       background: `linear-gradient(135deg, hsl(${clip.hue} 72% 42%), hsl(${clip.hue + 38} 78% 30%))`,
                     }}
                     onPointerDown={(e) => e.stopPropagation()}
@@ -66,7 +73,7 @@ export default function Timeline() {
                 ))}
               </div>
             ))}
-            <div className="playhead" style={{ left: `${(playhead / DURATION) * 100}%` }} aria-hidden>
+            <div className="playhead" style={{ left: `${(Math.min(playhead, duration) / duration) * 100}%` }} aria-hidden>
               <span className="playhead-handle" />
             </div>
           </div>

@@ -38,8 +38,9 @@ export default function TranscriptPanel() {
         {s.transcript.map((w) => (
           <button key={w.id}
             className={`tword ${w.kind}${w.removed ? ' removed' : ''}${s.playhead >= w.start && s.playhead < w.end ? ' now' : ''}`}
-            title={`${w.start.toFixed(1)}s${w.kind !== 'word' ? ` · ${w.kind}` : ''}${w.removed ? ' · removed from timeline' : ''}`}
-            onClick={() => s.seek(w.start + 0.01)}>
+            aria-label={w.removed ? `${w.text} (removed; seek to cut point)` : undefined}
+            title={`${w.start.toFixed(1)}s${w.kind !== 'word' ? ` · ${w.kind}` : ''}${w.removed ? ' · removed — seeks to the cut point' : ''}`}
+            onClick={() => s.seek(w.removed ? w.start : w.start + 0.01)}>
             {w.text}
           </button>
         ))}

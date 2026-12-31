@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { requestRender } from '../api'
+import { cancelRenderJob, pollRenderJob, requestRender } from '../api'
 import { useStudio } from '../store'
 import type { RenderJob } from '../types'
 import Dex from './Dex'
@@ -17,45 +17,96 @@ export default function RenderPanel() {
   const s = useStudio()
   const [format, setFormat] = useState('MP4 · H.264 · 1080p')
   const timers = useRef<Map<string, number>>(new Map())
-  useEffect(() => () => { timers.current.forEach((t) => window.clearInterval(t)) }, [])
 
-  const simulate = (job: RenderJob) => {
-    const timer = window.setInterval(() => {
+  const stopTimer = (id: string) => {
+    const timer = timers.current.get(id)
+    if (timer) { window.clearInterval(timer); timers.current.delete(id) }
+  }
+  // Unmount only drops timers; jobs stay in the store and are resumed on
+  // remount below, so switching studios never stalls a render forever.
+  useEffect(() => () => { timers.current.forEach((timer) => window.clearInterval(timer)); timers.current.clear() }, [])
+
+  /** Demo jobs simulate locally (labelled); daemon jobs are polled for real
+   *  progress — never fabricate progress or completion for a daemon job. */
+  const track = (job: RenderJob) => {
+    if (timers.current.has(job.id)) return
+    const timer = window.setInterval(async () => {
       const current = useStudio.getState().renderJobs.find((j) => j.id === job.id)
-      if (!current || current.status === 'cancelled' || current.status === 'done') {
-        window.clearInterval(timer); timers.current.delete(job.id); return
+      if (!current || current.status === 'cancelled' || current.status === 'done' || current.status === 'failed') {
+        stopTimer(job.id); return
+      }
+      if (current.via === 'daemon' && current.daemonJobId) {
+        const polled = await pollRenderJob(current.daemonJobId)
+        if (!polled) return // transport hiccup: keep last known state
+        const latest = useStudio.getState().renderJobs.find((j) => j.id === job.id)
+        if (!latest || latest.status === 'cancelled') { stopTimer(job.id); return }
+        const status = polled.status === 'running' || polled.status === 'interrupted' ? 'rendering'
+          : polled.status
+        useStudio.getState().upsertJob({
+          ...latest, progress: polled.progress, status,
+          detail: polled.status === 'done' && latest.outputPath
+            ? `Render complete on daemon → ${latest.outputPath}` : polled.detail,
+        })
+        if (status === 'done' || status === 'failed' || status === 'cancelled') {
+          stopTimer(job.id)
+          useStudio.getState().showToast(status === 'done' ? 'Render complete on daemon' : polled.detail)
+        }
+        return
       }
       const progress = Math.min(100, current.progress + 4 + Math.random() * 7)
       const done = progress >= 100
       useStudio.getState().upsertJob({ ...current, progress, status: done ? 'done' : 'rendering' })
       if (done) {
-        window.clearInterval(timer); timers.current.delete(job.id)
-        useStudio.getState().showToast(
-          current.via === 'daemon' ? 'Render complete on daemon' : 'Demo render complete — connect the daemon to write a real file')
+        stopTimer(job.id)
+        useStudio.getState().showToast('Demo render complete — connect the daemon to write a real file')
       }
-    }, 260)
+    }, 700)
     timers.current.set(job.id, timer)
   }
+
+  // Resume tracking any active jobs left over from before an unmount.
+  useEffect(() => {
+    useStudio.getState().renderJobs
+      .filter((j) => j.status === 'queued' || j.status === 'rendering')
+      .forEach(track)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const startRender = async () => {
     const id = `job-${Date.now()}`
     const label = `launch-film_v3 · ${s.aspect}`
     s.upsertJob({ id, label, format, aspect: s.aspect, progress: 2, status: 'queued', via: 'demo', detail: 'Asking daemon (POST /render)…' })
     const result = await requestRender({
-      label, format, aspect: s.aspect, captions: s.captionsOn, captionStyle: s.captionStyle,
+      label, format, aspect: s.aspect, captionsOn: s.captionsOn, captionStyle: s.captionStyle,
+      tracks: s.tracks.video.map((tr) => ({
+        id: tr.id, label: tr.label,
+        clips: tr.clips.map((c) => ({ id: c.id, label: c.label, start: c.start, duration: c.duration, kind: c.kind })),
+      })),
+      captionCues: s.captions,
+      grade: { saturation: s.grade.saturation, contrast: s.grade.contrast,
+               temperature: s.grade.temperature, tint: s.grade.tint, lut: s.grade.lut },
     })
+    if (result.daemonError) {
+      // Daemon answered and rejected: surface it, do not fake a demo render.
+      s.upsertJob({ id, label, format, aspect: s.aspect, progress: 0, status: 'failed',
+        via: 'daemon', detail: result.detail, outputPath: result.outputPath })
+      s.set({ daemonOnline: true })
+      s.showToast(result.detail)
+      return
+    }
     const job: RenderJob = {
-      id, label, format, aspect: s.aspect, progress: 4, status: 'rendering',
-      via: result.via, detail: result.detail + (result.jobId ? ` · job ${result.jobId}` : ''),
+      id, label, format, aspect: s.aspect, progress: result.ok ? 0 : 4, status: 'rendering',
+      via: result.via, daemonJobId: result.jobId, outputPath: result.outputPath,
+      detail: result.detail + (result.jobId ? ` · job ${result.jobId}` : ''),
     }
     s.upsertJob(job)
     s.set({ daemonOnline: result.ok ? true : s.daemonOnline })
-    simulate(job)
+    track(job)
   }
 
   const cancel = (job: RenderJob) => {
-    const t = timers.current.get(job.id)
-    if (t) { window.clearInterval(t); timers.current.delete(job.id) }
+    stopTimer(job.id)
+    if (job.via === 'daemon' && job.daemonJobId) void cancelRenderJob(job.daemonJobId)
     s.upsertJob({ ...job, status: 'cancelled', detail: 'Cancelled by you' })
   }
   const qcDone = QC.filter((q) => s.qc[q.id]).length
@@ -83,7 +134,7 @@ export default function RenderPanel() {
               <span className={`badge ${job.via === 'daemon' ? '' : 'ghost'}`}>{job.via}</span>
               <span className="spacer" />
               <span className={`job-status ${job.status}`}>{job.status} · {Math.round(job.progress)}%</span>
-              {job.status === 'rendering' && <button className="mini-btn" onClick={() => cancel(job)}>Cancel</button>}
+              {(job.status === 'rendering' || job.status === 'queued') && <button className="mini-btn" onClick={() => cancel(job)}>Cancel</button>}
               {job.status === 'done' && <Dex pose="celebrate" size={26} />}
             </div>
             <div className="job-bar" role="progressbar" aria-valuenow={Math.round(job.progress)} aria-valuemin={0} aria-valuemax={100} aria-label={`Render progress ${job.label}`}>
