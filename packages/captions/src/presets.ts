@@ -102,6 +102,7 @@ export interface ResolvedKaraokeStyle {
   fontSizePx: number;
   fontWeight: number;
   uppercase: boolean;
+  letterSpacingEm: number;
   textColor: string;
   highlightColor: string;
   spokenColor: string;
@@ -122,7 +123,7 @@ export interface ResolvedKaraokeStyle {
 }
 
 export function resolveKaraokeStyle(preset: KaraokePreset, frameWidth: number, frameHeight: number): ResolvedKaraokeStyle {
-  if (!(frameWidth > 0) || !(frameHeight > 0)) throw new RangeError("frame size must be positive");
+  if (!Number.isFinite(frameWidth) || !Number.isFinite(frameHeight) || frameWidth <= 0 || frameHeight <= 0) throw new RangeError("frame size must be finite and positive");
   const scale = frameHeight / 1080;
   const safeAreaPx = {
     top: (preset.safeArea.top / 100) * frameHeight,
@@ -137,6 +138,7 @@ export function resolveKaraokeStyle(preset: KaraokePreset, frameWidth: number, f
     fontSizePx: Math.round(preset.fontSizePx * scale),
     fontWeight: preset.fontWeight,
     uppercase: preset.uppercase,
+    letterSpacingEm: preset.letterSpacingEm,
     textColor: preset.textColor,
     highlightColor: preset.highlightColor,
     spokenColor: preset.spokenColor,

@@ -4,7 +4,9 @@
  * and parses its full-JSON output into cues/words. Absence is a normal
  * state, not an error: detect() reports it and transcribe() returns
  * { available: false, ... } so callers can fall back (manual captions,
- * a coding tool, an API key — user's choice, none required).
+ * a coding tool, an API key — user's choice, none required). A binary
+ * that exists but exits non-zero is likewise reported unavailable;
+ * only output read/parse failures reject.
  */
 import { spawn } from "node:child_process";
 import { access, mkdtemp, readFile, rm } from "node:fs/promises";
@@ -49,6 +51,8 @@ export interface WhisperAdapterOptions {
   /** Injection points for tests; defaults use fs + child_process. */
   spawnFn?: SpawnFn;
   existsFn?: (path: string) => Promise<boolean>;
+  /** Injectable for tests; defaults to process.platform. */
+  platform?: string;
   readOutputFn?: (jsonPath: string) => Promise<string>;
 }
 
@@ -120,11 +124,19 @@ export function parseWhisperJson(input: string | unknown): { text: string; cues:
     const text = (segment.text ?? "").trim();
     if (!text || endMs <= startMs) continue;
     const segWords: CaptionWord[] = [];
+    let tokenTimingUsable = true;
     for (const token of segment.tokens ?? []) {
       const raw = token.text ?? "";
       if (!raw || /^\s*\[_.*\]\s*$/.test(raw)) continue;
-      const from = Math.round(token.offsets?.from ?? startMs);
-      const to = Math.round(token.offsets?.to ?? from);
+      // One untimed token invalidates token timing for the whole segment:
+      // dropping just that token would silently lose a word.
+      if (!Number.isFinite(token.offsets?.from) || !Number.isFinite(token.offsets?.to)
+        || (token.offsets?.to ?? 0) <= (token.offsets?.from ?? 0)) {
+        tokenTimingUsable = false;
+        break;
+      }
+      const from = Math.round(token.offsets?.from as number);
+      const to = Math.round(token.offsets?.to as number);
       if (/^\s/.test(raw) || segWords.length === 0) {
         segWords.push({ text: raw.trim(), startMs: from, endMs: Math.max(to, from) });
       } else {
@@ -133,8 +145,12 @@ export function parseWhisperJson(input: string | unknown): { text: string; cues:
         last.endMs = Math.max(last.endMs, to);
       }
     }
-    const usable = segWords.filter((w) => w.text && w.endMs > w.startMs);
-    const finalWords = usable.length ? usable : interpolateWords(text, startMs, endMs);
+    const usable = tokenTimingUsable
+      ? segWords.filter((w) => w.text && w.endMs > w.startMs)
+      : [];
+    const finalWords = usable.length && usable.length === segWords.length
+      ? usable
+      : interpolateWords(text, startMs, endMs);
     cues.push({ startMs, endMs, text, words: finalWords });
     words.push(...finalWords);
   }
@@ -157,10 +173,15 @@ export function createWhisperAdapter(options: WhisperAdapterOptions = {}): Whisp
       ...(options.searchDirs ?? []),
       ...(env.PATH ? env.PATH.split(delimiter).filter(Boolean) : []),
     ];
+    const suffixes = (options.platform ?? process.platform) === "win32"
+      ? ["", ".exe", ".cmd", ".bat"]
+      : [""];
     for (const dir of dirs) {
       for (const name of BINARY_NAMES) {
-        const candidate = join(dir, name);
-        if (await exists(candidate)) return candidate;
+        for (const suffix of suffixes) {
+          const candidate = join(dir, name + suffix);
+          if (await exists(candidate)) return candidate;
+        }
       }
     }
     return undefined;
@@ -212,7 +233,11 @@ export function createWhisperAdapter(options: WhisperAdapterOptions = {}): Whisp
         throw err;
       }
       if (result.code !== 0) {
-        throw new Error(`whisper-cli exited ${result.code}: ${result.stderr.trim().slice(0, 500)}`);
+        return {
+          available: false,
+          reason: `whisper-cli exited ${result.code}: ${result.stderr.trim().slice(0, 500)}`,
+          text: "", cues: [], words: [],
+        };
       }
       const json = options.readOutputFn
         ? await options.readOutputFn(`${outputPrefix}.json`)
