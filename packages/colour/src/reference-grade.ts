@@ -7,7 +7,7 @@
  */
 import type { ColourIR, Rgb } from "../../core-ir/src/index.ts";
 import { cubeFromGrade, serializeCube } from "./cube.ts";
-import { applyGradeToPixel, createGradeNode, gradeNodeFromColourIR, rgbToHsl, type GradeNode } from "./grade.ts";
+import { applyGradeToPixel, createGradeNode, rgbToHsl, type GradeNode } from "./grade.ts";
 import { imageStats, matchGrade, statsError, type ImageStats, type PixelInput } from "./match.ts";
 
 export interface ReferenceColourProfile {
@@ -120,9 +120,14 @@ export function gradeFromReference(
   });
   const previewSource: Rgb[] = [[0.72, 0.52, 0.42], [0.45, 0.45, 0.45], [0.2, 0.35, 0.6], [0.3, 0.55, 0.3], [0.85, 0.8, 0.7]];
   const preview = previewSource.map((before) => ({ before, after: applyGradeToPixel(before, node) }));
+  // Bake the LUT from the full node (temperature, vibrance, skin
+  // qualifier), not from `matched`: ColourIR cannot carry node-only
+  // fields, so baking `matched` would silently drop them from the LUT.
   const cubeText = opts.bakeLut === false ? undefined
-    : serializeCube(cubeFromGrade(gradeNodeFromColourIR(matched), opts.lutSize ?? 33));
+    : serializeCube(cubeFromGrade(node, opts.lutSize ?? 33));
   return {
+    // ColourIR projection for ops/storage; node-only controls (vibrance,
+    // hslQualifiers) ride in `node` and in the baked LUT above.
     grade: { ...matched, temperature: node.temperature },
     node, profile, intensity,
     confidence: Math.max(0.1, Math.min(0.95, confidence)),

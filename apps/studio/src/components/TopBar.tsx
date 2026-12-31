@@ -3,12 +3,12 @@ import { MODES } from '../data'
 import { useStudio } from '../store'
 import Dex, { type DexPose } from './Dex'
 
-const MODE_POSE: Record<string, DexPose> = { video: 'director', photo: 'photo', colour: 'colour', music: 'music' }
+const MODE_POSE: Record<string, DexPose> = { video: 'director', photo: 'photo', music: 'music' }
 
 export default function TopBar() {
   const { mode, setMode, provider, providers, daemonOnline, daemonLabel, set, showToast } = useStudio()
   const [pickerOpen, setPickerOpen] = useState(false)
-  const active = providers.find((p) => p.kind === provider) ?? providers[0]
+  const active = providers.find((p) => p.id === provider) ?? providers.find((p) => p.kind === provider) ?? providers[0]
 
   return (
     <header className="topbar">
@@ -44,9 +44,9 @@ export default function TopBar() {
               <p>Pick your brain — <b>no API key required</b>.{daemonOnline ? '' : ' Statuses below are demo data until the daemon is running.'}</p>
               {providers.map((p) => (
                 <button
-                  key={p.kind} role="option" aria-selected={provider === p.kind}
-                  className={provider === p.kind ? 'selected' : ''}
-                  onClick={() => { set({ provider: p.kind }); setPickerOpen(false); showToast(`AI brain · ${p.label}`) }}
+                  key={p.id} role="option" aria-selected={active?.id === p.id}
+                  className={active?.id === p.id ? 'selected' : ''}
+                  onClick={() => { set({ provider: p.id }); setPickerOpen(false); showToast(`AI brain · ${p.label}`) }}
                 >
                   <span className={`dot ${p.status}`} />
                   <span className="grow"><strong>{p.label}</strong><small>{p.detail}</small></span>

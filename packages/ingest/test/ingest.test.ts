@@ -189,3 +189,42 @@ test("reference profile + grade-from-file + extract-audio on generated media", a
   assert.equal(audio.stemHandoff.suggestedStems.length, 4);
   await writeFile(join(dir, "keep.txt"), "x");
 });
+
+test("security regressions: trailing-dot hosts, NAT64-local/Teredo/6to4, strict export gate", async () => {
+  // Trailing root dot must not bypass the local-host block (lexical layer).
+  assert.throws(() => validatePublicHttpsUrl("https://localhost./v.mp4"), /local|internal/);
+  assert.throws(() => validatePublicHttpsUrl("https://box.local./v.mp4"), /local|internal/);
+  assert.equal(validatePublicHttpsUrl("https://example.com./v.mp4").hostname, "example.com.");
+  // IPv6 special ranges (compressed forms included).
+  for (const ip of ["64:ff9b:1::1", "2001::1", "2002:7f00:1::1", "fd00::1", "fe80::1", "ff02::1", "::ffff:7f00:1", "100::1"]) {
+    assert.equal(isPrivateIp(ip), true, ip);
+  }
+  assert.equal(isPrivateIp("2606:4700:4700::1111"), false);
+  // Export gate is strict-identity: truthy non-boolean confirmation fails.
+  const base = { sourceUrl: "https://x/v.mp4", fetchedAt: "2026-01-01T00:00:00Z", fetcher: "direct-https" as const, rightsBasis: "own-content" as const };
+  assert.throws(() => assertExportable({ ...base, rightsConfirmed: "yes" as unknown as boolean }), /never confirmed/);
+  assert.throws(() => assertExportable({ ...base, rightsBasis: "bogus" as never, rightsConfirmed: true }), /reference only/);
+  // Stock provider licence metadata alone is not a user rights assertion.
+  const stockResult = { id: "1", title: "City", kind: "video" as const, downloadUrl: "https://cdn.example.com/c.mp4", licence: "CC0", provider: "test" };
+  const unasserted = provenanceFromStock(stockResult);
+  assert.equal(unasserted.rightsConfirmed, false);
+  assert.throws(() => assertExportable(unasserted), /never confirmed/);
+  const asserted = provenanceFromStock(stockResult, { rightsBasis: "creative-commons", rightsConfirmed: true });
+  assert.equal(asserted.rightsConfirmed, true);
+  assertExportable(asserted);
+  // Reference analysis refuses remote/unvalidated media paths.
+  await assert.rejects(analyseReference("https://example.com/ref.mp4"), /non-local|refusing/);
+});
+
+test("profileToMatchPlan emits no music ops (note only, cannot abort a no-music batch)", () => {
+  const plan = profileToMatchPlan({
+    version: 1, analysedAt: "2026-01-01T00:00:00Z", durationMs: 60000, width: 1080, height: 1920, aspect: "9:16",
+    cuts: { atMs: [1000, 3000], count: 2, cutsPerMinute: 2, medianShotMs: 2000 },
+    loudness: {}, colour: { meanRgb: [128, 128, 128], saturation: 0.3, warmth: 0, contrast: 0.5 },
+    captions: { present: false, style: "unknown", position: "unknown" },
+    tempo: { bpm: 120, confidence: 0.9, energy: "high" },
+    structure: { hookMs: 1000, beats: [] }, warnings: [],
+  });
+  assert.ok(!plan.ops.some((o) => o.type.startsWith("music.")), JSON.stringify(plan.ops));
+  assert.ok(plan.notes.some((n) => /120 BPM/.test(n)));
+});

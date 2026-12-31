@@ -16,7 +16,7 @@
  * Erasable TypeScript only — runs directly under Node's type stripping.
  */
 import { execFile } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -340,7 +340,11 @@ interface AfterHook { after(fn: () => Promise<void> | void): void }
 export async function makeTempDir(label = "tenx-integration", t?: AfterHook): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), `${slugify(label)}-`));
   if (t) t.after(async () => { await removeDir(dir); });
-  return dir;
+  // Canonicalise: on macOS tmpdir() is /var/..., a symlink to /private/var/...,
+  // and the daemon deliberately answers with real paths (confinement checks
+  // resolve symlinks). Returning the real path keeps exact path assertions
+  // honest on every platform instead of comparing two spellings of one dir.
+  return realpathSync(dir);
 }
 
 export async function removeDir(dir: string): Promise<void> {

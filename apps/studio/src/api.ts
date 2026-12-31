@@ -244,8 +244,19 @@ async function postIngest(path: string, payload: Record<string, unknown>, timeou
 /** Download a YouTube/reference URL (video, audio-only, or reference). */
 export const ingestYoutube = (url: string, mode: string, rights: RightsAssertion, audioFormat?: string) =>
   postIngest('/ingest/youtube', { url, mode, rights, audioFormat, subtitles: true, thumbnail: true })
-/** Direct https media file download with provenance. */
-export const ingestUrl = (url: string, rights: RightsAssertion) => postIngest('/ingest/url', { url, rights })
+
+/** Direct https media file download with provenance. The daemon returns the
+ *  asset as `{ asset, probe }`; normalise it to `files` so the clone-a-reel
+ *  flow can find the downloaded media the same way it does for yt-dlp. */
+export async function ingestUrl(url: string, rights: RightsAssertion): Promise<IngestResult> {
+  const r = await postIngest('/ingest/url', { url, rights })
+  if (r.ok && r.data && !Array.isArray(r.data.files)) {
+    const asset = r.data.asset as { uri?: string } | undefined
+    if (asset?.uri) r.data = { ...r.data, files: [asset.uri] }
+  }
+  return r
+}
+
 /** Clone-a-reel: analyse a downloaded reference file into a profile + plan. */
 export const analyseReference = (path: string) => postIngest('/ingest/reference', { path })
 /** Grade from a reference picture/video link (or local path). */

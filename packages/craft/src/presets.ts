@@ -1,10 +1,10 @@
 /**
  * Taste presets and per-format restraint budgets — human craft as code.
  *
- * Source: HUMAN_CRAFT_RESEARCH.md (2026-12-31) §§1-9. Thresholds marked
- * [default] there are starting points to tune with evals on real footage,
- * not universal laws; caption/loudness figures follow published
- * Netflix/BBC/EBU/Spotify/Apple guidance as summarised in that file.
+ * Thresholds marked [default] are starting points to tune with evals on
+ * real footage, not universal laws; caption/loudness figures follow
+ * published Netflix/BBC/EBU/Spotify/Apple guidance. See
+ * docs/human-craft.md for the summary and enforcement guidance.
  *
  * Core principle (§0): restraint is the tell. AI edits do too much, too
  * uniformly. Every preset/budget here is a *cap*, not a target to hit.
@@ -178,6 +178,17 @@ export const TASTE_PRESETS: Record<PresetName, TastePreset> = {
   },
 };
 
+/** Policy objects are shared constants: freeze them deeply so mutating
+ *  one format/preset can never change another's QC (order-dependence). */
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object") {
+    for (const v of Object.values(value)) deepFreeze(v);
+    Object.freeze(value);
+  }
+  return value;
+}
+deepFreeze(TASTE_PRESETS);
+
 export const DEFAULT_PRESET: PresetName = "natural";
 export function getPreset(name: PresetName = DEFAULT_PRESET): TastePreset {
   return TASTE_PRESETS[name];
@@ -245,6 +256,15 @@ const CAPTION_BUDGET: RestraintBudget["caption"] = {
   safeZoneYPct: { vertical: { min: 55, max: 75 }, landscape: { min: 70, max: 92 } },
   safeZoneMaxXPctVertical: 85,
 };
+function captionBudget(): RestraintBudget["caption"] {
+  return {
+    ...CAPTION_BUDGET,
+    safeZoneYPct: {
+      vertical: { ...CAPTION_BUDGET.safeZoneYPct.vertical },
+      landscape: { ...CAPTION_BUDGET.safeZoneYPct.landscape },
+    },
+  };
+}
 const PHOTO_BUDGET: RestraintBudget["photo"] = {
   textureRetentionWarn: 0.7, textureRetentionHard: 0.6,
   skinHueShiftWarnDeg: 5, skinHueShiftHardDeg: 10,
@@ -257,63 +277,65 @@ export const RESTRAINT_BUDGETS: Record<FormatName, RestraintBudget> = {
     format: "talking-head", maxCutsPerMin: 12, minCutsPerMin: 4, minShotMs: 1500,
     maxZoomPunchesPerMin: 4, patternInterruptMinIntervalMs: 10000, sfxPerMinMax: 2,
     shotLengthCvMin: 0.35, beatCutShareMax: 0.5, brollCoverShareMax: 0.3, brollMinMs: 1200,
-    jlCutShareMin: 0.4, caption: CAPTION_BUDGET,
+    jlCutShareMin: 0.4, caption: captionBudget(),
     filler: { maxRemovalRatio: 0.7, keepPer45s: 1 },
     silence: { residualPauseFloorMs: 200, prePunchlineFloorMs: 400, breathAttenuationDb: { min: -10, max: -6 }, breathDeleteAllowed: false, silenceRatioRange: { min: 0.05, max: 0.12 } },
     grade: { lutIntensityDefault: 0.6, lutIntensityCap: 0.7, saturationCap: 1.1, contrastCap: 1.15, splitToneCap: 0.35, ...GRADE_BASE },
-    photo: PHOTO_BUDGET, wpmRange: { min: 140, max: 210 },
+    photo: { ...PHOTO_BUDGET }, wpmRange: { min: 140, max: 210 },
   },
   podcast: {
     format: "podcast", maxCutsPerMin: 8, minCutsPerMin: 2, minShotMs: 2500,
     maxZoomPunchesPerMin: 2, patternInterruptMinIntervalMs: 20000, sfxPerMinMax: 1,
     shotLengthCvMin: 0.35, beatCutShareMax: 0.5, brollCoverShareMax: 0.3, brollMinMs: 1200,
-    jlCutShareMin: 0.4, caption: CAPTION_BUDGET,
+    jlCutShareMin: 0.4, caption: captionBudget(),
     filler: { maxRemovalRatio: 0.6, keepPer45s: 1 },
     silence: { residualPauseFloorMs: 250, prePunchlineFloorMs: 400, breathAttenuationDb: { min: -10, max: -6 }, breathDeleteAllowed: false, silenceRatioRange: { min: 0.06, max: 0.14 } },
     grade: { lutIntensityDefault: 0.6, lutIntensityCap: 0.7, saturationCap: 1.1, contrastCap: 1.15, splitToneCap: 0.35, ...GRADE_BASE },
-    photo: PHOTO_BUDGET, wpmRange: null,
+    photo: { ...PHOTO_BUDGET }, wpmRange: null,
   },
   "short-form": {
     format: "short-form", maxCutsPerMin: 30, minCutsPerMin: 12, minShotMs: 700,
     maxZoomPunchesPerMin: 8, patternInterruptMinIntervalMs: 4000, sfxPerMinMax: 4,
     shotLengthCvMin: 0.3, beatCutShareMax: 0.5, brollCoverShareMax: 0.3, brollMinMs: 1200,
-    jlCutShareMin: 0.3, caption: CAPTION_BUDGET,
+    jlCutShareMin: 0.3, caption: captionBudget(),
     filler: { maxRemovalRatio: 0.95, keepPer45s: 0 },
     silence: { residualPauseFloorMs: 120, prePunchlineFloorMs: 400, breathAttenuationDb: { min: -10, max: -6 }, breathDeleteAllowed: false, silenceRatioRange: { min: 0.03, max: 0.08 } },
     grade: { lutIntensityDefault: 0.7, lutIntensityCap: 0.85, saturationCap: 1.25, contrastCap: 1.3, splitToneCap: 0.55, ...GRADE_BASE },
-    photo: PHOTO_BUDGET, wpmRange: { min: 140, max: 230 },
+    photo: { ...PHOTO_BUDGET }, wpmRange: { min: 140, max: 230 },
   },
   montage: {
     format: "montage", maxCutsPerMin: 30, minCutsPerMin: 6, minShotMs: 600,
     maxZoomPunchesPerMin: 4, patternInterruptMinIntervalMs: 4000, sfxPerMinMax: 4,
     shotLengthCvMin: 0.35, beatCutShareMax: 0.5, brollCoverShareMax: 0.3, brollMinMs: 800,
-    jlCutShareMin: 0, caption: CAPTION_BUDGET,
+    jlCutShareMin: 0, caption: captionBudget(),
     filler: { maxRemovalRatio: 1, keepPer45s: 0 },
     silence: { residualPauseFloorMs: 120, prePunchlineFloorMs: 400, breathAttenuationDb: { min: -10, max: -6 }, breathDeleteAllowed: false, silenceRatioRange: null },
     grade: { lutIntensityDefault: 0.6, lutIntensityCap: 0.8, saturationCap: 1.2, contrastCap: 1.25, splitToneCap: 0.5, ...GRADE_BASE },
-    photo: PHOTO_BUDGET, wpmRange: null,
+    photo: { ...PHOTO_BUDGET }, wpmRange: null,
   },
   photo: {
     format: "photo", maxCutsPerMin: null, minCutsPerMin: null, minShotMs: null,
     maxZoomPunchesPerMin: null, patternInterruptMinIntervalMs: null, sfxPerMinMax: null,
     shotLengthCvMin: 0, beatCutShareMax: 1, brollCoverShareMax: 1, brollMinMs: 0,
-    jlCutShareMin: 0, caption: CAPTION_BUDGET,
+    jlCutShareMin: 0, caption: captionBudget(),
     filler: { maxRemovalRatio: 1, keepPer45s: 0 },
     silence: { residualPauseFloorMs: 250, prePunchlineFloorMs: 400, breathAttenuationDb: { min: -10, max: -6 }, breathDeleteAllowed: false, silenceRatioRange: null },
     grade: { lutIntensityDefault: 0.6, lutIntensityCap: 0.7, saturationCap: 1.1, contrastCap: 1.15, splitToneCap: 0.35, ...GRADE_BASE },
-    photo: PHOTO_BUDGET, wpmRange: null,
+    photo: { ...PHOTO_BUDGET }, wpmRange: null,
   },
   music: {
     format: "music", maxCutsPerMin: null, minCutsPerMin: null, minShotMs: null,
     maxZoomPunchesPerMin: null, patternInterruptMinIntervalMs: null, sfxPerMinMax: null,
     shotLengthCvMin: 0, beatCutShareMax: 1, brollCoverShareMax: 1, brollMinMs: 0,
-    jlCutShareMin: 0, caption: CAPTION_BUDGET,
+    jlCutShareMin: 0, caption: captionBudget(),
     filler: { maxRemovalRatio: 1, keepPer45s: 0 },
     silence: { residualPauseFloorMs: 250, prePunchlineFloorMs: 400, breathAttenuationDb: { min: -10, max: -6 }, breathDeleteAllowed: false, silenceRatioRange: null },
     grade: { lutIntensityDefault: 0.6, lutIntensityCap: 0.7, saturationCap: 1.1, contrastCap: 1.15, splitToneCap: 0.35, ...GRADE_BASE },
-    photo: PHOTO_BUDGET, wpmRange: null,
+    photo: { ...PHOTO_BUDGET }, wpmRange: null,
   },
 };
+
+deepFreeze(RESTRAINT_BUDGETS);
 
 export function getBudget(format: FormatName): RestraintBudget {
   return RESTRAINT_BUDGETS[format];

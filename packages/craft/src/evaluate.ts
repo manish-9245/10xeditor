@@ -89,13 +89,56 @@ export interface EvaluateOptions {
   platform?: LoudnessPlatform;
 }
 
+/** Paths of non-finite numbers in the input (probe failures). Subtrees
+ *  checked by qc-media (captions/colour/photo/loudness) flag their own. */
+function nonFinitePaths(value: unknown, path: string, out: string[]): void {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) out.push(path);
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => nonFinitePaths(v, `${path}[${i}]`, out));
+    return;
+  }
+  if (value !== null && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) {
+      if (path === "input" && ["captions", "colour", "photo", "loudness"].includes(k)) continue;
+      nonFinitePaths(v, `${path}.${k}`, out);
+    }
+  }
+}
+
 export function evaluateCraft(input: CraftInput, opts: EvaluateOptions = {}): CraftReport {
   const presetName = opts.preset ?? "natural";
   const format = opts.format ?? PRESET_DEFAULT_FORMAT[presetName];
   const preset = getPreset(presetName);
   const budget = getBudget(format);
   const violations: Violation[] = [];
-  const minutes = input.durationMs ? input.durationMs / 60000 : null;
+  // A failed measurement (NaN/Infinity) must fail the gate: comparisons
+  // with NaN are all false, so thresholds alone would pass it.
+  const invalidPaths: string[] = [];
+  nonFinitePaths(input, "input", invalidPaths);
+  for (const path of invalidPaths) {
+    violations.push({
+      code: "qc.invalid-measurement", severity: "hard",
+      message: `Measurement ${path} is not finite; a failed probe must not pass QC — re-measure before export.`,
+    });
+  }
+  const minutes = input.durationMs && Number.isFinite(input.durationMs)
+    ? input.durationMs / 60000 : null;
+  // Pacing restraint is the STRICTER of format budget and taste preset:
+  // choosing Cinematic must not silently drop its caps to the montage
+  // budget (30 cuts/min, 600 ms shots, 4 zooms/min).
+  const stricterMax = (budgetValue: number | null, presetValue: number) =>
+    budgetValue === null ? presetValue : Math.min(budgetValue, presetValue);
+  const maxCutsPerMin = stricterMax(budget.maxCutsPerMin, preset.cutDensityPerMin.max);
+  const minShotFloorMs = Math.max(budget.minShotMs ?? 0, preset.minShotMs);
+  const maxZoomPerMin = stricterMax(budget.maxZoomPunchesPerMin, preset.zoom.maxPunchesPerMin);
+  const shotCvFloor = Math.max(budget.shotLengthCvMin, preset.shotLengthCvMin);
+  const jlShareFloor = Math.max(budget.jlCutShareMin, preset.jlCutShareTarget);
+  const patternIntervalFloorMs = Math.max(
+    budget.patternInterruptMinIntervalMs ?? 0, preset.patternInterruptMinIntervalMs);
+  const sfxCapPerMin = stricterMax(budget.sfxPerMinMax, preset.sfxPerMinMax);
   const metrics: CraftMetrics = {
     cutDensityPerMin: null, minShotMs: null, shotLengthCv: null,
     zoomPunchesPerMin: null, captionCpsMax: null, silenceFloorViolations: 0,
@@ -111,10 +154,10 @@ export function evaluateCraft(input: CraftInput, opts: EvaluateOptions = {}): Cr
     ?? (shotDurations ? Math.max(0, shotDurations.length - 1) : undefined);
   if (cutCount !== undefined && minutes) {
     metrics.cutDensityPerMin = cutCount / minutes;
-    const maxCuts = budget.maxCutsPerMin;
-    if (maxCuts !== null && metrics.cutDensityPerMin > maxCuts) violations.push({
+    const maxCuts = maxCutsPerMin;
+    if (metrics.cutDensityPerMin > maxCuts) violations.push({
       code: "edit.cut-density", severity: metrics.cutDensityPerMin > maxCuts * 1.5 ? "hard" : "warn",
-      message: `${metrics.cutDensityPerMin.toFixed(1)} cuts/min over the ${format} budget of ${maxCuts}; the most powerful decision is often refusing to cut.`,
+      message: `${metrics.cutDensityPerMin.toFixed(1)} cuts/min over the ${presetName}/${format} cap of ${maxCuts}; the most powerful decision is often refusing to cut.`,
       value: metrics.cutDensityPerMin, limit: maxCuts });
   }
   if (shotDurations?.length) {
@@ -122,14 +165,14 @@ export function evaluateCraft(input: CraftInput, opts: EvaluateOptions = {}): Cr
     const mean = shotDurations.reduce((a, b) => a + b, 0) / shotDurations.length;
     const sd = Math.sqrt(shotDurations.reduce((a, d) => a + (d - mean) ** 2, 0) / shotDurations.length);
     metrics.shotLengthCv = mean > 0 ? sd / mean : 0;
-    if (budget.minShotMs !== null && metrics.minShotMs < budget.minShotMs) violations.push({
-      code: "edit.shot-too-short", severity: metrics.minShotMs < budget.minShotMs / 2 ? "hard" : "warn",
-      message: `Shortest shot ${metrics.minShotMs} ms under the ${format} floor of ${budget.minShotMs} ms.`,
-      value: metrics.minShotMs, limit: budget.minShotMs });
-    if (shotDurations.length >= 5 && metrics.shotLengthCv < budget.shotLengthCvMin) violations.push({
+    if (metrics.minShotMs < minShotFloorMs) violations.push({
+      code: "edit.shot-too-short", severity: metrics.minShotMs < minShotFloorMs / 2 ? "hard" : "warn",
+      message: `Shortest shot ${metrics.minShotMs} ms under the ${presetName}/${format} floor of ${minShotFloorMs} ms.`,
+      value: metrics.minShotMs, limit: minShotFloorMs });
+    if (shotDurations.length >= 5 && metrics.shotLengthCv < shotCvFloor) violations.push({
       code: "edit.uniform-rhythm", severity: "warn",
-      message: `Shot-length CV ${metrics.shotLengthCv.toFixed(2)} under ${budget.shotLengthCvMin}; uniform lengths read as slideshow/AI. Vary by section.`,
-      value: metrics.shotLengthCv, limit: budget.shotLengthCvMin });
+      message: `Shot-length CV ${metrics.shotLengthCv.toFixed(2)} under ${shotCvFloor}; uniform lengths read as slideshow/AI. Vary by section.`,
+      value: metrics.shotLengthCv, limit: shotCvFloor });
     let run = 1;
     for (let i = 1; i < shotDurations.length; i++) {
       run = Math.abs(shotDurations[i] - shotDurations[i - 1]) <= shotDurations[i - 1] * 0.1 ? run + 1 : 1;
@@ -140,12 +183,16 @@ export function evaluateCraft(input: CraftInput, opts: EvaluateOptions = {}): Cr
       }
     }
   }
-  if (input.cuts?.length) violations.push(...validateCutPlan(input.cuts).violations);
-  if (input.jlShare !== undefined && budget.jlCutShareMin > 0
-      && input.jlShare < budget.jlCutShareMin) violations.push({
+  // Skip cut-plan scoring when it contains non-finite scores (already a
+  // hard invalid-measurement above; scoreCut would throw instead).
+  if (input.cuts?.length && !invalidPaths.some((path) => path.startsWith("input.cuts"))) {
+    violations.push(...validateCutPlan(input.cuts).violations);
+  }
+  if (input.jlShare !== undefined && Number.isFinite(input.jlShare) && jlShareFloor > 0
+      && input.jlShare < jlShareFloor) violations.push({
     code: "edit.straight-cut-only", severity: "warn",
-    message: `Only ${(input.jlShare * 100).toFixed(0)}% J/L cuts (target ≥${budget.jlCutShareMin * 100}%); straight-cut-only timelines sound mechanical.`,
-    value: input.jlShare, limit: budget.jlCutShareMin });
+    message: `Only ${(input.jlShare * 100).toFixed(0)}% J/L cuts (target ≥${jlShareFloor * 100}%); straight-cut-only timelines sound mechanical.`,
+    value: input.jlShare, limit: jlShareFloor });
   if (input.beatCuts && input.beatCuts.total > 0) {
     const share = input.beatCuts.onBeat / input.beatCuts.total;
     if (share > budget.beatCutShareMax) violations.push({
@@ -159,11 +206,10 @@ export function evaluateCraft(input: CraftInput, opts: EvaluateOptions = {}): Cr
     ? input.zoomPunches : input.zoomPunches?.length;
   if (punchCount !== undefined && minutes) {
     metrics.zoomPunchesPerMin = punchCount / minutes;
-    if (budget.maxZoomPunchesPerMin !== null
-        && metrics.zoomPunchesPerMin > budget.maxZoomPunchesPerMin) violations.push({
+    if (metrics.zoomPunchesPerMin > maxZoomPerMin) violations.push({
       code: "edit.zoom-punches", severity: "warn",
-      message: `${metrics.zoomPunchesPerMin.toFixed(1)} zoom punches/min over the ${format} budget of ${budget.maxZoomPunchesPerMin}; same zoom on every cut emphasises nothing.`,
-      value: metrics.zoomPunchesPerMin, limit: budget.maxZoomPunchesPerMin });
+      message: `${metrics.zoomPunchesPerMin.toFixed(1)} zoom punches/min over the ${presetName}/${format} cap of ${maxZoomPerMin}; same zoom on every cut emphasises nothing.`,
+      value: metrics.zoomPunchesPerMin, limit: maxZoomPerMin });
   }
   if (Array.isArray(input.zoomPunches)) {
     input.zoomPunches.forEach((p, index) => {
@@ -178,18 +224,18 @@ export function evaluateCraft(input: CraftInput, opts: EvaluateOptions = {}): Cr
     });
   }
   if (input.patternInterruptCount !== undefined && input.durationMs
-      && budget.patternInterruptMinIntervalMs !== null && input.patternInterruptCount > 0) {
+      && Number.isFinite(input.durationMs) && input.patternInterruptCount > 0) {
     const interval = input.durationMs / input.patternInterruptCount;
-    if (interval < budget.patternInterruptMinIntervalMs) violations.push({
+    if (interval < patternIntervalFloorMs) violations.push({
       code: "edit.pattern-interrupts", severity: "warn",
-      message: `Pattern interrupt every ${(interval / 1000).toFixed(1)} s (budget ≥${budget.patternInterruptMinIntervalMs / 1000} s for ${format}); overuse destroys trust.`,
-      value: interval, limit: budget.patternInterruptMinIntervalMs });
+      message: `Pattern interrupt every ${(interval / 1000).toFixed(1)} s (budget ≥${patternIntervalFloorMs / 1000} s for ${presetName}/${format}); overuse destroys trust.`,
+      value: interval, limit: patternIntervalFloorMs });
   }
-  if (input.sfxCount !== undefined && minutes && budget.sfxPerMinMax !== null
-      && input.sfxCount / minutes > budget.sfxPerMinMax) violations.push({
+  if (input.sfxCount !== undefined && minutes
+      && input.sfxCount / minutes > sfxCapPerMin) violations.push({
     code: "edit.sfx-density", severity: "warn",
-    message: `${(input.sfxCount / minutes).toFixed(1)} SFX/min over the ${format} budget of ${budget.sfxPerMinMax} (whooshes ≤2/min).`,
-    value: input.sfxCount / minutes, limit: budget.sfxPerMinMax });
+    message: `${(input.sfxCount / minutes).toFixed(1)} SFX/min over the ${presetName}/${format} cap of ${sfxCapPerMin} (whooshes ≤2/min).`,
+    value: input.sfxCount / minutes, limit: sfxCapPerMin });
 
   /* ---- silence, breaths, fillers, speech rate (§§1.6, 1.7) ---- */
   const pauses = input.pauses
@@ -233,7 +279,8 @@ export function evaluateCraft(input: CraftInput, opts: EvaluateOptions = {}): Cr
     code: "edit.filler-density", severity: "warn",
     message: `${(fillerRatio * 100).toFixed(0)}% of fillers removed (cap ${budget.filler.maxRemovalRatio * 100}% for ${format}); isolated "um" is human, clusters go.`,
     value: fillerRatio, limit: budget.filler.maxRemovalRatio });
-  if (input.fillers && input.fillers.kept === 0 && budget.filler.keepPer45s > 0
+  if (input.fillers && input.fillers.kept === 0 && input.fillers.removed > 0
+      && budget.filler.keepPer45s > 0
       && (input.durationMs ?? 0) >= 90000) violations.push({
     code: "edit.filler-zero", severity: "warn",
     message: "Zero fillers kept in long-form speech; suspiciously clean.", value: 0, limit: 1 });
@@ -282,6 +329,10 @@ export function evaluateCraft(input: CraftInput, opts: EvaluateOptions = {}): Cr
     const r = checkPhoto(input.photo, { format, preset: presetName });
     violations.push(...r.violations);
     metrics.textureRetention = r.metrics.textureRetention;
+    if (r.metrics.skinDeviationDeg !== null) {
+      metrics.skinDeviationDeg = Math.max(
+        metrics.skinDeviationDeg ?? 0, r.metrics.skinDeviationDeg);
+    }
   }
   if (input.loudness) {
     const r = checkLoudness({ ...input.loudness, platform: input.loudness.platform ?? opts.platform });
@@ -289,7 +340,8 @@ export function evaluateCraft(input: CraftInput, opts: EvaluateOptions = {}): Cr
     metrics.integratedLufs = r.metrics.integratedLufs;
     metrics.truePeakDbtp = r.metrics.truePeakDbtp;
   }
-  if (input.music?.notes?.length) {
+  if (input.music?.notes?.length
+      && !invalidPaths.some((path) => path.startsWith("input.music"))) {
     const r = assessHumanisation(input.music.notes, input.music.bpm ?? 120);
     metrics.musicTimingStdDevMs = r.timingStdDevMs;
     metrics.musicVelocityStdDev = r.velocityStdDev;
@@ -341,7 +393,9 @@ export function evaluateCraft(input: CraftInput, opts: EvaluateOptions = {}): Cr
  * are left for the caller/Director to enrich from probes.
  */
 export function craftInputFromProject(project: Project): CraftInput {
-  const videoTrack = project.timeline.tracks.find((t) => t.kind === "video");
+  const videoTrack = project.timeline.tracks.find(
+    (t) => t.kind === "video" && !t.muted && t.clips.length > 0)
+    ?? project.timeline.tracks.find((t) => t.kind === "video");
   const shots = [...(videoTrack?.clips ?? [])]
     .sort((a, b) => a.startMs - b.startMs)
     .map((c) => ({ startMs: c.startMs, durationMs: c.durationMs }));
@@ -352,8 +406,13 @@ export function craftInputFromProject(project: Project): CraftInput {
     .map((c) => ({ text: c.caption!.text, startMs: c.startMs, endMs: c.startMs + c.durationMs }));
   const durationMs = Math.max(0,
     ...project.timeline.tracks.flatMap((t) => t.clips.map((c) => c.startMs + c.durationMs)));
-  const lutIntensity = Math.max(0, ...project.colourGrades.map((g) => g.lut?.intensity ?? 0));
-  const saturation = Math.max(0, ...project.colourGrades.map((g) => g.cdl.saturation));
+  // Only grades referenced by rendered (picture-track) clips count: an
+  // unused 100% LUT definition must not hard-block an ungraded project.
+  const renderedGradeIds = new Set(
+    (videoTrack?.clips ?? []).map((c) => c.gradeId).filter(Boolean));
+  const renderedGrades = project.colourGrades.filter((g) => renderedGradeIds.has(g.id));
+  const lutIntensity = Math.max(0, ...renderedGrades.map((g) => g.lut?.intensity ?? 0));
+  const saturation = Math.max(0, ...renderedGrades.map((g) => g.cdl.saturation));
   const zoomPunches = (videoTrack?.clips ?? []).flatMap((c) =>
     (c.keyframes ?? [])
       .filter((k) => /scale|zoom/i.test(k.property) && typeof k.value === "number" && k.value > 1)
@@ -364,7 +423,7 @@ export function craftInputFromProject(project: Project): CraftInput {
     orientation: project.timeline.height > project.timeline.width ? "vertical" : "landscape",
     shots: shots.length ? shots : undefined,
     captions: captions.length ? captions : undefined,
-    colour: project.colourGrades.length
+    colour: renderedGrades.length
       ? { lutIntensity: lutIntensity || undefined, saturation: saturation || undefined }
       : undefined,
     zoomPunches: zoomPunches.length ? zoomPunches : undefined,

@@ -149,7 +149,8 @@ test("caption QC: 30 CPS, long lines, short cues, safe zone all hard-fail", () =
   const short = checkCaptions([{ text: "Hi", startMs: 0, endMs: 400 }]);
   assert.ok(short.violations.some((v) => v.code === "caption.too-short" && v.severity === "hard"));
   const manyLines = checkCaptions([{ text: "one\ntwo\nthree", startMs: 0, endMs: 3000 }]);
-  assert.ok(manyLines.violations.some((v) => v.code === "caption.lines"));
+  assert.ok(manyLines.violations.some(
+    (v) => v.code === "caption.lines" && v.severity === "hard"));
 });
 
 test("colour QC: skin off-line, 100% LUT + oversaturation hard-fail; clamp restrains", () => {
@@ -217,6 +218,7 @@ test("humanisation is systematic: anchored kick, laid-back snare, swing, contras
   const vels = snares.map((n) => n.velocity ?? 0);
   assert.ok(Math.max(...vels) - Math.min(...vels) > 30);
   assert.ok(robot.every((n) => n.velocity === 100));
+  assert.deepEqual(robot, robotDrums()); // timing AND velocity untouched
   // Seeded determinism.
   const again = humaniseNotes(robot, { bpm: 120, seed: 42 });
   assert.deepEqual(again.report.offsetsMs, report.offsetsMs);
@@ -327,7 +329,7 @@ test("Project adapter extracts shots, captions, grade and notes", () => {
     assets: [], opLog: [],
     timeline: { fps: 30, width: 1080, height: 1920, tracks: [
       { id: "v", kind: "video", name: "V", clips: [
-        { id: "c1", startMs: 0, durationMs: 5000 },
+        { id: "c1", startMs: 0, durationMs: 5000, gradeId: "g1" },
         { id: "c2", startMs: 5000, durationMs: 7000 },
       ] },
       { id: "cap", kind: "caption", name: "C", clips: [
@@ -346,4 +348,150 @@ test("Project adapter extracts shots, captions, grade and notes", () => {
   assert.equal(report.pass, false); // 40 CPS caption + full LUT + oversat
   assert.ok(report.hardBlocks.some((v) => v.code === "caption.cps"));
   assert.ok(report.hardBlocks.some((v) => v.code === "colour.lut-full-strength"));
+  assert.ok(report.hardBlocks.some(
+    (v) => v.code === "colour.oversaturated" && v.severity === "hard"),
+    "cdl.saturation extraction must surface oversaturation");
+});
+
+test("captions: unsorted valid cues pass; invalid duration reports infinite CPS", () => {
+  const unsorted = checkCaptions([
+    { text: "second cue here", startMs: 3000, endMs: 5000 },
+    { text: "first cue here", startMs: 0, endMs: 2000 },
+  ]);
+  assert.ok(!unsorted.violations.some((v) => v.code === "caption.overlap"),
+    JSON.stringify(unsorted.violations));
+  const overlapping = checkCaptions([
+    { text: "later but overlaps", startMs: 1500, endMs: 3500 },
+    { text: "first cue here", startMs: 0, endMs: 2000 },
+  ]);
+  const overlap = overlapping.violations.find((v) => v.code === "caption.overlap");
+  assert.equal(overlap?.index, 0); // sorted index of the earlier cue
+  const invalid = checkCaptions([{ text: "no duration", startMs: 1000, endMs: 1000 }]);
+  assert.ok(invalid.violations.some((v) => v.code === "caption.cps" && v.severity === "hard"));
+  assert.equal(invalid.metrics.maxCps, Infinity);
+  assert.equal(invalid.metrics.meanCps, Infinity);
+});
+
+test("non-finite probe values hard-fail every QC gate", () => {
+  const cases: Array<[string, ReturnType<typeof evaluateCraft>]> = [
+    ["subject", evaluateCraft({ subjectOutOfFramePct: NaN })],
+    ["loudness", evaluateCraft({ loudness: { integratedLufs: NaN, truePeakDbtp: -1 } })],
+    ["colour", evaluateCraft({ colour: { saturation: NaN, lutIntensity: Infinity } })],
+    ["photo", evaluateCraft({ photo: { before: 100, after: NaN } }, { format: "photo" })],
+    ["caption timing", evaluateCraft({ captions: [{ text: "hi", startMs: NaN, endMs: 2000 }] })],
+    ["pause", evaluateCraft({ pauses: [{ durationMs: NaN }] })],
+    ["jlShare", evaluateCraft({ jlShare: NaN })],
+  ];
+  for (const [name, r] of cases) {
+    assert.equal(r.pass, false, `${name} NaN must not pass`);
+    assert.ok(r.hardBlocks.some((v) => v.code === "qc.invalid-measurement"),
+      `${name}: ${JSON.stringify(r.violations)}`);
+  }
+  assert.ok(checkLoudness({ integratedLufs: NaN, truePeakDbtp: NaN })
+    .violations.some((v) => v.severity === "hard"));
+  assert.ok(checkColour({ skinSamples: [{ hueDeg: NaN }] })
+    .violations.some((v) => v.code === "qc.invalid-measurement" && v.severity === "hard"));
+});
+
+test("cinematic preset pacing caps apply over the montage budget", () => {
+  // 20 cuts/min, 1 s shots, 3 zooms/min: fine for montage, violates Cinematic.
+  const r = evaluateCraft({
+    durationMs: 60000, cutCount: 20,
+    shotDurationsMs: [1000, 3000, 1000, 4000, 1000, 5000],
+    zoomPunches: 3,
+  }, { preset: "cinematic" });
+  const codes = r.violations.map((v) => v.code);
+  assert.ok(codes.includes("edit.cut-density"), codes.join(","));
+  assert.ok(codes.includes("edit.shot-too-short"), codes.join(","));
+  assert.ok(codes.includes("edit.zoom-punches"), codes.join(","));
+  assert.equal(r.violations.find((v) => v.code === "edit.cut-density")?.limit, 10);
+  assert.equal(r.violations.find((v) => v.code === "edit.shot-too-short")?.limit, 2500);
+  assert.equal(r.violations.find((v) => v.code === "edit.zoom-punches")?.limit, 1);
+});
+
+test("J/L: correct room side, short-room fallback, L cuts occur, share denominator", () => {
+  // 100 ms previous picture cannot host a J lead.
+  const shortPrev = planJlCuts([
+    { speakerId: "a", startMs: 0, endMs: 100 },
+    { speakerId: "b", startMs: 100, endMs: 5100 },
+  ]);
+  assert.equal(shortPrev[0].type, "straight");
+  assert.equal(shortPrev[0].audioOffsetMs, 0);
+  // Alternating speakers produce both J and L.
+  const plan = planJlCuts([0, 1, 2, 3, 4, 5].map((i) => ({
+    speakerId: i % 2 ? "b" : "a", startMs: i * 4000, endMs: (i + 1) * 4000,
+  })));
+  assert.ok(plan.some((s) => s.type === "J"), JSON.stringify(plan));
+  assert.ok(plan.some((s) => s.type === "L"), JSON.stringify(plan));
+  for (const s of plan) {
+    if (s.type === "J") assert.ok(-s.audioOffsetMs >= 300 && -s.audioOffsetMs <= 1000);
+    if (s.type === "L") assert.ok(s.audioOffsetMs >= 300 && s.audioOffsetMs <= 900);
+  }
+  // Mandatory same-speaker straights do not dilute the share.
+  const mostlySame = planJlCuts([
+    { speakerId: "a", startMs: 0, endMs: 4000 },
+    { speakerId: "a", startMs: 4000, endMs: 8000 },
+    { speakerId: "a", startMs: 8000, endMs: 12000 },
+    { speakerId: "b", startMs: 12000, endMs: 16000 },
+  ]);
+  assert.equal(jlShare(mostlySame), 1);
+});
+
+test("validation: threshold, crossfade upper bound, route impact, bpm, beat-0 clamp", () => {
+  assert.throws(() => validateCutPlan([{ scores: goodCut }], NaN), RangeError);
+  assert.throws(() => validateCutPlan([{ scores: goodCut }], 2), RangeError);
+  const longFade = validateCutPlan([{ scores: goodCut, audioCrossfadeMs: 100 }]);
+  assert.ok(longFade.violations.some((v) => v.code === "cut.audio-crossfade-too-long"));
+  assert.throws(() => routeDecision(1, -1), RangeError);
+  assert.throws(() => routeDecision(1, NaN), RangeError);
+  assert.throws(() => routeDecision(1, 1.5), RangeError);
+  assert.throws(() => humaniseNotes(robotDrums(), { bpm: 0 }), RangeError);
+  assert.throws(() => humaniseNotes(robotDrums(), { bpm: NaN }), RangeError);
+  assert.throws(() => assessHumanisation(robotDrums(), -120), RangeError);
+  // A hat at beat 0 with negative variation must not go before the start.
+  for (let seed = 1; seed <= 20; seed++) {
+    const { notes, report } = humaniseNotes(
+      [{ pitch: 42, startBeat: 0, durationBeats: 0.25, velocity: 100 }],
+      { bpm: 120, seed });
+    assert.ok(notes[0].startBeat >= 0, `seed ${seed}: ${notes[0].startBeat}`);
+    assert.ok(Math.abs(report.offsetsMs[0] - notes[0].startBeat * 500) < 1e-6);
+  }
+});
+
+test("budgets are per-format clones and frozen policy", () => {
+  const a = getBudget("talking-head");
+  const b = getBudget("podcast");
+  assert.notEqual(a.caption, b.caption);
+  assert.notEqual(a.caption.safeZoneYPct, b.caption.safeZoneYPct);
+  assert.notEqual(a.photo, b.photo);
+  assert.ok(Object.isFrozen(a.caption));
+  assert.ok(Object.isFrozen(getPreset("cinematic").zoom));
+  assert.throws(() => { (a.caption as { maxCps: number }).maxCps = 99; }, TypeError);
+  assert.equal(getBudget("podcast").caption.maxCps, 20);
+});
+
+test("adapter ignores unused grades; filler-zero needs removed fillers; photo skin metric", () => {
+  const project: Project = {
+    id: "p2", name: "Unused grade", version: 1, createdAt: "", updatedAt: "",
+    assets: [], opLog: [],
+    timeline: { fps: 30, width: 1920, height: 1080, tracks: [
+      { id: "v", kind: "video", name: "V", clips: [
+        { id: "c1", startMs: 0, durationMs: 5000 }] },
+    ] },
+    colourGrades: [{ id: "g-unused", name: "Unused",
+      cdl: { slope: [1, 1, 1], offset: [0, 0, 0], power: [1, 1, 1], saturation: 1.4 },
+      lut: { name: "teal", intensity: 1 } }],
+  };
+  assert.equal(craftInputFromProject(project).colour, undefined);
+  assert.equal(evaluateProject(project).pass, true);
+  const noFillers = evaluateCraft(
+    { durationMs: 180000, fillers: { removed: 0, kept: 0 } }, { format: "talking-head" });
+  assert.ok(!noFillers.violations.some((v) => v.code === "edit.filler-zero"));
+  const photo = evaluateCraft(
+    { photo: { before: 100, after: 95, skinSamples: [[110, 170, 100]] } },
+    { format: "photo" });
+  assert.ok(photo.metrics.skinDeviationDeg !== null && photo.metrics.skinDeviationDeg > 12,
+    `skinDeviationDeg ${photo.metrics.skinDeviationDeg}`);
+  assert.ok(checkPhoto({ before: 100, after: 95, skinSamples: [[110, 170, 100]] })
+    .metrics.skinDeviationDeg !== null);
 });

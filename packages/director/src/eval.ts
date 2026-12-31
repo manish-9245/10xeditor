@@ -78,7 +78,7 @@ export function seededDefectFixtures(): EvalFixture[] {
   missing.timeline.tracks[0].clips[0].assetId = "asset_gone";
   missing.timeline.tracks[0].clips[0].gradeId = "grade_gone";
   missing.assets.push({ id: "asset_remote", kind: "video", name: "remote.mp4", uri: "https://example.com/x.mp4" });
-  fixtures.push({ name: "missing-asset-and-grade", project: missing, expectCodes: ["missing_asset", "missing_grade", "remote_asset"] });
+  fixtures.push({ name: "missing-asset-and-grade", project: missing, expectCodes: ["missing_asset", "missing_grade", "remote_asset", "dangling_ref"] });
 
   const beyond = base("beyond");
   beyond.timeline.tracks[0].clips[0].inMs = 55_000;
@@ -96,7 +96,7 @@ export function seededDefectFixtures(): EvalFixture[] {
   fixtures.push({
     name: "craft-hard-gates", project: hardGates,
     qc: { measuredLufs: -14, measuredTruePeakDbtp: -0.2, measuredSkinHueDeviationDeg: 15, textureRetention: 0.5 },
-    expectCodes: ["true_peak_over", "skin_hue_deviation", "texture_retention", "caption_cue_too_short"],
+    expectCodes: ["true_peak_over", "skin_hue_deviation", "texture_retention", "caption_cue_too_short", "caption_too_fast", "caption_word_outside_clip"],
   });
 
   const silent = base("silent");
@@ -111,9 +111,13 @@ export function runEval(fixtures: EvalFixture[] = seededDefectFixtures()): EvalR
     const report = runQc(fixture.project, fixture.qc);
     const found = [...new Set(report.issues.map((i) => i.code))];
     const missed = fixture.expectCodes.filter((code) => !found.includes(code));
-    const unexpectedErrors = fixture.expectCodes.length === 0
-      ? report.issues.filter((i) => i.severity === "error").map((i) => i.code)
-      : [];
+    // Any error code the fixture did not declare is unexpected, on defect
+    // fixtures too — otherwise extra defects pass unnoticed.
+    const unexpectedErrors = [...new Set(
+      report.issues
+        .filter((i) => i.severity === "error" && !fixture.expectCodes.includes(i.code))
+        .map((i) => i.code),
+    )];
     return {
       name: fixture.name,
       pass: missed.length === 0 && unexpectedErrors.length === 0,
@@ -124,5 +128,6 @@ export function runEval(fixtures: EvalFixture[] = seededDefectFixtures()): EvalR
     };
   });
   const passed = results.filter((r) => r.pass).length;
-  return { total: results.length, passed, score: results.length ? passed / results.length : 1, results };
+  // No fixtures evaluated is a misconfigured gate, never a perfect score.
+  return { total: results.length, passed, score: results.length ? passed / results.length : 0, results };
 }

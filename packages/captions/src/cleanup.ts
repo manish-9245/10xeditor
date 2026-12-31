@@ -12,7 +12,7 @@
  * apply the same plan per track, or add a ripple op to core-ir later.
  * All ranges/words are timeline ms, the same clock as the clip's startMs.
  */
-import type { CaptionWord, Op } from "../../core-ir/src/index.ts";
+import { newId, type CaptionWord, type Keyframe, type Op } from "../../core-ir/src/index.ts";
 import { detectFillers, type DetectFillersOptions, type FillerHit } from "./words.ts";
 
 export interface TimeRange { startMs: number; endMs: number }
@@ -146,6 +146,10 @@ export interface ClipContext {
   gradeId?: string | null;
   gainDb?: number;
   opacity?: number;
+  /** Clip-relative keyframes on the original clip. When supplied they are
+   *  carried through the cut: each kept segment gets the keyframes that
+   *  fall inside it, rebased to segment-relative time. */
+  keyframes?: Keyframe[];
 }
 
 export interface KeepSegment {
@@ -178,7 +182,13 @@ export interface CutOptions {
   ripple?: boolean;
   /** Expand delete ranges to cover any word they touch. Default true. */
   snapToWords?: boolean;
+  /** Base for generated segment ids; a unique suffix is always added so
+   *  ids cannot collide with existing project clips. */
   newClipIdPrefix?: string;
+  /** Ids already used in the project; generated ids avoid these too. */
+  existingIds?: Iterable<string>;
+  /** Custom id allocator (must return project-unique ids). */
+  idAllocator?: (base: string) => string;
 }
 
 export function cutByTranscript(
@@ -210,9 +220,46 @@ export function cutByTranscript(
       inMs: baseIn + (seg.startMs - clip.clipStartMs),
     };
   });
+  const usedIds = new Set<string>([clip.clipId, ...(options.existingIds ?? [])]);
+  const allocId = (base: string): string => {
+    let id = options.idAllocator ? options.idAllocator(base) : newId(base);
+    while (usedIds.has(id)) {
+      if (options.idAllocator) throw new Error(`idAllocator returned duplicate id "${id}"`);
+      id = newId(base);
+    }
+    usedIds.add(id);
+    return id;
+  };
+  const segmentKeyframes = (seg: KeepSegment): Keyframe[] | undefined => {
+    if (!clip.keyframes?.length) return undefined;
+    const offset = seg.sourceStartMs - clip.clipStartMs;
+    const kfs = clip.keyframes
+      .filter((k) => k.atMs >= offset && k.atMs <= offset + seg.durationMs)
+      .map((k) => ({ ...k, atMs: k.atMs - offset }));
+    return kfs.length ? kfs : undefined;
+  };
+  const segmentClip = (seg: KeepSegment, id: string) => ({
+    id,
+    ...(clip.assetId ? { assetId: clip.assetId } : {}),
+    startMs: seg.timelineStartMs, durationMs: seg.durationMs, inMs: seg.inMs,
+    ...(clip.label ? { label: clip.label } : {}),
+    ...(clip.gradeId !== undefined ? { gradeId: clip.gradeId } : {}),
+    ...(clip.gainDb !== undefined ? { gainDb: clip.gainDb } : {}),
+    ...(clip.opacity !== undefined ? { opacity: clip.opacity } : {}),
+    ...(segmentKeyframes(seg) ? { keyframes: segmentKeyframes(seg) } : {}),
+  });
   const ops: Op[] = [];
   if (keepSegments.length === 0) {
     ops.push({ type: "timeline.removeClip", trackId: clip.trackId, clipId: clip.clipId });
+  } else if (clip.keyframes?.length) {
+    // A trim cannot rebase/drop the original clip's keyframes, so keyed
+    // clips are rebuilt segment by segment (first segment reuses the
+    // original id after removal) with transformed keyframes.
+    ops.push({ type: "timeline.removeClip", trackId: clip.trackId, clipId: clip.clipId });
+    keepSegments.forEach((seg, i) => {
+      const id = i === 0 ? clip.clipId : allocId(`${options.newClipIdPrefix ?? clip.clipId}_part${i + 1}`);
+      ops.push({ type: "timeline.addClip", trackId: clip.trackId, clip: segmentClip(seg, id) });
+    });
   } else {
     const first = keepSegments[0];
     ops.push({
@@ -222,15 +269,7 @@ export function cutByTranscript(
     keepSegments.slice(1).forEach((seg, i) => {
       ops.push({
         type: "timeline.addClip", trackId: clip.trackId,
-        clip: {
-          id: `${options.newClipIdPrefix ?? clip.clipId}_part${i + 2}`,
-          ...(clip.assetId ? { assetId: clip.assetId } : {}),
-          startMs: seg.timelineStartMs, durationMs: seg.durationMs, inMs: seg.inMs,
-          ...(clip.label ? { label: clip.label } : {}),
-          ...(clip.gradeId !== undefined ? { gradeId: clip.gradeId } : {}),
-          ...(clip.gainDb !== undefined ? { gainDb: clip.gainDb } : {}),
-          ...(clip.opacity !== undefined ? { opacity: clip.opacity } : {}),
-        },
+        clip: segmentClip(seg, allocId(`${options.newClipIdPrefix ?? clip.clipId}_part${i + 2}`)),
       });
     });
   }

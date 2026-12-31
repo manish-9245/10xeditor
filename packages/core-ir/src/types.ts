@@ -145,28 +145,30 @@ export interface MusicIR {
  */
 export type Op =
   | { type: "project.rename"; name: string }
-  | { type: "asset.add"; asset: Asset }
+  | { type: "asset.add"; asset: Asset; index?: number }
   | { type: "asset.remove"; assetId: Id }
-  | { type: "timeline.addTrack"; track: Track }
+  | { type: "timeline.addTrack"; track: Track; index?: number }
   | { type: "timeline.removeTrack"; trackId: Id }
   | { type: "timeline.addClip"; trackId: Id; clip: Clip }
   | { type: "timeline.removeClip"; trackId: Id; clipId: Id }
   | { type: "timeline.moveClip"; trackId: Id; clipId: Id; startMs: number; toTrackId?: Id }
-  | { type: "timeline.trimClip"; trackId: Id; clipId: Id; startMs?: number; durationMs?: number; inMs?: number }
+  /** inMs: null clears the optional source offset (preserves its absence on undo). */
+  | { type: "timeline.trimClip"; trackId: Id; clipId: Id; startMs?: number; durationMs?: number; inMs?: number | null }
   | { type: "timeline.setCaption"; trackId: Id; clipId: Id; text: string; words?: CaptionWord[] }
+  | { type: "timeline.clearCaption"; trackId: Id; clipId: Id }
   | { type: "timeline.addKeyframe"; trackId: Id; clipId: Id; keyframe: Keyframe }
   | { type: "timeline.removeKeyframe"; trackId: Id; clipId: Id; index: number }
-  | { type: "colour.upsertGrade"; grade: ColourIR }
+  | { type: "colour.upsertGrade"; grade: ColourIR; index?: number }
   | { type: "colour.removeGrade"; gradeId: Id }
-  | { type: "colour.applyToClip"; trackId: Id; clipId: Id; gradeId: Id | null }
+  | { type: "colour.applyToClip"; trackId: Id; clipId: Id; gradeId: Id | null | undefined }
   | { type: "photo.set"; photo: PhotoIR }
   | { type: "photo.clear" }
-  | { type: "photo.addLayer"; layer: PhotoLayer }
+  | { type: "photo.addLayer"; layer: PhotoLayer; index?: number }
   | { type: "photo.updateLayer"; layerId: Id; patch: Partial<PhotoLayer> }
   | { type: "photo.removeLayer"; layerId: Id }
   | { type: "music.set"; music: MusicIR }
   | { type: "music.clear" }
-  | { type: "music.addTrack"; track: MusicTrack }
+  | { type: "music.addTrack"; track: MusicTrack; index?: number }
   | { type: "music.removeTrack"; trackId: Id }
   | { type: "music.addNote"; trackId: Id; note: MidiNote }
   | { type: "music.removeNote"; trackId: Id; index: number }

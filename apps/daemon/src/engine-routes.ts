@@ -11,21 +11,29 @@
  *     getProject: (id) => store.get(id),           // enables {projectId} bodies
  *   });
  *
- *   // inside handle(), after the token check and BEFORE the stub
- *   // POST /jobs + GET /jobs/:id handlers (this handler owns those paths
- *   // for real render jobs; the stub handlers can then be deleted):
+ *   // inside handle(), after the token check:
  *   if (await handleEngineRoute(req, res, engineCtx)) return;
  *
  * Auth is the caller's job: server.ts already rejects unauthenticated
  * requests before routing, and this handler assumes that has happened.
+ * Responses use the shared daemon helper (CORS for localhost origins +
+ * security headers) and bodies share the daemon's 1 MB limit.
  * Paths in bodies are local filesystem paths on the daemon machine. If the
  * daemon must confine them, pass `allowedRoots` in the context and every
- * input/output path is checked to live under one of those roots.
+ * input/output path is checked — by real path, symlinks resolved — to live
+ * under one of those roots.
+ *
+ * One JobManager owns every job: POST /render and POST /jobs create jobs in
+ * it, and GET /jobs, GET /jobs/:id, cancel and resume all operate on the
+ * same records. There is no separate legacy stub job store.
  *
  * Endpoints (all JSON, errors as {error:{code,message}}):
  *   POST /render            {projectId?|timeline+assets+grades, outputPath,
  *                            aspect?, fit?, captions?, lutPath?, ducking?,
  *                            crf?, preset?, wait?}      -> 202 {job} (200 if wait)
+ *   POST /jobs              {kind:"render", projectId?|timeline, outputPath, ...}
+ *                           {kind:"qc"|"analyse"|"preview", projectId?}
+ *                                                        -> 202 {job}
  *   GET  /jobs              -> {jobs:[...]}
  *   GET  /jobs/:id          -> {job}
  *   POST /jobs/:id/cancel   -> {job}
@@ -37,14 +45,17 @@
  *                            assets?, grades?} -> {variants:[plan...], jobs?}
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { lstat, readlink, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import type { Asset, ColourIR, Project, TimelineIR } from "../../../packages/core-ir/src/types.ts";
 import {
   CentreTracker, EngineError, JobManager, SaliencyTracker,
-  localPath, planVariants, probe, runQc,
+  localPath, planVariants,
+  applyVariantToTimeline, probe, runQc,
   type Aspect, type RenderRequest,
 } from "../../../packages/engine/src/index.ts";
+import { MAX_BODY_BYTES, readJsonObject, sendJson } from "./http.ts";
 
 export interface EngineContext {
   jobs: JobManager;
@@ -54,56 +65,57 @@ export interface EngineContext {
   maxBodyBytes?: number;
 }
 
+const STUB_JOB_KINDS = ["qc", "analyse", "preview"] as const;
+
 export function createEngineContext(opts: {
   jobsDir?: string;
   jobs?: JobManager;
   getProject?: EngineContext["getProject"];
   allowedRoots?: string[];
   maxConcurrent?: number;
+  maxBodyBytes?: number;
+  /** Delay before stub qc/analyse/preview jobs complete (tests/lifecycle). */
+  stubJobDelayMs?: number;
 } = {}): EngineContext {
   const dir = opts.jobsDir ?? process.env.TENX_JOBS_DIR ?? join(tmpdir(), "10xeditor-jobs");
+  const jobs = opts.jobs ?? new JobManager(dir, { maxConcurrent: opts.maxConcurrent });
+  if (!opts.jobs) {
+    // qc/analyse/preview have no real executor yet; they run as honest stub
+    // jobs in the same manager as renders, so they are listed, pollable,
+    // cancellable and resumable exactly like render jobs.
+    const delayMs = opts.stubJobDelayMs ?? 400;
+    for (const kind of STUB_JOB_KINDS) {
+      jobs.register(kind, async (spec, ctx) => {
+        if (delayMs > 0) {
+          await new Promise((resolvePromise) => setTimeout(resolvePromise, delayMs));
+        }
+        if (ctx.signal.aborted) throw new EngineError("cancelled", `${kind} job cancelled`);
+        ctx.onProgress(100);
+        return {
+          stub: true,
+          kind,
+          projectId: (spec.payload as { projectId?: string } | undefined)?.projectId,
+          note: "Job lifecycle is real; no executor is wired for this kind yet.",
+        };
+      });
+    }
+  }
   return {
-    jobs: opts.jobs ?? new JobManager(dir, { maxConcurrent: opts.maxConcurrent }),
+    jobs,
     getProject: opts.getProject,
     allowedRoots: opts.allowedRoots?.map((r) => resolve(r)),
+    maxBodyBytes: opts.maxBodyBytes,
   };
 }
 
 let defaultCtx: EngineContext | undefined;
 
-function send(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "x-content-type-options": "nosniff",
-    "cache-control": "no-store",
-  });
-  res.end(JSON.stringify(body));
+function send(req: IncomingMessage, res: ServerResponse, status: number, body: unknown): void {
+  sendJson(req, res, status, body);
 }
 
-function fail(res: ServerResponse, status: number, code: string, message: string): void {
-  send(res, status, { error: { code, message } });
-}
-
-async function readJson(req: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > maxBytes) throw new EngineError("body_too_large", `request body exceeds ${maxBytes} bytes`);
-    chunks.push(chunk as Buffer);
-  }
-  const text = Buffer.concat(chunks).toString("utf8");
-  if (!text) return {};
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new EngineError("invalid_json", "request body must be a JSON object");
-    }
-    return parsed as Record<string, unknown>;
-  } catch (e) {
-    if (e instanceof EngineError) throw e;
-    throw new EngineError("invalid_json", "request body is not valid JSON");
-  }
+function fail(req: IncomingMessage, res: ServerResponse, status: number, code: string, message: string): void {
+  send(req, res, status, { error: { code, message } });
 }
 
 function statusFor(code: string): number {
@@ -111,16 +123,54 @@ function statusFor(code: string): number {
   if (code === "body_too_large") return 413;
   if (code === "ffmpeg_missing") return 503;
   if (code === "job_not_resumable") return 409;
+  // A wait:true render that outlives the wait window is not malformed
+  // input: the job keeps running asynchronously, so this is a gateway
+  // timeout, and the client can poll GET /jobs/:id.
+  if (code === "timeout") return 504;
   return 400;
 }
 
-function checkPath(ctx: EngineContext, value: unknown, field: string): string {
-  const p = localPath(value);
-  if (ctx.allowedRoots && ctx.allowedRoots.length > 0) {
-    const ok = ctx.allowedRoots.some((root) => p === root || p.startsWith(root + sep));
-    if (!ok) throw new EngineError("path_not_allowed", `${field} "${p}" is outside the allowed roots`);
+/**
+ * Real path of `p`, resolving symlinks in every existing component. For a
+ * not-yet-existing output path, the nearest existing ancestor (the output
+ * parent chain) is resolved and the remainder appended; a dangling symlink
+ * component is followed to its target so it cannot smuggle the path out.
+ */
+async function realCandidate(p: string, depth = 0): Promise<string> {
+  if (depth > 40) throw new EngineError("path_not_allowed", `too many symlinks resolving "${p}"`);
+  try {
+    return await realpath(p);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw e;
   }
-  return p;
+  try {
+    const st = await lstat(p);
+    if (st.isSymbolicLink()) {
+      const target = await readlink(p);
+      return realCandidate(resolve(dirname(p), target), depth + 1);
+    }
+  } catch {
+    // Component does not exist (or an ancestor is a file): walk up.
+  }
+  const parent = dirname(p);
+  if (parent === p) return p;
+  return join(await realCandidate(parent, depth + 1), basename(p));
+}
+
+async function checkPath(ctx: EngineContext, value: unknown, field: string): Promise<string> {
+  const p = localPath(value);
+  if (!ctx.allowedRoots || ctx.allowedRoots.length === 0) return p;
+  // Confinement is by real path, not lexical prefix: <root>/link/file where
+  // link -> /elsewhere must be rejected, for inputs and output parents alike.
+  const candidate = await realCandidate(p);
+  for (const root of ctx.allowedRoots) {
+    const realRoot = await realCandidate(root);
+    if (candidate === realRoot || candidate.startsWith(realRoot === sep ? sep : realRoot + sep)) {
+      return candidate;
+    }
+  }
+  throw new EngineError("path_not_allowed", `${field} "${p}" is outside the allowed roots`);
 }
 
 interface TimelineBody { timeline: TimelineIR; assets: Asset[]; grades: ColourIR[] }
@@ -144,6 +194,34 @@ async function resolveTimeline(ctx: EngineContext, body: Record<string, unknown>
 }
 
 const ASPECT_SET = new Set(["9:16", "1:1", "16:9", "4:5"]);
+const JOB_KINDS = new Set(["render", ...STUB_JOB_KINDS]);
+
+async function startRenderJob(
+  context: EngineContext,
+  body: Record<string, unknown>,
+): Promise<Awaited<ReturnType<JobManager["start"]>>> {
+  const { timeline, assets, grades } = await resolveTimeline(context, body);
+  const outputPath = await checkPath(context, body.outputPath, "outputPath");
+  for (const asset of assets) await checkPath(context, asset.uri, `asset ${asset.id} uri`);
+  if (body.aspect !== undefined && !ASPECT_SET.has(String(body.aspect))) {
+    throw new EngineError("invalid_aspect", `aspect must be one of ${[...ASPECT_SET].join(", ")}`);
+  }
+  const request: RenderRequest = {
+    timeline, assets, grades, outputPath,
+    aspect: body.aspect as Aspect | undefined,
+    width: typeof body.width === "number" ? body.width : undefined,
+    height: typeof body.height === "number" ? body.height : undefined,
+    fit: body.fit === "crop" || body.fit === "pad" ? body.fit : undefined,
+    captions: body.captions === "ass" || body.captions === "drawtext" || body.captions === "none"
+      ? body.captions : undefined,
+    fontFile: typeof body.fontFile === "string" ? await checkPath(context, body.fontFile, "fontFile") : undefined,
+    lutPath: typeof body.lutPath === "string" ? await checkPath(context, body.lutPath, "lutPath") : undefined,
+    ducking: (body.ducking as RenderRequest["ducking"]) ?? undefined,
+    crf: typeof body.crf === "number" ? body.crf : undefined,
+    preset: typeof body.preset === "string" ? body.preset : undefined,
+  };
+  return context.jobs.start({ kind: "render", render: request, label: `render ${outputPath}` });
+}
 
 /**
  * Handle one engine route. Returns true when the path was an engine route
@@ -159,55 +237,71 @@ export async function handleEngineRoute(
   const jobMatch = path.match(/^\/jobs\/([^/]+)$/);
   const jobActionMatch = path.match(/^\/jobs\/([^/]+)\/(cancel|resume)$/);
   const isEngineRoute =
-    (method === "POST" && ["/render", "/probe", "/qc", "/variants"].includes(path)) ||
+    (method === "POST" && ["/render", "/jobs", "/probe", "/qc", "/variants"].includes(path)) ||
     (method === "GET" && (path === "/jobs" || Boolean(jobMatch))) ||
     (method === "POST" && Boolean(jobActionMatch));
   if (!isEngineRoute) return false;
 
   try {
-    const body = method === "POST" ? await readJson(req, context.maxBodyBytes ?? 5_000_000) : {};
+    // Same 1 MB cap as every other daemon route (was 5 MB here).
+    const body = method === "POST"
+      ? await readJsonObject(req, context.maxBodyBytes ?? MAX_BODY_BYTES,
+          (code, message) => new EngineError(code, message))
+      : {};
 
     if (method === "POST" && path === "/render") {
-      const { timeline, assets, grades } = await resolveTimeline(context, body);
-      const outputPath = checkPath(context, body.outputPath, "outputPath");
-      for (const asset of assets) checkPath(context, asset.uri, `asset ${asset.id} uri`);
-      if (body.aspect !== undefined && !ASPECT_SET.has(String(body.aspect))) {
-        throw new EngineError("invalid_aspect", `aspect must be one of ${[...ASPECT_SET].join(", ")}`);
-      }
-      const request: RenderRequest = {
-        timeline, assets, grades, outputPath,
-        aspect: body.aspect as Aspect | undefined,
-        width: typeof body.width === "number" ? body.width : undefined,
-        height: typeof body.height === "number" ? body.height : undefined,
-        fit: body.fit === "crop" || body.fit === "pad" ? body.fit : undefined,
-        captions: body.captions === "ass" || body.captions === "drawtext" || body.captions === "none"
-          ? body.captions : undefined,
-        fontFile: typeof body.fontFile === "string" ? checkPath(context, body.fontFile, "fontFile") : undefined,
-        lutPath: typeof body.lutPath === "string" ? checkPath(context, body.lutPath, "lutPath") : undefined,
-        ducking: (body.ducking as RenderRequest["ducking"]) ?? undefined,
-        crf: typeof body.crf === "number" ? body.crf : undefined,
-        preset: typeof body.preset === "string" ? body.preset : undefined,
-      };
-      const job = await context.jobs.start({ kind: "render", render: request, label: `render ${outputPath}` });
+      const job = await startRenderJob(context, body);
       if (body.wait === true) {
         const done = await context.jobs.waitFor(job.id);
-        send(res, done.status === "done" ? 200 : 500, { job: done });
+        send(req, res, done.status === "done" ? 200 : 500, { job: done });
       } else {
-        send(res, 202, { job });
+        send(req, res, 202, { job });
       }
+      return true;
+    }
+
+    if (method === "POST" && path === "/jobs") {
+      const kind = typeof body.kind === "string" ? body.kind : "render";
+      if (!JOB_KINDS.has(kind)) {
+        throw new EngineError("invalid_job_kind", `kind must be one of ${[...JOB_KINDS].join(", ")}`);
+      }
+      const projectId = typeof body.projectId === "string" && body.projectId ? body.projectId : undefined;
+      if (projectId && context.getProject && !(await context.getProject(projectId))) {
+        throw new EngineError("project_not_found", `no project "${projectId}"`);
+      }
+      if (kind === "render") {
+        if (typeof body.outputPath !== "string" || !body.outputPath) {
+          throw new EngineError(
+            "invalid_job",
+            "render jobs need outputPath (and projectId or timeline); use POST /render or POST /jobs {kind:\"render\", projectId, outputPath}",
+          );
+        }
+        const job = await startRenderJob(context, body);
+        send(req, res, 202, { job });
+        return true;
+      }
+      const job = await context.jobs.start({
+        kind,
+        label: projectId ? `${kind} ${projectId}` : kind,
+        payload: { projectId },
+      });
+      send(req, res, 202, { job });
       return true;
     }
 
     if (method === "GET" && path === "/jobs") {
       await context.jobs.load();
-      send(res, 200, { jobs: context.jobs.list() });
+      send(req, res, 200, { jobs: context.jobs.list() });
       return true;
     }
     if (method === "GET" && jobMatch) {
       await context.jobs.load();
       const job = context.jobs.get(decodeURIComponent(jobMatch[1]));
-      if (!job) return false; // fall through to legacy stub jobs in server.ts
-      send(res, 200, { job });
+      if (!job) {
+        fail(req, res, 404, "job_not_found", `no job "${decodeURIComponent(jobMatch[1])}"`);
+        return true;
+      }
+      send(req, res, 200, { job });
       return true;
     }
     if (method === "POST" && jobActionMatch) {
@@ -215,18 +309,18 @@ export async function handleEngineRoute(
       const job = jobActionMatch[2] === "cancel"
         ? await context.jobs.cancel(id)
         : await context.jobs.resume(id);
-      send(res, 200, { job });
+      send(req, res, 200, { job });
       return true;
     }
 
     if (method === "POST" && path === "/probe") {
-      const p = checkPath(context, body.path ?? body.uri, "path");
-      send(res, 200, { probe: await probe(p) });
+      const p = await checkPath(context, body.path ?? body.uri, "path");
+      send(req, res, 200, { probe: await probe(p) });
       return true;
     }
 
     if (method === "POST" && path === "/qc") {
-      const p = checkPath(context, body.path ?? body.uri, "path");
+      const p = await checkPath(context, body.path ?? body.uri, "path");
       let timeline: TimelineIR | undefined;
       if (body.projectId || body.timeline) timeline = (await resolveTimeline(context, body)).timeline;
       const qc = await runQc(p, {
@@ -236,26 +330,37 @@ export async function handleEngineRoute(
         loudnessToleranceLu: typeof body.loudnessToleranceLu === "number" ? body.loudnessToleranceLu : undefined,
         maxTruePeakDbtp: typeof body.maxTruePeakDbtp === "number" ? body.maxTruePeakDbtp : undefined,
       });
-      send(res, 200, { qc });
+      send(req, res, 200, { qc });
       return true;
     }
 
     if (method === "POST" && path === "/variants") {
       const { timeline, assets, grades } = await resolveTimeline(context, body);
+      if (body.aspects !== undefined && !Array.isArray(body.aspects)) {
+        throw new EngineError("invalid_aspect", "aspects must be an array");
+      }
       const aspects = (Array.isArray(body.aspects) ? body.aspects : ["9:16", "1:1", "4:5"]) as string[];
+      if (aspects.length === 0) {
+        throw new EngineError("invalid_aspect", "aspects must not be empty");
+      }
       for (const a of aspects) {
         if (!ASPECT_SET.has(a)) throw new EngineError("invalid_aspect", `aspect must be one of ${[...ASPECT_SET].join(", ")}`);
+      }
+      // Duplicates would plan/render the same variant twice to the same
+      // output path, racing/overwriting when maxConcurrent > 1.
+      if (new Set(aspects).size !== aspects.length) {
+        throw new EngineError("invalid_aspect", `aspects must not contain duplicates: ${aspects.join(", ")}`);
       }
       let trackPoints;
       if (typeof body.trackPath === "string" && body.trackPath) {
         const tracker = body.tracker === "centre" ? new CentreTracker() : new SaliencyTracker();
-        trackPoints = await tracker.track(checkPath(context, body.trackPath, "trackPath"));
+        trackPoints = await tracker.track(await checkPath(context, body.trackPath, "trackPath"));
       }
       const variants = planVariants(timeline, aspects as Aspect[], { trackPoints });
       const response: Record<string, unknown> = { variants, trackPoints };
       if (body.render === true) {
-        const outputDir = checkPath(context, body.outputDir, "outputDir");
-        for (const asset of assets) checkPath(context, asset.uri, `asset ${asset.id} uri`);
+        const outputDir = await checkPath(context, body.outputDir, "outputDir");
+        for (const asset of assets) await checkPath(context, asset.uri, `asset ${asset.id} uri`);
         const jobs = [];
         for (const variant of variants) {
           const outputPath = join(outputDir, `variant-${variant.aspect.replace(":", "x")}.mp4`);
@@ -263,8 +368,8 @@ export async function handleEngineRoute(
             kind: "render",
             label: `variant ${variant.aspect}`,
             render: {
-              timeline, assets, grades, outputPath,
-              aspect: variant.aspect, fit: "crop", focal: variant.focal,
+              timeline: applyVariantToTimeline(timeline, variant), assets, grades, outputPath,
+              aspect: variant.aspect, fit: "crop",
               crf: typeof body.crf === "number" ? body.crf : undefined,
               preset: typeof body.preset === "string" ? body.preset : undefined,
             },
@@ -272,7 +377,7 @@ export async function handleEngineRoute(
         }
         response.jobs = jobs;
       }
-      send(res, 200, response);
+      send(req, res, 200, response);
       return true;
     }
 
@@ -280,7 +385,7 @@ export async function handleEngineRoute(
   } catch (e) {
     const err = e as { code?: string; message?: string };
     const code = err.code ?? "engine_error";
-    fail(res, statusFor(code), code, err.message ?? String(e));
+    fail(req, res, statusFor(code), code, err.message ?? String(e));
     return true;
   }
 }

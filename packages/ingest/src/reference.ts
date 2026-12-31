@@ -8,7 +8,7 @@
  * caps, LUT/grade at partial strength) plus copyright warnings.
  */
 import { readFile } from "node:fs/promises";
-import { FFMPEG, hasFfmpeg, probe, run, type ProbeResult } from "../../engine/src/index.ts";
+import { FFMPEG, assertReadableFile, hasFfmpeg, probe, run, type ProbeResult } from "../../engine/src/index.ts";
 import type { ColourIR, Op } from "../../core-ir/src/index.ts";
 import { IngestError } from "./types.ts";
 
@@ -45,8 +45,11 @@ export function median(xs: number[]): number {
 
 /** Scene-cut timestamps via ffmpeg scene detection (threshold 0.4). */
 export async function detectCuts(path: string): Promise<number[]> {
+  // Local readable file only: never hand ffmpeg a URL or unvalidated path
+  // (ffmpeg would happily open remote inputs from exported helpers too).
+  const mediaPath = await assertReadableFile(path);
   const { stderr } = await run(FFMPEG, [
-    "-hide_banner", "-i", path,
+    "-hide_banner", "-i", mediaPath,
     "-filter:v", "select='gt(scene,0.4)',metadata=print",
     "-f", "null", "-",
   ], { timeoutMs: 10 * 60_000 }).catch((e: Error & { stderr?: string }) => ({ stdout: "", stderr: e.message }));
@@ -76,10 +79,11 @@ async function loudness(path: string): Promise<ReferenceProfile["loudness"]> {
 
 /** Mean colour / saturation / contrast from sampled frames (signalstats). */
 export async function colourStats(path: string): Promise<ReferenceProfile["colour"]> {
+  const mediaPath = await assertReadableFile(path);
   const fallback = { meanRgb: [128, 128, 128] as [number, number, number], saturation: 0.3, warmth: 0, contrast: 0.5 };
   try {
     const { stderr } = await run(FFMPEG, [
-      "-hide_banner", "-i", path, "-vf", "fps=1,signalstats,metadata=print",
+      "-hide_banner", "-i", mediaPath, "-vf", "fps=1,signalstats,metadata=print",
       "-f", "null", "-",
     ], { timeoutMs: 10 * 60_000 });
     const pick = (key: string): number[] =>
@@ -182,12 +186,15 @@ export async function analyseReference(
   if (!(await hasFfmpeg())) {
     throw new IngestError("ffmpeg_missing", "ffmpeg is required for reference analysis (install ffmpeg or set TENX_FFMPEG)");
   }
-  const p = opts.probeResult ?? (await probe(path));
+  // Validate even when the caller supplies a probeResult: downstream helpers
+  // hand this path to ffmpeg, which must never receive a URL/unvalidated path.
+  const mediaPath = await assertReadableFile(path);
+  const p = opts.probeResult ?? (await probe(mediaPath));
   const [cuts, loud, colour, tmp, caps] = await Promise.all([
-    p.hasVideo ? detectCuts(path) : Promise.resolve([] as number[]),
-    p.hasAudio ? loudness(path) : Promise.resolve({} as ReferenceProfile["loudness"]),
-    p.hasVideo ? colourStats(path) : Promise.resolve({ meanRgb: [128, 128, 128] as [number, number, number], saturation: 0.3, warmth: 0, contrast: 0.5 }),
-    p.hasAudio ? tempo(path) : Promise.resolve({ confidence: 0, energy: "medium" } as ReferenceProfile["tempo"]),
+    p.hasVideo ? detectCuts(mediaPath) : Promise.resolve([] as number[]),
+    p.hasAudio ? loudness(mediaPath) : Promise.resolve({} as ReferenceProfile["loudness"]),
+    p.hasVideo ? colourStats(mediaPath) : Promise.resolve({ meanRgb: [128, 128, 128] as [number, number, number], saturation: 0.3, warmth: 0, contrast: 0.5 }),
+    p.hasAudio ? tempo(mediaPath) : Promise.resolve({ confidence: 0, energy: "medium" } as ReferenceProfile["tempo"]),
     captionStyle(opts.subtitlesPath),
   ]);
   const boundaries = [0, ...cuts, p.durationMs];
@@ -240,7 +247,10 @@ export interface ReferenceMatchPlan {
  * caption guidance as notes (cutting the user's footage stays a Director
  * plan with diff approval, never an automatic copy of reference cuts).
  */
-export function profileToMatchPlan(profile: ReferenceProfile): ReferenceMatchPlan {
+export function profileToMatchPlan(
+  profile: ReferenceProfile,
+  opts: { hasMusic?: boolean } = {},
+): ReferenceMatchPlan {
   const notes: string[] = [];
   const warnings = [...profile.warnings];
   const grade: ColourIR = {
@@ -257,9 +267,13 @@ export function profileToMatchPlan(profile: ReferenceProfile): ReferenceMatchPla
   };
   const ops: Op[] = [{ type: "colour.upsertGrade", grade }];
   notes.push(`Grade toward reference colour at partial strength (saturation ${grade.cdl.saturation.toFixed(2)}, warmth ${grade.temperature}K); protect skin tones, check scopes.`);
+// Note only, never an op: music.setTempo throws no_music on projects
+  // without a music track, which would abort the whole atomic batch.
   if (profile.tempo.bpm && profile.tempo.confidence >= 0.15) {
-    ops.push({ type: "music.setTempo", bpm: profile.tempo.bpm });
-    notes.push(`Generate/licence music at ~${profile.tempo.bpm} BPM, ${profile.tempo.energy} energy, ducked under speech.`);
+    const bpm = `~${profile.tempo.bpm} BPM, ${profile.tempo.energy} energy`;
+    notes.push(opts.hasMusic
+      ? `Music track present (${bpm}); match tempo and duck narration/ambience under it rather than generating a new bed.`
+      : `Generate/licence music at ${bpm}, ducked under speech.`)
   }
   const cpm = Math.min(profile.cuts.cutsPerMinute, 30); // restraint cap
   notes.push(`Pacing target ~${cpm} cuts/min (median shot ${(profile.cuts.medianShotMs / 1000).toFixed(1)}s), hook inside ${(profile.structure.hookMs / 1000).toFixed(1)}s; keep residual pauses (never zero silence), vary shot lengths.`);

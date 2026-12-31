@@ -8,8 +8,58 @@ import { validateProject, type Project } from "../../core-ir/src/index.ts";
 import { projectStats } from "./summary.ts";
 import type { QcIssue, QcOptions, QcReport } from "./types.ts";
 
+/** Greedy word-wrap at the hard per-line limit; explicit newlines are
+ *  honoured as authored line breaks. A single over-long word stays whole
+ *  on its own line so the caller can flag it. */
+function wrapCaptionLines(text: string, maxCharsPerLine: number): string[] {
+  // Authored line breaks are the actual line splits: validate them as-is.
+  if (text.includes("\n")) return text.split("\n");
+  const lines: string[] = [];
+  for (const authored of text.split("\n")) {
+    let line = "";
+    for (const word of authored.split(/\s+/).filter(Boolean)) {
+      if (line && line.length + 1 + word.length > maxCharsPerLine) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = line ? `${line} ${word}` : word;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
 export function runQc(project: Project, opts: QcOptions = {}): QcReport {
   const issues: QcIssue[] = [];
+  // Malformed projects: report structural errors instead of crashing on
+  // dereferences after validation has already flagged them.
+  const malformed: string[] = [];
+  if (!project || typeof project !== "object") malformed.push("project must be an object");
+  else {
+    if (!Array.isArray(project.assets)) malformed.push("project.assets must be an array");
+    if (!Array.isArray(project.colourGrades)) malformed.push("project.colourGrades must be an array");
+    if (!project.timeline || typeof project.timeline !== "object") malformed.push("project.timeline must be an object");
+    else if (!Array.isArray(project.timeline.tracks)) malformed.push("project.timeline.tracks must be an array");
+  }
+  if (malformed.length > 0) {
+    const target = opts.targetLufs ?? -14;
+    return {
+      ok: false,
+      issues: malformed.map((message) => ({ severity: "error" as const, code: "invalid_project", message })),
+      counts: { error: malformed.length, warning: 0, info: 0 },
+      loudness: {
+        targetLufs: target, measuredLufs: opts.measuredLufs, status: "no-audio",
+        truePeakCeilingDbtp: opts.truePeakCeilingDbtp ?? -1,
+        measuredTruePeakDbtp: opts.measuredTruePeakDbtp,
+      },
+      metrics: {
+        cutDensityPerMinute: 0, captionMaxCharsPerSec: 0, captionMaxLines: 0,
+        skinHueDeviationProxy: 0, maxZoomJump: 0, maxReframeJump: 0,
+      },
+      stats: { durationMs: 0, videoClips: 0, audioClips: 0, captionClips: 0, grades: 0, hasMusic: false },
+    };
+  }
   const targetLufs = opts.targetLufs ?? -14;
   const tolerance = opts.loudnessToleranceLu ?? 1;
   const fontPx = opts.captionFontSizePx ?? 54;
@@ -26,11 +76,17 @@ export function runQc(project: Project, opts: QcOptions = {}): QcReport {
     add({ severity: issue.severity, code: issue.code, message: issue.message, path: issue.path });
   }
 
-  const assetById = new Map(project.assets.map((a) => [a.id, a]));
-  const gradeIds = new Set(project.colourGrades.map((g) => g.id));
+  const assetById = new Map(
+    project.assets.filter((a) => a && typeof a === "object").map((a) => [a.id, a]),
+  );
+  const gradeIds = new Set(
+    project.colourGrades.filter((g) => g && typeof g === "object").map((g) => g.id),
+  );
+  const timelineWidth = Number.isFinite(project.timeline.width) ? project.timeline.width : 0;
+  const timelineHeight = Number.isFinite(project.timeline.height) ? project.timeline.height : 0;
   // Caption safe area: keep text inside the middle 90% width; estimate how
   // many characters fit on one line at the caption font size.
-  const charsPerLine = Math.max(12, Math.floor((project.timeline.width * 0.9) / (fontPx * 0.55)));
+  const charsPerLine = Math.max(12, Math.floor((timelineWidth * 0.9) / (fontPx * 0.55)));
   let audioClips = 0;
   let videoClips = 0;
   let captionMaxCps = 0;
@@ -41,12 +97,30 @@ export function runQc(project: Project, opts: QcOptions = {}): QcReport {
   let captionWords = 0;
   let captionSpanMs = 0;
 
+  // The renderer uses the first non-muted video track as the picture
+  // track and skips muted tracks entirely; QC mirrors that.
+  const pictureTrack = project.timeline.tracks.find(
+    (tr) => tr && tr.kind === "video" && !tr.muted && Array.isArray(tr.clips) && tr.clips.length > 0,
+  );
+  let captionClips = 0;
+  let renderedDurationMs = 0;
   for (const track of project.timeline.tracks) {
-    const clips = [...track.clips].sort((a, b) => a.startMs - b.startMs);
+    if (!track || typeof track !== "object" || track.muted || !Array.isArray(track.clips)) continue;
+    const clips = [...track.clips]
+      .filter((c) => c && typeof c === "object" && Number.isFinite(c.startMs) && Number.isFinite(c.durationMs))
+      .sort((a, b) => a.startMs - b.startMs);
+    // Rendered duration: picture + audio + caption tracks only (muted and
+    // secondary video/effect tracks do not extend the export).
+    if (track === pictureTrack || track.kind === "audio" || track.kind === "caption") {
+      for (const clip of clips) {
+        renderedDurationMs = Math.max(renderedDurationMs, clip.startMs + clip.durationMs);
+      }
+    }
+    if (track.kind === "caption") captionClips += clips.length;
     clips.forEach((clip, i) => {
       const at = { trackId: track.id, clipId: clip.id, path: `${track.id}/${clip.id}` };
       if (track.kind === "audio") audioClips += 1;
-      if (track.kind === "video") { videoClips += 1; videoShotLengths.push(clip.durationMs); }
+      if (track === pictureTrack) { videoClips += 1; videoShotLengths.push(clip.durationMs); }
       for (const property of ["scale", "cropScale"] as const) {
         const kfs = (clip.keyframes ?? []).filter((k) => k.property === property && typeof k.value === "number")
           .sort((a, b) => a.atMs - b.atMs);
@@ -73,7 +147,7 @@ export function runQc(project: Project, opts: QcOptions = {}): QcReport {
           fix: "Trim or move one clip so the track is sequential.",
         });
       }
-      if (track.kind === "video" && next) {
+      if (track === pictureTrack && next) {
         const gap = next.startMs - (clip.startMs + clip.durationMs);
         if (gap > 500) {
           add({
@@ -83,21 +157,21 @@ export function runQc(project: Project, opts: QcOptions = {}): QcReport {
           });
         }
       }
-      if (track.kind === "video" && i === 0 && clip.startMs > 1000) {
+      if (track === pictureTrack && i === 0 && clip.startMs > 1000) {
         add({
           ...at, severity: "warning", code: "black_leading_gap",
           message: `first video clip starts at ${clip.startMs}ms; viewers see black first`,
           fix: "Move the first clip to 0 or add an intro card.",
         });
       }
-      if (track.kind === "video" && clip.opacity === 0) {
+      if (track === pictureTrack && clip.opacity === 0) {
         add({
           ...at, severity: "error", code: "black_clip",
           message: `video clip "${clip.id}" has opacity 0 (renders black)`,
           fix: "Raise opacity or remove the clip.",
         });
       }
-      if (track.kind === "video" && /^(black|blank|slug)$/i.test(clip.label ?? "")) {
+      if (track === pictureTrack && /^(black|blank|slug)$/i.test(clip.label ?? "")) {
         add({
           ...at, severity: "warning", code: "black_clip",
           message: `video clip "${clip.id}" is labelled "${clip.label}"`,
@@ -142,18 +216,20 @@ export function runQc(project: Project, opts: QcOptions = {}): QcReport {
         if (track.kind === "caption" && !text.trim()) {
           add({ ...at, severity: "error", code: "empty_caption", message: `caption clip "${clip.id}" has no text`, fix: "Add text or delete the clip." });
         }
-        // Cue hard gates apply to caption-track cues; caption text on a
-        // video clip is transcript metadata, not a displayed cue.
-        if (text && track.kind === "caption") {
-          const lines = Math.ceil(text.length / charsPerLine);
-          captionMaxLines = Math.max(captionMaxLines, lines);
-          const vertical = project.timeline.height > project.timeline.width;
+        // Cue hard gates apply to every displayed caption: the renderer
+        // burns in caption-track cues AND caption text on video clips.
+        if (text && (track.kind === "caption" || track.kind === "video")) {
+          const vertical = timelineHeight > timelineWidth;
           const maxCharsPerLine = vertical ? 25 : 42;
           const maxLines = vertical ? 3 : 2;
-          if (text.length > maxCharsPerLine * maxLines) {
+          const wrapped = wrapCaptionLines(text, maxCharsPerLine);
+          const lines = Math.max(Math.ceil(text.length / charsPerLine), wrapped.length);
+          captionMaxLines = Math.max(captionMaxLines, lines);
+          const longestLine = Math.max(0, ...wrapped.map((l) => l.length));
+          if (wrapped.length > maxLines || longestLine > maxCharsPerLine) {
             add({
               ...at, severity: "error", code: "caption_line_too_long",
-              message: `caption "${text.slice(0, 40)}…" is ${text.length} chars (hard gate: ${maxLines} lines x ${maxCharsPerLine} chars)`,
+              message: `caption "${text.slice(0, 40)}…" wraps to ${wrapped.length} line(s), longest ${longestLine} chars (hard gate: ${maxLines} lines x ${maxCharsPerLine} chars)`,
               fix: "Split into shorter cues.",
             });
           }
@@ -173,7 +249,7 @@ export function runQc(project: Project, opts: QcOptions = {}): QcReport {
           if (lines > maxLines) {
             add({
               ...at, severity: "warning", code: "caption_safe_area",
-              message: `caption "${text.slice(0, 40)}…" needs ~${lines} lines at ${fontPx}px in a ${project.timeline.width}px frame (safe area is ${maxLines} lines / ${charsPerLine} chars)`,
+              message: `caption "${text.slice(0, 40)}…" needs ~${lines} lines at ${fontPx}px in a ${timelineWidth}px frame (safe area is ${maxLines} lines / ${charsPerLine} chars)`,
               fix: "Split into shorter caption clips (max ~4 words each).",
             });
           }
@@ -217,6 +293,7 @@ export function runQc(project: Project, opts: QcOptions = {}): QcReport {
   }
 
   for (const asset of project.assets) {
+    if (!asset || typeof asset !== "object") continue;
     if (!asset.uri) {
       add({ severity: "error", code: "missing_asset", path: `assets/${asset.id}`, message: `asset "${asset.id}" has no uri`, fix: "Relink the media file." });
     } else if (/^https?:\/\//i.test(asset.uri)) {
@@ -225,6 +302,7 @@ export function runQc(project: Project, opts: QcOptions = {}): QcReport {
   }
   let skinHueDeviationProxy = 0;
   for (const grade of project.colourGrades) {
+    if (!grade || typeof grade !== "object") continue;
     const slope = grade.cdl?.slope ?? [1, 1, 1];
     const spread = Math.max(...slope) - Math.min(...slope);
     skinHueDeviationProxy = Math.max(skinHueDeviationProxy, spread);
@@ -260,8 +338,18 @@ export function runQc(project: Project, opts: QcOptions = {}): QcReport {
       fix: "Blend processed skin with the original; remove the temporary, keep the permanent.",
     });
   }
-  if (videoClips > 0 && audioClips === 0 && !project.music) {
-    add({ severity: "warning", code: "no_audio", message: "timeline has video but no audio clips or music", fix: "Add dialogue/music or confirm a silent export." });
+  // Renderable audio = unmuted audio-track clips, or embedded picture
+  // audio the caller has confirmed. MIDI project.music is not rendered
+  // as audio, so it never counts as proof of sound.
+  const hasRenderableAudio = audioClips > 0 || opts.hasEmbeddedAudio === true;
+  if (videoClips > 0 && !hasRenderableAudio) {
+    add({
+      severity: "warning", code: "no_audio",
+      message: project.music
+        ? "timeline has video and MIDI music but no renderable audio (MIDI is not rendered); export would be silent"
+        : "timeline has video but no audio clips or confirmed embedded audio",
+      fix: "Add dialogue/music audio, confirm embedded audio, or confirm a silent export.",
+    });
   }
   if (videoClips === 0) {
     add({ severity: "warning", code: "no_video", message: "timeline has no video clips", fix: "Add footage before export." });
@@ -269,7 +357,7 @@ export function runQc(project: Project, opts: QcOptions = {}): QcReport {
 
   // Loudness target field: explicit target, honest when unmeasured.
   let loudnessStatus: QcReport["loudness"]["status"];
-  if (audioClips === 0 && !project.music) {
+  if (!hasRenderableAudio) {
     loudnessStatus = "no-audio";
   } else if (opts.measuredLufs === undefined) {
     loudnessStatus = "unmeasured";
@@ -296,7 +384,13 @@ export function runQc(project: Project, opts: QcOptions = {}): QcReport {
     });
     if (loudnessStatus === "pass") loudnessStatus = "fail";
   }
-  const stats = projectStats(project);
+  const stats = {
+    ...projectStats(project),
+    durationMs: renderedDurationMs,
+    videoClips,
+    audioClips,
+    captionClips,
+  };
   const durationMin = Math.max(stats.durationMs / 60_000, 1 / 60);
   const cutDensityPerMinute = videoClips > 1 ? (videoClips - 1) / durationMin : 0;
   if (cutDensityPerMinute > maxCutsPerMinute && stats.durationMs >= 30_000) {

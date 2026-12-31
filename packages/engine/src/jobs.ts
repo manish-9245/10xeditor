@@ -59,11 +59,16 @@ export class JobManager {
   #maxConcurrent: number;
   #running = 0;
   #loaded = false;
+  #loading: Promise<JobRecord[]> | undefined;
   #waiters = new Map<string, ((job: JobRecord) => void)[]>();
 
   constructor(dir: string, opts: { maxConcurrent?: number } = {}) {
     this.dir = localPath(dir);
-    this.#maxConcurrent = Math.max(1, Math.floor(opts.maxConcurrent ?? 1));
+    // NaN/Infinity must not survive: `#running < NaN` is always false and
+    // every job would stay queued forever.
+    const mc = opts.maxConcurrent;
+    this.#maxConcurrent = typeof mc === "number" && Number.isFinite(mc)
+      ? Math.max(1, Math.floor(mc)) : 1;
     this.register("render", async (spec, ctx) => {
       if (!spec.render) throw new EngineError("invalid_job", 'render job needs spec.render (RenderRequest)');
       return renderTimeline(spec.render, { signal: ctx.signal, onProgress: ctx.onProgress });
@@ -74,8 +79,19 @@ export class JobManager {
     this.#executors.set(kind, executor);
   }
 
-  /** Load persisted jobs; unfinished ones become "interrupted" (not auto-run). */
+  /**
+   * Load persisted jobs; unfinished ones become "interrupted" (not auto-run).
+   * Idempotent for a live manager: polling load() (e.g. GET /jobs) must not
+   * flip an active job to "interrupted", resurrect stale on-disk state over
+   * a fresher in-memory record, or orphan the running job's controller.
+   */
   async load(): Promise<JobRecord[]> {
+    if (this.#loaded) return this.list();
+    this.#loading ??= this.#loadOnce().finally(() => { this.#loading = undefined; });
+    return this.#loading;
+  }
+
+  async #loadOnce(): Promise<JobRecord[]> {
     await mkdir(this.dir, { recursive: true });
     const files = await readdir(this.dir).catch(() => [] as string[]);
     for (const file of files) {
@@ -83,6 +99,7 @@ export class JobManager {
       try {
         const job = JSON.parse(await readFile(join(this.dir, file), "utf8")) as JobRecord;
         if (!job.id || !ID_RE.test(job.id)) continue;
+        if (this.#jobs.has(job.id)) continue; // in-memory record is fresher
         if (job.status === "running" || job.status === "queued") {
           job.status = "interrupted";
           job.updatedAt = new Date().toISOString();
@@ -219,7 +236,10 @@ export class JobManager {
     const waiters = this.#waiters.get(job.id);
     if (!waiters) return;
     this.#waiters.delete(job.id);
-    for (const w of waiters) w(structuredClone(job));
+    for (const w of waiters) {
+      try { w(structuredClone(job)); }
+      catch { w(JSON.parse(JSON.stringify(job)) as JobRecord); }
+    }
   }
 
   #pump(): void {
@@ -248,6 +268,7 @@ export class JobManager {
       const result = await executor(job.spec, {
         signal: controller.signal,
         onProgress: (pct) => {
+          if (!Number.isFinite(pct)) return;
           job.progress = Math.max(0, Math.min(100, Math.round(pct)));
           job.updatedAt = new Date().toISOString();
           if (Date.now() - lastPersist > 1000) {
@@ -257,7 +278,22 @@ export class JobManager {
         },
       });
       job.status = controller.signal.aborted ? "cancelled" : "done";
-      if (job.status === "done") { job.progress = 100; job.result = result; }
+      if (job.status === "done") {
+        // Results are persisted and cloned to waiters, so they must
+        // round-trip through JSON. A non-cloneable result (function,
+        // BigInt, cycle, ...) is a normal failed job — it must not let
+        // DataCloneError escape from finally, strand waitFor(), or stop
+        // the queue from pumping.
+        try {
+          if (result !== undefined) structuredClone(result); // rejects functions etc.
+          job.result = result === undefined ? undefined
+            : JSON.parse(JSON.stringify(result)) as unknown;
+        } catch {
+          throw new EngineError("invalid_job_result",
+            `executor for kind "${job.kind}" returned a non-JSON-serialisable result`);
+        }
+        job.progress = 100;
+      }
     } catch (e) {
       const err = e as { code?: string; message?: string };
       if (controller.signal.aborted || err.code === "cancelled") {

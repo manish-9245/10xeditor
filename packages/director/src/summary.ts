@@ -51,15 +51,18 @@ export function summarizeProject(project: Project): ProjectSummary {
 }
 
 export function projectStats(project: Project): ProjectStats {
+  const tracks = Array.isArray(project?.timeline?.tracks) ? project.timeline.tracks : [];
   const count = (kind: string) =>
-    project.timeline.tracks.filter((t) => t.kind === kind).reduce((n, t) => n + t.clips.length, 0);
+    tracks
+      .filter((t) => t && typeof t === "object" && t.kind === kind && Array.isArray(t.clips))
+      .reduce((n, t) => n + t.clips.length, 0);
   return {
     durationMs: timelineDurationMs(project),
     videoClips: count("video"),
     audioClips: count("audio"),
     captionClips: count("caption"),
-    grades: project.colourGrades.length,
-    hasMusic: project.music !== undefined,
-    musicBpm: project.music?.bpm,
+    grades: Array.isArray(project?.colourGrades) ? project.colourGrades.length : 0,
+    hasMusic: project?.music !== undefined,
+    musicBpm: project?.music?.bpm,
   };
 }

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type {
   AgentOp, AspectRatio, BatchItem, CaptionStyle, ChatMessage, Grade, MusicNote,
-  ProviderInfo, ProviderKind, RenderJob, StudioMode, Track, TranscriptWord,
+  ProviderInfo, RenderJob, StudioMode, Track, TranscriptWord,
 } from './types'
 import { DURATION, MOCK_PROVIDERS, TRACKS, TRANSCRIPT } from './data'
 
@@ -48,8 +48,15 @@ export const lofiNotes = (root = 57): MusicNote[] => {
   return notes
 }
 
+/** First bottom-panel tab per mode (Grade is a tab inside Photo/Video). */
+export const DEFAULT_PANEL_TAB: Record<StudioMode, string> = {
+  video: 'transcript', photo: 'photo', music: 'studio',
+}
+
 interface StudioState {
-  mode: StudioMode; provider: ProviderKind; providers: ProviderInfo[]
+  mode: StudioMode; provider: string; providers: ProviderInfo[]
+  /** Active bottom panel tab (transcript/grade/reference/render/photo/studio/lyrics/packs). */
+  panelTab: string
   daemonOnline: boolean; daemonLabel: string
   playing: boolean; playhead: number; zoom: number; selectedClip: string | null
   captionsOn: boolean; safeAreas: boolean; paletteOpen: boolean
@@ -96,7 +103,7 @@ function rippleTrim(tracks: Record<StudioMode, Track[]>, seconds: number) {
 }
 
 export const useStudio = create<StudioState>((set, get) => ({
-  mode: 'video', provider: 'coding-tool', providers: MOCK_PROVIDERS,
+  mode: 'video', provider: 'coding-tool', providers: MOCK_PROVIDERS, panelTab: 'transcript',
   daemonOnline: false, daemonLabel: 'Probing daemon…',
   playing: false, playhead: 4.2, zoom: 1, selectedClip: 'v1a',
   captionsOn: true, safeAreas: true, paletteOpen: false,
@@ -117,7 +124,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   renderJobs: [],
   qc: { captions: true, safe: true, loudness: false, colour: false, spelling: false, thumbnail: false },
   set: (p) => set(p),
-  setMode: (mode) => set({ mode, selectedClip: null }),
+  setMode: (mode) => set({ mode, selectedClip: null, panelTab: DEFAULT_PANEL_TAB[mode] }),
   togglePlay: () => set((s) => ({ playing: !s.playing })),
   seek: (t) => set({ playhead: Math.min(DURATION, Math.max(0, t)) }),
   tick: (dt) => {

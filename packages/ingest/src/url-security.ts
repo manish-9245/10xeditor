@@ -115,6 +115,12 @@ export function isPrivateIp(ip: string): boolean {
     if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
       return true; // NAT64 well-known prefix 64:ff9b::/96
     }
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) {
+      return true; // NAT64 local-use prefix 64:ff9b:1::/48 (translator can reach private IPv4)
+    }
+    if (g0 === 0x2001 && g1 === 0x0000) return true; // Teredo 2001::/32 (embeds IPv4)
+    if (g0 === 0x2002) return true; // 6to4 2002::/16 (embeds IPv4)
+    if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true; // discard prefix 100::/64
     return false;
   }
   return true; // not an IP at all -> treat as unsafe in IP contexts
@@ -146,7 +152,10 @@ export function validatePublicHttpsUrl(raw: unknown): URL {
   if (url.port && url.port !== "443") {
     throw new IngestError("invalid_url", `non-standard port ${url.port} is refused`);
   }
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  // Strip one trailing root dot ("localhost." / "example.com."): DNS treats
+  // it as the same host, so lexical block checks must too — otherwise
+  // lexical-only callers can be handed a local name in dotted form.
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (!host) throw new IngestError("invalid_url", "URL has no host");
   if (host === "localhost" || BLOCKED_HOST_SUFFIXES.some((s) => host.endsWith(s))) {
     throw new IngestError("private_host", `refusing local/internal host "${host}"`);

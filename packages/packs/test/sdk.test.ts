@@ -43,7 +43,7 @@ test("install copies a pack dir, list finds it, reinstall needs force", async ()
   await writeFile(join(source, "assets", "loop.txt"), "original loop placeholder");
 
   const installed = await installPack(source, { installDir });
-  assert.equal(installed.path, join(installDir, "src-pack"));
+  assert.equal(installed.path, join(installDir, "genre", "src-pack"));
   assert.ok(await stat(join(installed.path, "pack.json")));
   assert.ok(await stat(join(installed.path, "assets", "loop.txt")));
 
@@ -112,9 +112,79 @@ test("CLI: new -> validate -> install -> list, with exit codes", async () => {
   assert.equal(await runCli(["validate", packDir], io), 0);
   assert.equal(await runCli(["install", packDir, "--dir", installDir], io), 0);
   assert.equal(await runCli(["install", packDir, "--dir", installDir], io), 1, "reinstall without --force fails");
+  const beforeList = out.length;
   assert.equal(await runCli(["list", "--dir", installDir, "--json"], io), 0);
-  assert.ok(out.join("\n").includes("cli-pack"));
+  // Assert on the list --json output itself, not earlier `new` output.
+  const listJson = JSON.parse(out.slice(beforeList).join("\n"));
+  assert.ok(Array.isArray(listJson.packs));
+  assert.deepEqual(listJson.packs.map((p: { id: string }) => p.id), ["cli-pack"]);
   assert.equal(await runCli(["validate", join(root, "missing")], io), 1);
   assert.equal(await runCli(["bogus-command"], io), 2);
   assert.equal(await runCli(["validate", "--nope"], io), 2);
+});
+
+test("same id in different kinds installs side by side; list finds both", async () => {
+  const root = await tmp();
+  const installDir = join(root, "installed");
+  const genreSrc = join(root, "genre-src");
+  const gradeSrc = join(root, "grade-src");
+  await createPack(genreSrc, { id: "shared-id", kind: "genre" });
+  await createPack(gradeSrc, { id: "shared-id", kind: "grade" });
+  const a = await installPack(genreSrc, { installDir });
+  const b = await installPack(gradeSrc, { installDir }); // must not collide
+  assert.notEqual(a.path, b.path);
+  const listed = await listInstalledPacks(installDir);
+  assert.deepEqual(
+    listed.packs.map((p) => `${p.pack.kind}/${p.pack.id}`).sort(),
+    ["genre/shared-id", "grade/shared-id"]);
+  // Force-replacing one kind leaves the other untouched.
+  await installPack(genreSrc, { installDir, force: true });
+  assert.equal((await listInstalledPacks(installDir)).packs.length, 2);
+});
+
+test("directory named like its manifest still gets layout checks", async () => {
+  const root = await tmp();
+  const source = join(root, "pack.json"); // a directory literally named pack.json
+  await createPack(source, { id: "tricky", kind: "genre" });
+  await writeFile(join(source, "eval.json"), "{ not json");
+  const validation = await validatePackPath(source);
+  assert.equal(validation.ok, false);
+  assert.ok(validation.issues.some((i) => i.path.endsWith("eval.json")), JSON.stringify(validation.issues));
+  await assert.rejects(installPack(source, { installDir: join(root, "installed") }), PackSdkError);
+});
+
+test("createPack escapes quotes/newlines in JSON template values", async () => {
+  const root = await tmp();
+  const created = await createPack(join(root, "quoted"), {
+    id: "quoted", kind: "grade", name: 'My "Cool"\nPack', author: 'A "B" \\ C',
+  });
+  assert.equal(created.pack.name, 'My "Cool"\nPack');
+  assert.equal(created.pack.author, 'A "B" \\ C');
+  const manifest = JSON.parse(await readFile(join(root, "quoted", "pack.json"), "utf8"));
+  assert.equal(manifest.name, 'My "Cool"\nPack');
+});
+
+test("installPack refuses a symlinked kind directory (no escape from installDir)", async () => {
+  const root = await tmp();
+  const installDir = join(root, "installed");
+  const outside = join(root, "outside");
+  await mkdir(installDir, { recursive: true });
+  await mkdir(outside, { recursive: true });
+  await symlink(outside, join(installDir, "grade"));
+  const created = await createPack(join(root, "escape-grade"), { id: "escape-grade", kind: "grade", author: "tester" });
+  await assert.rejects(
+    () => installPack(created.pack.id === "escape-grade" ? join(root, "escape-grade") : created.files[0], { installDir }),
+    (e: unknown) => e instanceof PackSdkError && e.code === "path_traversal",
+  );
+  const outsideEntries = await readFile(join(outside, "pack.json"), "utf8").catch(() => "absent");
+  assert.equal(outsideEntries, "absent");
+});
+
+test("CLI rejects option-as-value and list positionals", async () => {
+  const out: string[] = [];
+  const err: string[] = [];
+  const io = { stdout: (l: string) => out.push(l), stderr: (l: string) => err.push(l) };
+  assert.equal(await runCli(["install", "--dir", "--force", "some-pack"], io), 2);
+  assert.equal(await runCli(["list", "typo"], io), 2);
+  assert.ok(err.some((l) => /needs a value/.test(l)), err.join("\n"));
 });

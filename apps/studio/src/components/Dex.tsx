@@ -6,12 +6,12 @@ import DexSvg from './DexSvg'
  * creature with headphones, a film-strip scarf, a colour-wheel cheek and a
  * glowing playhead tail. See docs/brand.md for usage guidelines.
  *
- * Raster poses live in public/dex/*.webp (cropped from
- * assets/dex-character-sheet.webp). Motion is CSS transform/opacity only —
- * no blink overlay (impossible on raster); instead bobbing, waving tilt,
- * a spinning conic colour-wheel badge, floating notes/film frames, a
- * confetti burst and a playhead sweep for loading. All animation is
- * disabled under prefers-reduced-motion (see styles.css) and when
+ * The UI mascot is the inline SVG Dex (DexSvg): transparent background,
+ * true per-part animation (bob, blink, waving arm, spinning colour wheel,
+ * floating notes, confetti) via CSS — no baked square edges anywhere.
+ * Raster exports in assets/dex-*.webp (transparent, rendered from the
+ * same SVG) exist for docs/README/store art. All animation is disabled
+ * under prefers-reduced-motion (see styles.css) and when
  * `animated={false}`.
  */
 export type DexPose = 'wave' | 'director' | 'colour' | 'photo' | 'music' | 'celebrate' | 'thinking' | 'icon'
@@ -26,17 +26,6 @@ export interface DexProps {
   /** Accessible label; omit for decorative use (aria-hidden). */
   label?: string
   className?: string
-}
-
-const POSE_SRC: Record<DexPose, string> = {
-  wave: '/dex/wave.webp',
-  director: '/dex/director.webp',
-  colour: '/dex/colour.webp',
-  photo: '/dex/photo.webp',
-  music: '/dex/music.webp',
-  celebrate: '/dex/celebrate.webp',
-  thinking: '/dex/director.webp',
-  icon: '/dex-icon.webp',
 }
 
 const POSE_ALT: Record<DexPose, string> = {
@@ -59,8 +48,6 @@ const STATE_POSE: Record<DexState, DexPose> = {
   empty: 'wave',
 }
 
-const CONFETTI = ['#d4ff3a', '#7c3aed', '#ec4899', '#22d3ee', '#f59e0b', '#a78bfa', '#34d399', '#f472b6']
-
 export function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -78,9 +65,7 @@ export default function Dex({ pose, size = 64, state = 'idle', animated = true, 
   const reducedMotion = usePrefersReducedMotion()
   const motion = animated && !reducedMotion
   const effectivePose = pose ?? STATE_POSE[state]
-  const celebrate = effectivePose === 'celebrate' || state === 'success'
   const style = { '--dex-size': `${size}px`, width: size, height: size } as CSSProperties
-  const [imgFailed, setImgFailed] = useState(false)
 
   return (
     <span
@@ -90,32 +75,7 @@ export default function Dex({ pose, size = 64, state = 'idle', animated = true, 
       aria-label={label}
       aria-hidden={label ? undefined : true}
     >
-      {imgFailed
-        ? <DexSvg pose={effectivePose} size={size} animated={motion} />
-        : <img
-            className="dex-img"
-            src={POSE_SRC[effectivePose]}
-            alt={label ?? ''}
-            width={size}
-            height={size}
-            loading={size > 96 ? 'eager' : 'lazy'}
-            draggable={false}
-            onError={() => setImgFailed(true)}
-          />}
-      {motion && effectivePose === 'colour' && <span className="dex-wheel" aria-hidden />}
-      {motion && effectivePose === 'music' && (
-        <span className="dex-notes" aria-hidden><i>♪</i><i>♫</i><i>♪</i></span>
-      )}
-      {motion && (effectivePose === 'director' || effectivePose === 'photo') && (
-        <span className="dex-frames" aria-hidden><i /><i /><i /></span>
-      )}
-      {motion && celebrate && (
-        <span className="dex-confetti" aria-hidden>
-          {CONFETTI.map((c, i) => (
-            <i key={i} style={{ '--dex-i': i, background: c } as CSSProperties} />
-          ))}
-        </span>
-      )}
+      <DexSvg pose={effectivePose} size={size} animated={motion} label={label} />
       {motion && state === 'loading' && <span className="dex-playhead" aria-hidden />}
       {state === 'error' && <span className="dex-error-badge" aria-hidden>!</span>}
       <span className="dex-sr-only">{label ?? POSE_ALT[effectivePose]}</span>

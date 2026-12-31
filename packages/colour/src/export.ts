@@ -170,7 +170,31 @@ export function ocioConfigToYaml(config: OcioConfig): string {
     lines.push("looks:");
     for (const look of config.looks) {
       lines.push(`  - name: ${q(look.name)}`, `    process_space: ${q(look.processSpace)}`);
-      for (const t of look.transform) lines.push(`    # transform: ${JSON.stringify(t)}`);
+      // Real OCIO transform field (GroupTransform of the look's transforms),
+      // so loading the YAML applies the grade instead of dropping it.
+      lines.push("    transform: !<GroupTransform>", "      children:");
+      if (look.transform.length === 0) lines.push("        []");
+      for (const t of look.transform) {
+        lines.push(`        - !<${t.type}>`);
+        if (t.type === "FileTransform") {
+          lines.push(`          src: ${q(t.src)}`, `          interpolation: ${t.interpolation}`);
+        } else if (t.type === "CDLTransform") {
+          lines.push(
+            `          slope: [${t.slope.join(", ")}]`,
+            `          offset: [${t.offset.join(", ")}]`,
+            `          power: [${t.power.join(", ")}]`,
+            `          saturation: ${t.saturation}`,
+          );
+        } else if (t.type === "ExposureContrastTransform") {
+          lines.push(
+            "          style: linear",
+            `          exposure: ${t.exposure}`,
+            `          contrast: ${t.contrast}`,
+          );
+        } else if (t.type === "MatrixTransform") {
+          lines.push(`          matrix: [${t.matrix.join(", ")}]`);
+        }
+      }
     }
   }
   return lines.join("\n") + "\n";
@@ -188,7 +212,9 @@ function num(n: number): string {
 }
 
 function escapeFilterPath(path: string): string {
-  return path.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
+  // Same filtergraph escaping as the engine's escapeFilterValue.
+  return path.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'")
+    .replace(/\[/g, "\\[").replace(/\]/g, "\\]").replace(/,/g, "\\,").replace(/;/g, "\\;");
 }
 
 /** Sample CDL (per channel) composed with that channel's curve. */

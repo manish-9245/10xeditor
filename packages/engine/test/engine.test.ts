@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Asset, ColourIR, TimelineIR } from "../../core-ir/src/types.ts";
 import {
-  CentreTracker, JobManager, SaliencyTracker, captionSafeAreaCheck,
-  captionsToAss, cropRectForAspect, dimensionsForAspect, hasFfmpeg,
-  localPath, makeProxy, parseBlackdetect, parseLoudnorm, parseSilencedetect,
-  peaksFromPcm, planVariants, probe, renderTimeline, runQc,
+  CentreTracker, FFMPEG, JobManager, SaliencyTracker, applyVariantToTimeline,
+  captionSafeAreaCheck, captionsToAss, collectCaptions, createPeakAggregator,
+  cropOffsetPx, cropRectForAspect, dimensionsForAspect, fitFilter,
+  focalExpression, hasFfmpeg, localPath, loudnessIssues, makeProxy,
+  opacityBrightness, parseBlackdetect, parseLoudnorm, parseSilencedetect,
+  peaksFromPcm, planVariants, probe, renderTimeline, run, runQc,
   saliencyCentroid, thumbnail, waveformPeaks,
 } from "../src/index.ts";
 
@@ -17,7 +19,7 @@ const ffmpegOk = await hasFfmpeg();
 
 function lavfi(args: string[]): Promise<void> {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn("ffmpeg", ["-y", "-v", "error", ...args], { shell: false });
+    const child = spawn(FFMPEG, ["-y", "-v", "error", ...args], { shell: false });
     let err = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (c: string) => { err += c; });
@@ -244,4 +246,184 @@ test("render job through JobManager", async (t) => {
   assert.equal(done.status, "done", done.error?.message);
   assert.equal(done.progress, 100);
   assert.ok((await stat(out)).size > 1000);
+});
+
+test("run(): throwing onStdoutLine rejects instead of crashing the host", async (t) => {
+  if (!ffmpegOk) return t.skip("ffmpeg not available");
+  await assert.rejects(
+    () => run(FFMPEG, ["-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x64:d=1",
+      "-progress", "pipe:1", "-f", "null", "-"],
+      { onStdoutLine: () => { throw new Error("progress boom"); } }),
+    /progress boom/);
+});
+
+test("peak aggregator streams in chunks, matching peaksFromPcm", () => {
+  const pcm = Buffer.alloc(2000);
+  for (let i = 0; i < 1000; i++) pcm.writeInt16LE(Math.round(Math.sin(i / 10) * 30000), i * 2);
+  const agg = createPeakAggregator(1000, 20);
+  agg.push(pcm.subarray(0, 333)); // odd split: carry byte handled
+  agg.push(pcm.subarray(333, 1001));
+  agg.push(pcm.subarray(1001));
+  assert.deepEqual(agg.peaks(), peaksFromPcm(pcm, 20));
+});
+
+test("jobs: load() is idempotent live; NaN concurrency and bad results are safe", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "10xeditor-jobs-cubic-"));
+  const jobs = new JobManager(dir, { maxConcurrent: Number.NaN });
+  let release: (() => void) | undefined;
+  const waitRelease = async () => {
+    for (let i = 0; i < 200 && !release; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(release, "slow executor never started");
+    const fn = release; release = undefined; fn();
+  };
+  jobs.register("slow", async () => {
+    await new Promise<void>((r) => { release = r; });
+    return { ok: true };
+  });
+  jobs.register("bad-result", async () => ({ fn: () => 1 }));
+  const started = await jobs.start({ kind: "slow" });
+  for (let i = 0; i < 200 && jobs.get(started.id)?.status !== "running"; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(jobs.get(started.id)?.status, "running");
+  // Polling load() must not interrupt the live job or orphan its controller.
+  const polled = await jobs.load();
+  assert.equal(polled.find((j) => j.id === started.id)?.status, "running");
+  await waitRelease();
+  assert.equal((await jobs.waitFor(started.id, 5000)).status, "done");
+  assert.equal(jobs.get(started.id)?.status, "done"); // not stale after load
+  // Non-cloneable executor result -> normal failed job, queue keeps pumping.
+  const bad = await jobs.start({ kind: "bad-result" });
+  const badDone = await jobs.waitFor(bad.id, 5000);
+  assert.equal(badDone.status, "failed");
+  assert.equal(badDone.error?.code, "invalid_job_result");
+  const after = await jobs.start({ kind: "slow" });
+  await waitRelease();
+  assert.equal((await jobs.waitFor(after.id, 5000)).status, "done");
+});
+
+test("loudness gate: missing measurement errors; sample peak is not dBTP", () => {
+  const missing = loudnessIssues({ peakDb: -0.5 }, { hasAudio: true });
+  assert.ok(missing.some((i) => i.code === "loudness_unmeasured" && i.severity === "error"));
+  assert.ok(missing.some((i) => i.code === "sample_peak_hot"));
+  assert.ok(!missing.some((i) => i.code === "true_peak_hot"));
+  const hot = loudnessIssues({ integratedLufs: -14, truePeakDbtp: -0.2, peakDb: -3 }, { hasAudio: true });
+  assert.ok(hot.some((i) => i.code === "true_peak_hot"));
+  assert.equal(loudnessIssues({}, { hasAudio: false }).length, 0);
+});
+
+test("focal crop centres the subject; animated focal interpolates", () => {
+  // 1920-wide frame, 608-wide crop: focal 0.25 -> subject at 480, window 176..784.
+  assert.equal(cropOffsetPx(1920, 608, 0.25), 176);
+  assert.equal(cropOffsetPx(1920, 608, 0), 0);
+  assert.equal(cropOffsetPx(1920, 608, 1), 1920 - 608);
+  assert.equal(cropOffsetPx(1920, 608, 0.5), (1920 - 608) / 2);
+  const filter = fitFilter(608, 1080, "crop", { x: "0.2500", y: "0.5000" }, "black");
+  assert.match(filter, /in_w\*\(0\.2500\)-304/);
+  const expr = focalExpression([
+    { atMs: 0, value: 0.2, hold: false }, { atMs: 1000, value: 0.8, hold: false },
+  ]);
+  assert.match(expr, /if\(lt\(t\\,1\.000\)/);
+  assert.match(expr, /0\.2000\+\(0\.6000\)\*\(t-0\.000\)\/1\.000/);
+  assert.equal(opacityBrightness(0), -1);
+  assert.equal(opacityBrightness(1), 0);
+});
+
+test("collectCaptions ignores non-picture video tracks", () => {
+  const timeline: TimelineIR = { fps: 30, width: 320, height: 180, tracks: [
+    { id: "v1", kind: "video", name: "V1", clips: [
+      { id: "c1", startMs: 0, durationMs: 1000, caption: { text: "kept" } }] },
+    { id: "v2", kind: "video", name: "V2", clips: [
+      { id: "c2", startMs: 0, durationMs: 1000, caption: { text: "dropped" } }] },
+    { id: "cap", kind: "caption", name: "C", clips: [
+      { id: "k1", startMs: 1000, durationMs: 1000, caption: { text: "caption track" } }] },
+  ] };
+  assert.deepEqual(collectCaptions(timeline).map((c) => c.text), ["kept", "caption track"]);
+});
+
+test("render guards: overwrite input, overlaps, probe failure; webm/mkv codecs", async (t) => {
+  if (!ffmpegOk) return t.skip("ffmpeg not available");
+  const { dir, timeline, assets, grades, clipA } = await fixture();
+  await assert.rejects(
+    () => renderTimeline({ timeline, assets, grades, outputPath: clipA, preset: "ultrafast" }),
+    /output_overwrites_input|resolves to input/);
+  const overlapping: TimelineIR = structuredClone(timeline);
+  overlapping.tracks[0].clips[1].startMs = 500;
+  await assert.rejects(
+    () => renderTimeline({ timeline: overlapping, assets, grades, outputPath: join(dir, "o.mp4") }),
+    /overlap/);
+  const corrupt = join(dir, "corrupt.mp4");
+  await writeFile(corrupt, "not media at all");
+  const corruptTimeline: TimelineIR = { fps: 15, width: 320, height: 180, tracks: [
+    { id: "v1", kind: "video", name: "V1", clips: [
+      { id: "c1", assetId: "bad", startMs: 0, durationMs: 1000 }] }] };
+  await assert.rejects(
+    () => renderTimeline({ timeline: corruptTimeline,
+      assets: [{ id: "bad", kind: "video", name: "corrupt.mp4", uri: corrupt }],
+      outputPath: join(dir, "bad-out.mp4") }),
+    /ffmpeg|probe|exited/);
+  for (const ext of ["mkv", "webm"] as const) {
+    const out = join(dir, `render.${ext}`);
+    const result = await renderTimeline(
+      { timeline, assets, grades, outputPath: out, preset: "ultrafast", crf: 30 });
+    assert.ok((await stat(out)).size > 1000, ext);
+    assert.equal(result.width, 320);
+    const info = await probe(out);
+    assert.equal(info.hasVideo, true, ext);
+    assert.equal(info.hasAudio, true, ext);
+  }
+});
+
+test("variant ops applied to timeline render portrait with per-clip focals", async (t) => {
+  if (!ffmpegOk) return t.skip("ffmpeg not available");
+  const { dir, timeline, assets, grades } = await fixture();
+  const plans = planVariants(timeline, ["9:16"], {
+    trackPoints: [
+      { atMs: 500, x: 0.2, y: 0.5, confidence: 1 },
+      { atMs: 1500, x: 0.8, y: 0.5, confidence: 1 },
+    ],
+  });
+  const applied = applyVariantToTimeline(timeline, plans[0]);
+  const clips = applied.tracks[0].clips;
+  const focalX = clips.map((c) => c.keyframes?.find((k) => k.property === "reframe.focalX")?.value);
+  assert.deepEqual(focalX, [0.2, 0.8]); // per-clip, not first clip's for all
+  assert.equal(timeline.tracks[0].clips[0].keyframes, undefined); // input untouched
+  // No aspect/focal in the request: aspect keyframes + frame size drive it.
+  const out = join(dir, "variant-applied.mp4");
+  const result = await renderTimeline(
+    { timeline: applied, assets, grades, outputPath: out, preset: "ultrafast", crf: 28 });
+  assert.ok(result.height > result.width, `${result.width}x${result.height}`);
+  const info = await probe(out);
+  assert.equal(info.width, result.width);
+  assert.equal(info.height, result.height);
+});
+
+test("caption tail extends render duration; saliency pre-aborted spawns nothing", async (t) => {
+  if (!ffmpegOk) return t.skip("ffmpeg not available");
+  const { dir, timeline, assets, grades, clipA } = await fixture();
+  const withTail: TimelineIR = structuredClone(timeline);
+  withTail.tracks[2].clips.push(
+    { id: "cap3", startMs: 2000, durationMs: 1500, caption: { text: "tail caption" } });
+  const out = join(dir, "tail.mp4");
+  await renderTimeline({ timeline: withTail, assets, grades, outputPath: out, preset: "ultrafast", crf: 28 });
+  const info = await probe(out);
+  assert.ok(info.durationMs > 3000, `duration ${info.durationMs} should cover caption tail`);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    () => new SaliencyTracker().track(clipA, { signal: controller.signal }), /cancelled/);
+  await assert.rejects(
+    () => waveformPeaks(clipA, { signal: controller.signal }), /cancelled/);
+});
+
+test("proxy/thumbnail refuse symlink-aliased output (overwrite-input guard)", async (t) => {
+  if (!ffmpegOk) return t.skip("ffmpeg not available");
+  const { dir, clipA } = await fixture();
+  const linkOut = join(dir, "alias.mp4");
+  await symlink(clipA, linkOut);
+  await assert.rejects(() => makeProxy(clipA, linkOut), /output_overwrites_input|cancelled/);
+  await assert.rejects(() => thumbnail(clipA, linkOut), /output_overwrites_input/);
+  // Source untouched.
+  const info = await probe(clipA);
+  assert.ok(info.durationMs > 0);
 });

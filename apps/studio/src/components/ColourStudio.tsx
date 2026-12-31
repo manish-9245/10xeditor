@@ -179,9 +179,9 @@ const SLIDERS: { key: 'temperature' | 'tint' | 'saturation' | 'exposure' | 'cont
 export default function ColourStudio() {
   const { grade, setGrade, showBefore, set, playhead, showToast } = useStudio()
   return (
-    <section className="side-card studio-panel" aria-label="Colour studio">
+    <section className="side-card studio-panel" aria-label="Grade">
       <div className="panel-head">
-        <Dex pose="colour" size={30} /><strong>Colour studio</strong>
+        <Dex pose="colour" size={30} /><strong>Grade</strong>
         <span className="badge ghost">lift · gamma · gain</span><span className="spacer" />
         <button className={`mini-btn ${showBefore ? 'on' : ''}`} aria-pressed={showBefore}
           onClick={() => set({ showBefore: !showBefore })}>{showBefore ? 'Showing BEFORE' : 'Before / after'}</button>

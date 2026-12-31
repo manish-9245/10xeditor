@@ -46,7 +46,7 @@ export function Inspector() {
 }
 
 export function Packs() {
-  const { mode, appliedPacks, applyPack, setMode } = useStudio()
+  const { mode, appliedPacks, applyPack, setMode, set } = useStudio()
   const ordered = [...PACKS].sort((a, b) => Number(b.mode === mode) - Number(a.mode === mode))
 
   return (
@@ -70,8 +70,13 @@ export function Packs() {
               <p>{p.blurb}</p>
               <button
                 className={applied ? 'applied' : ''}
-                onClick={() => { if (p.mode !== mode) setMode(p.mode); applyPack(p.id, p.name) }}
-              >{applied ? '✓ Applied' : p.mode === mode ? 'Apply pack' : `Open in ${p.mode} →`}</button>
+                onClick={() => {
+                  // Grade packs open the Grade tab inside Photo/Video.
+                  if (p.category === 'Grade') set({ mode: p.mode, panelTab: 'grade' })
+                  else if (p.mode !== mode) setMode(p.mode)
+                  applyPack(p.id, p.name)
+                }}
+              >{applied ? '✓ Applied' : p.category === 'Grade' ? 'Open Grade →' : p.mode === mode ? 'Apply pack' : `Open in ${p.mode} →`}</button>
             </article>
           )
         })}

@@ -35,6 +35,7 @@ function talkingHead(): Project {
 
 test("builtin brain plans cleanup+captions+grade+reframe+music as real ops", async () => {
   const project = talkingHead();
+  const untouched = structuredClone(project);
   const director = new Director();
   const plan = await director.plan(
     "Clean up this talking head, add captions, teal grade, 9:16 reframe variant, lofi music score, normalise loudness",
@@ -50,9 +51,8 @@ test("builtin brain plans cleanup+captions+grade+reframe+music as real ops", asy
   const loudness = plan.steps.find((s) => s.id === "loudness");
   assert.equal(loudness?.params?.targetLufs, -14);
   assert.ok(loudness?.deferredReason);
-  // Planning never mutates the input.
-  assert.equal(project.timeline.tracks[0].clips.length, 1);
-  assert.equal(project.opLog.length, 0);
+  // Planning never mutates the input (full deep comparison).
+  assert.deepEqual(project, untouched);
 });
 
 test("approve applies ops, QC passes, state machine locks afterwards", async () => {
@@ -66,7 +66,7 @@ test("approve applies ops, QC passes, state machine locks afterwards", async () 
   assert.ok(applied.opLog.length > 0);
   assert.ok(applied.opLog.every((r) => r.actor === "director:builtin-rules"));
   const captions = applied.timeline.tracks.find((t) => t.kind === "caption");
-  assert.ok(captions && captions.clips.length >= 2);
+  assert.ok(captions && captions.clips.length >= 1); // phrase segmentation: one broadcast cue for one short sentence
   assert.ok(!captions.clips.some((c) => /\bum\b/.test(c.caption?.text ?? "")), "filler word cut from captions too");
   assert.ok(applied.colourGrades.some((g) => g.id === "grade_director_warm"));
   assert.equal(applied.music?.bpm, 82);
@@ -189,12 +189,21 @@ test("provider brains are detected, not invoked", async () => {
     () => coding.plan("hi", summarizeProject(talkingHead())),
     (e: unknown) => e instanceof BrainNotInvokedError && e.code === "brain_not_invoked",
   );
+  const api = brains[2];
+  assert.equal(api.kind, "api");
+  assert.equal(api.status?.invoked, false);
+  assert.throws(
+    () => api.plan("hi", summarizeProject(talkingHead())),
+    (e: unknown) => e instanceof BrainNotInvokedError && e.code === "brain_not_invoked",
+  );
 });
 
 test("QC loudness target field: pass / fail / unmeasured", () => {
   const project = talkingHead();
+  // -14.5 passes the default -14 target but fails a caller-supplied -16,
+  // proving the supplied target (not the default) is what QC uses.
   assert.equal(runQc(project, { measuredLufs: -14.5 }).loudness.status, "pass");
-  const fail = runQc(project, { targetLufs: -16, measuredLufs: -10 });
+  const fail = runQc(project, { targetLufs: -16, measuredLufs: -14.5 });
   assert.equal(fail.loudness.status, "fail");
   assert.ok(fail.issues.some((i) => i.code === "loudness_off_target" && i.severity === "error"));
   assert.equal(runQc(project).loudness.status, "unmeasured");

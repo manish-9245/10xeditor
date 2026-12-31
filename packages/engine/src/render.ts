@@ -14,7 +14,7 @@
  *   clips, burned in via a generated ASS file (default) or drawtext.
  * - Grades (ColourIR) map to eq + colorbalance (+ colortemperature, lut3d).
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Asset, Clip, ColourIR, TimelineIR, Track } from "../../core-ir/src/types.ts";
@@ -35,8 +35,10 @@ const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
  * (so a 320x180 timeline yields a 102x180-ish 9:16, a 1920x1080 timeline
  * yields 1080x1920). Explicit width/height in the request wins over this.
  */
-export function dimensionsForAspect(timeline: TimelineIR, aspect: Aspect): { width: number; height: number } {
-  const [aw, ah] = ASPECTS[aspect];
+export function dimensionsForAspect(
+  timeline: TimelineIR, aspect: Aspect | { w: number; h: number },
+): { width: number; height: number } {
+  const [aw, ah] = typeof aspect === "string" ? ASPECTS[aspect] : [aspect.w, aspect.h];
   const longEdge = Math.max(timeline.width, timeline.height);
   if (aw >= ah) return { width: even(longEdge), height: even((longEdge * ah) / aw) };
   return { width: even((longEdge * aw) / ah), height: even(longEdge) };
@@ -83,13 +85,22 @@ export interface RenderHooks {
 
 interface CaptionCue { text: string; startMs: number; endMs: number }
 
+/** The picture track the renderer uses: first unmuted video track with clips. */
+export function pictureTrackOf(timeline: TimelineIR): Track | undefined {
+  return timeline.tracks.find((t) => t.kind === "video" && !t.muted && t.clips.length > 0);
+}
+
 export function collectCaptions(timeline: TimelineIR): CaptionCue[] {
   const cues: CaptionCue[] = [];
+  const picture = pictureTrackOf(timeline);
   for (const track of timeline.tracks) {
     if (track.muted) continue;
+    // Clip captions only from the rendered picture track; captions on
+    // ignored video tracks must not be burned into the output.
+    if (track.kind !== "caption" && track !== picture) continue;
     for (const clip of track.clips) {
       const text = clip.caption?.text?.trim();
-      if (text && (track.kind === "caption" || track.kind === "video")) {
+      if (text) {
         cues.push({ text, startMs: clip.startMs, endMs: clip.startMs + clip.durationMs });
       }
     }
@@ -158,19 +169,105 @@ export function gradeFilters(grade: ColourIR | undefined): { filters: string[]; 
   return { filters, lutAssetId: grade.lut?.assetId, lutIntensity: clamp(grade.lut?.intensity ?? 1, 0, 1) };
 }
 
-function focalForClip(clip: Clip, fallback?: { x: number; y: number }): { x: number; y: number } {
-  let x = fallback?.x ?? 0.5, y = fallback?.y ?? 0.5;
+interface FocalPoint { atMs: number; value: number; hold: boolean }
+
+/** Sorted, de-duplicated (last wins per time) focal keyframes for one axis. */
+function focalPoints(clip: Clip, property: string, fallback: number): FocalPoint[] {
+  const byTime = new Map<number, FocalPoint>();
   for (const kf of clip.keyframes ?? []) {
-    if (kf.property === "reframe.focalX" && typeof kf.value === "number") x = kf.value;
-    if (kf.property === "reframe.focalY" && typeof kf.value === "number") y = kf.value;
+    if (kf.property === property && typeof kf.value === "number" && Number.isFinite(kf.value)) {
+      const atMs = Math.max(0, kf.atMs);
+      byTime.set(atMs, { atMs, value: clamp(kf.value, 0, 1), hold: kf.easing === "hold" });
+    }
   }
-  return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
+  const points = [...byTime.values()].sort((a, b) => a.atMs - b.atMs);
+  if (points.length === 0) return [{ atMs: 0, value: clamp(fallback, 0, 1), hold: false }];
+  // Cap expression size on dense tracker data by even downsampling.
+  if (points.length > 64) {
+    const step = (points.length - 1) / 63;
+    return Array.from({ length: 64 }, (_, i) => points[Math.round(i * step)]);
+  }
+  return points;
 }
 
-function fitFilter(width: number, height: number, fit: "crop" | "pad", focal: { x: number; y: number }, padColor: string): string {
+/** Pure: focal value at clip-relative time (linear, or hold). Exported for tests. */
+export function focalValueAt(points: FocalPoint[], atMs: number): number {
+  if (atMs <= points[0].atMs) return points[0].value;
+  for (let i = 1; i < points.length; i++) {
+    if (atMs < points[i].atMs) {
+      const prev = points[i - 1], next = points[i];
+      if (prev.hold) return prev.value;
+      const f = (atMs - prev.atMs) / Math.max(1, next.atMs - prev.atMs);
+      return prev.value + (next.value - prev.value) * f;
+    }
+  }
+  return points[points.length - 1].value;
+}
+
+/**
+ * ffmpeg expression (in `t`, clip-relative seconds after trim+setpts) for
+ * one focal axis: piecewise-linear between keyframes, held at the ends.
+ * Animated tracker keyframes are honoured, not collapsed to the last one.
+ */
+export function focalExpression(points: FocalPoint[]): string {
+  if (points.length === 1) return points[0].value.toFixed(4);
+  let expr = points[points.length - 1].value.toFixed(4);
+  for (let i = points.length - 1; i >= 1; i--) {
+    const prev = points[i - 1], next = points[i];
+    const t0 = (prev.atMs / 1000).toFixed(3), t1 = (next.atMs / 1000).toFixed(3);
+    const segment = prev.hold
+      ? prev.value.toFixed(4)
+      : `${prev.value.toFixed(4)}+(${(next.value - prev.value).toFixed(4)})*(t-${t0})/${Math.max(0.001, (next.atMs - prev.atMs) / 1000).toFixed(3)}`;
+    expr = `if(lt(t\\,${t1})\\,${segment}\\,${expr})`;
+  }
+  return expr;
+}
+
+/**
+ * Aspect recorded by reframe.aspectW/H keyframes (variant ops), so a
+ * timeline carrying variant ops renders at the variant aspect/fit even
+ * without an explicit aspect in the render request.
+ */
+export function aspectFromKeyframes(timeline: TimelineIR): { w: number; h: number } | undefined {
+  const track = pictureTrackOf(timeline);
+  let w: number | undefined, h: number | undefined;
+  for (const clip of track?.clips ?? []) {
+    for (const kf of clip.keyframes ?? []) {
+      if (typeof kf.value !== "number" || !(kf.value > 0)) continue;
+      if (kf.property === "reframe.aspectW") w = kf.value;
+      if (kf.property === "reframe.aspectH") h = kf.value;
+    }
+    if (w && h) return { w, h };
+  }
+  return undefined;
+}
+
+/**
+ * Pure: crop offset (px) centring a source-frame focal fraction in the
+ * crop window, clamped to the frame. Focal 0.5 -> centred; focal at an
+ * edge -> window flush to that edge. (Using the focal fraction directly
+ * as the offset fraction does NOT centre off-centre subjects.)
+ */
+export function cropOffsetPx(framePx: number, cropPx: number, focalFraction: number): number {
+  return Math.max(0, Math.min(framePx - cropPx, focalFraction * framePx - cropPx / 2));
+}
+
+/** Opacity over black: full eq brightness range, opacity 0 -> black. */
+export function opacityBrightness(opacity: number): number {
+  return 0 - (1 - clamp(opacity, 0, 1));
+}
+
+export function fitFilter(
+  width: number, height: number, fit: "crop" | "pad",
+  focal: { x: string; y: string }, padColor: string,
+): string {
   if (fit === "crop") {
+    // x = clamp(focalX*in_w - W/2, 0, in_w-W), evaluated per frame so
+    // animated focal expressions move the crop with the subject.
+    const x = `max(0\\,min(in_w-${width}\\,in_w*(${focal.x})-${width / 2}))`;
+    const y = `max(0\\,min(in_h-${height}\\,in_h*(${focal.y})-${height / 2}))`;
     return `scale=${width}:${height}:force_original_aspect_ratio=increase,` +
-      `crop=${width}:${height}:(in_w-${width})*${focal.x.toFixed(3)}:(in_h-${height})*${focal.y.toFixed(3)}`;
+      `crop=${width}:${height}:${x}:${y}`;
   }
   return `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
     `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${padColor}`;
@@ -187,27 +284,52 @@ export async function renderTimeline(req: RenderRequest, hooks: RenderHooks = {}
   if (!/\.(mp4|mov|mkv|webm)$/i.test(output)) {
     throw new EngineError("invalid_output", "outputPath must end in .mp4/.mov/.mkv/.webm");
   }
-  const dims = req.aspect && !(req.width && req.height)
-    ? dimensionsForAspect(timeline, req.aspect)
-    : { width: req.width ?? timeline.width, height: req.height ?? timeline.height };
+  const kfAspect = !(req.width && req.height) && !req.aspect
+    ? aspectFromKeyframes(timeline) : undefined;
+  const dims = req.width && req.height
+    ? { width: req.width, height: req.height }
+    : req.aspect
+      ? dimensionsForAspect(timeline, req.aspect)
+      : kfAspect
+        ? dimensionsForAspect(timeline, kfAspect)
+        : { width: req.width ?? timeline.width, height: req.height ?? timeline.height };
   const width = even(dims.width), height = even(dims.height);
   const fps = clamp(Math.round(timeline.fps || 30), 1, 120);
-  const fit = req.fit ?? (req.aspect ? "crop" : "pad");
+  const fit = req.fit ?? (req.aspect || kfAspect ? "crop" : "pad");
   const padColor = /^[a-zA-Z0-9#]+$/.test(req.padColor ?? "") ? (req.padColor as string) : "black";
   const assetById = new Map(req.assets.map((a) => [a.id, a]));
   const gradeById = new Map((req.grades ?? []).map((g) => [g.id, g]));
 
-  const pictureTrack: Track | undefined = timeline.tracks.find((t) => t.kind === "video" && !t.muted && t.clips.length > 0);
+  const pictureTrack: Track | undefined = pictureTrackOf(timeline);
   const pictureClips = [...(pictureTrack?.clips ?? [])].sort((a, b) => a.startMs - b.startMs);
   const audioClips: { clip: Clip; track: Track }[] = [];
   for (const track of timeline.tracks) {
     if (track.kind !== "audio" || track.muted) continue;
     for (const clip of track.clips) audioClips.push({ clip, track });
   }
+  // Output length spans every timeline clip (as timelineDurationMs does),
+  // so captions extending past the last picture/audio clip are not cut off.
   const totalMs = Math.max(0,
-    ...pictureClips.map((c) => c.startMs + c.durationMs),
-    ...audioClips.map(({ clip }) => clip.startMs + clip.durationMs));
+    ...timeline.tracks.flatMap((t) => t.clips.map((c) => c.startMs + c.durationMs)));
   if (totalMs <= 0) throw new EngineError("empty_timeline", "timeline has no clips with duration");
+  for (const clip of [...pictureClips, ...audioClips.map(({ clip }) => clip)]) {
+    if (!Number.isFinite(clip.startMs) || !Number.isFinite(clip.durationMs)
+        || clip.startMs < 0 || clip.durationMs <= 0) {
+      throw new EngineError("invalid_clip",
+        `clip "${clip.id}" has invalid startMs/durationMs (${clip.startMs}/${clip.durationMs})`);
+    }
+  }
+  // The picture track is concatenated sequentially; overlapping clips
+  // would be shifted end-to-end and truncated by -t. Reject instead of
+  // silently misplacing them (compositing is not supported in v1).
+  for (let i = 1; i < pictureClips.length; i++) {
+    const prev = pictureClips[i - 1], next = pictureClips[i];
+    if (next.startMs < prev.startMs + prev.durationMs) {
+      throw new EngineError("overlapping_clips",
+        `picture clips "${prev.id}" and "${next.id}" overlap on track "${pictureTrack?.id}"; ` +
+        "overlapping picture clips are not composited yet — trim or move one");
+    }
+  }
 
   // Resolve + validate every referenced asset up front (fail before spawning).
   const resolveAsset = async (clip: Clip): Promise<{ asset: Asset; path: string }> => {
@@ -220,7 +342,9 @@ export async function renderTimeline(req: RenderRequest, hooks: RenderHooks = {}
     const { asset, path } = await resolveAsset(clip);
     let hasAudio = false;
     if (asset.kind !== "image") {
-      try { hasAudio = (await probe(path, { signal: hooks.signal })).hasAudio; } catch { hasAudio = false; }
+      // A probe failure is not "no audio": propagate it rather than
+      // silently dropping the clip's embedded audio from the render.
+      hasAudio = (await probe(path, { signal: hooks.signal })).hasAudio;
     }
     picture.push({ clip, asset, path, hasAudio });
   }
@@ -233,6 +357,34 @@ export async function renderTimeline(req: RenderRequest, hooks: RenderHooks = {}
   if (req.lutPath) {
     globalLut = await assertReadableFile(req.lutPath);
     if (!/\.cube$/i.test(globalLut)) throw new EngineError("invalid_lut", "lutPath must be a .cube file");
+  }
+
+  {
+    const inputPaths = new Set<string>([
+      ...picture.map((x) => x.path), ...audio.map((x) => x.path),
+      ...(globalLut ? [globalLut] : []),
+      ...[...gradeById.values()]
+        .map((g) => g.lut?.assetId ? assetById.get(g.lut.assetId)?.uri : undefined)
+        .filter((u): u is string => Boolean(u))
+        .map((u) => localPath(u)),
+    ]);
+    let outputReal = output;
+    let outputStat: { dev: number; ino: number } | undefined;
+    try { outputReal = await realpath(output); outputStat = await stat(output); } catch { /* new file */ }
+    for (const input of inputPaths) {
+      let same = input === output || input === outputReal;
+      if (!same && outputStat) {
+        try {
+          const [inputReal, inputStat] = await Promise.all([realpath(input), stat(input)]);
+          same = inputReal === outputReal
+            || (inputStat.dev === outputStat.dev && inputStat.ino === outputStat.ino);
+        } catch { /* input already validated readable */ }
+      }
+      if (same) {
+        throw new EngineError("output_overwrites_input",
+          `outputPath "${output}" resolves to input asset "${input}"; refusing destructive in-place render`);
+      }
+    }
   }
 
   // Inputs: shared per asset path, except images (looped per clip).
@@ -276,13 +428,16 @@ export async function renderTimeline(req: RenderRequest, hooks: RenderHooks = {}
     const chain = [
       `trim=start=${sec(inMs)}:end=${sec(inMs + clip.durationMs)}`,
       "setpts=PTS-STARTPTS",
-      fitFilter(width, height, fit, focalForClip(clip, req.focal), padColor),
+      fitFilter(width, height, fit, {
+        x: focalExpression(focalPoints(clip, "reframe.focalX", req.focal?.x ?? 0.5)),
+        y: focalExpression(focalPoints(clip, "reframe.focalY", req.focal?.y ?? 0.5)),
+      }, padColor),
       `fps=${fps}`, "setsar=1", ...filters,
     ];
     if (clip.opacity !== undefined && clip.opacity < 1) {
-      // No compositing in v1: opacity over black via colorchannelmixer alpha + black bg is
-      // approximated by darkening; documented, keeps the graph single-layer.
-      chain.push(`eq=brightness=${(-(1 - clamp(clip.opacity, 0, 1)) * 0.5).toFixed(3)}`);
+      // No compositing in v1: opacity over black approximated by darkening
+      // across the FULL brightness range, so opacity 0 is actually black.
+      chain.push(`eq=brightness=${opacityBrightness(clip.opacity).toFixed(3)}`);
     }
     if (lut && lutIntensity >= 0.999) {
       chain.push(`lut3d=file='${escapeFilterValue(lut)}'`, "format=yuv420p");
@@ -378,16 +533,27 @@ export async function renderTimeline(req: RenderRequest, hooks: RenderHooks = {}
     }
 
     const preset = /^[a-z]+$/.test(req.preset ?? "") ? (req.preset as string) : "medium";
+    const ext = output.slice(output.lastIndexOf(".") + 1).toLowerCase();
+    const crf = clamp(Math.round(req.crf ?? 18), 0, 51);
+    const audioKbps = `${clamp(Math.round(req.audioBitrateKbps ?? 192), 32, 512)}k`;
+    // Codecs/muxer flags per container: WebM needs VP9+Opus (no faststart),
+    // Matroska takes H.264+AAC but not MP4 movflags.
+    const codecArgs = ext === "webm"
+      ? ["-c:v", "libvpx-vp9", "-crf", String(clamp(crf + 12, 0, 63)), "-b:v", "0",
+         "-deadline", preset === "ultrafast" || preset === "veryfast" ? "realtime" : "good",
+         "-cpu-used", preset === "ultrafast" ? "8" : "2", "-pix_fmt", "yuv420p",
+         "-c:a", "libopus", "-b:a", audioKbps, "-ar", "48000"]
+      : ["-c:v", "libx264", "-preset", preset, "-crf", String(crf),
+         "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-b:a", audioKbps, "-ar", "48000",
+         ...(ext === "mp4" || ext === "mov" ? ["-movflags", "+faststart"] : [])];
     const args = [
       "-y", "-v", "error", "-progress", "pipe:1",
       ...inputArgs,
       "-filter_complex", graph.join(";"),
       "-map", `[${videoOut}]`, "-map", `[${audioOut}]`,
       "-t", sec(totalMs), "-r", String(fps),
-      "-c:v", "libx264", "-preset", preset, "-crf", String(clamp(Math.round(req.crf ?? 18), 0, 51)),
-      "-pix_fmt", "yuv420p",
-      "-c:a", "aac", "-b:a", `${clamp(Math.round(req.audioBitrateKbps ?? 192), 32, 512)}k`, "-ar", "48000",
-      "-movflags", "+faststart", output,
+      ...codecArgs, output,
     ];
     hooks.onProgress?.(0);
     await run(FFMPEG, args, { signal: hooks.signal, onStdoutLine: progressLine(totalMs, hooks.onProgress) });

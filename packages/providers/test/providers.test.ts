@@ -95,3 +95,46 @@ test("unavailable providers are listed with setup hints, not hidden", async () =
   assert.ok(providers.some((p) => p.kind === "local-model"));
   assert.ok(providers.some((p) => p.kind === "api-key"));
 });
+
+test("remote TENX_*_URL endpoints are never probed or labelled local", async () => {
+  const probed: string[] = [];
+  const spyFetch: FetchFn = async (url) => {
+    probed.push(url);
+    return { ok: true, status: 200, json: async () => ({ models: [{ name: "remote-model" }], data: [{ id: "remote-model" }] }) };
+  };
+  const providers = await detectLocalModels({
+    env: {
+      TENX_OLLAMA_URL: "https://models.example.com:11434",
+      TENX_LM_STUDIO_URL: "http://192.168.1.50:1234",
+      TENX_LLAMA_CPP_URL: "http://10.0.0.5:8080",
+      TENX_MLX_URL: "not a url",
+    },
+    fetchFn: spyFetch,
+    timeoutMs: 50,
+  });
+  assert.deepEqual(probed, [], "non-loopback endpoints must not be probed");
+  for (const provider of providers) {
+    assert.equal(provider.available, false, provider.id);
+    assert.equal(provider.badges.privacy, "cloud", `${provider.id} must not carry the local badge`);
+    assert.match(provider.detail, /not a loopback URL/);
+  }
+  // And the allowCloud=0 routing filter therefore excludes them entirely.
+  assert.equal(routeCapability(providers, "director", { allowCloud: false }).length, 0);
+});
+
+test("loopback variants are accepted as local", async () => {
+  const providers = await detectLocalModels({
+    env: {
+      TENX_OLLAMA_URL: "http://localhost:11434",
+      TENX_LM_STUDIO_URL: "http://[::1]:1234",
+      TENX_LLAMA_CPP_URL: "http://127.0.0.2:8080",
+    },
+    fetchFn: async () => ({ ok: true, status: 200, json: async () => ({ models: [], data: [] }) }),
+    timeoutMs: 50,
+  });
+  for (const id of ["ollama", "lm-studio", "llama-cpp"]) {
+    const provider = providers.find((p) => p.id === id);
+    assert.equal(provider?.available, true, id);
+    assert.equal(provider?.badges.privacy, "local", id);
+  }
+});

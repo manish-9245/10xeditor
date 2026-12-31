@@ -90,7 +90,8 @@ export default function AgentChat() {
   const [draft, setDraft] = useState('')
   const [thinking, setThinking] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const providerLabel = providers.find((p) => p.id === provider)?.label ?? provider
+  const providerLabel = providers.find((p) => p.id === provider)?.label
+    ?? providers.find((p) => p.kind === provider)?.label ?? provider
 
   useEffect(() => { scrollRef.current?.scrollTo({ top: 1e9, behavior: 'smooth' }) }, [messages, thinking])
 

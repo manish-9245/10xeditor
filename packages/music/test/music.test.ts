@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  applyDucking, audioDurationMs, changeTempo, computeDuckingEnvelope, decodeWav,
-  duckingGainAt, encodeWav, exportMidi, generateMusic, importMidi, isInKey,
+  applyDucking, audioDurationMs, changeTempo, chordPitches, computeDuckingEnvelope,
+  decodeWav, diatonicChord, duckingGainAt, encodeWav, exportMidi, generateMusic,
+  importMidi, isInKey, parseKey,
   musicDurationMs, peakLevel, progressionFor, reharmonise, renderMusic,
   renderStems, renderToWav, rmsLevel, scoreToVideo, transposeMusic,
 } from "../src/index.ts";
@@ -85,9 +86,27 @@ test("MIDI export parses back with tempo, tracks and notes", () => {
   assert.equal(back.tracks.length, m.tracks.length);
   const total = (x: typeof m) => x.tracks.reduce((s, t) => s + t.notes.length, 0);
   assert.equal(total(back), total(m));
-  const melody = back.tracks.find((t) => t.id === "melody")!;
-  const orig = m.tracks.find((t) => t.id === "melody")!;
-  assert.deepEqual(melody.notes.map((n) => n.pitch), orig.notes.map((n) => n.pitch));
+  // Every track: pitch, timing, duration and velocity survive within MIDI
+  // quantization (480 ppq ticks; velocity as integer 0-127).
+  for (const orig of m.tracks) {
+    const roundTripped = back.tracks.find((t) => t.id === orig.id)!;
+    assert.ok(roundTripped, orig.id);
+    assert.equal(roundTripped.notes.length, orig.notes.length, orig.id);
+    const byStart = (a: typeof orig.notes[number], b: typeof orig.notes[number]) =>
+      a.startBeat - b.startBeat || a.pitch - b.pitch;
+    const a = [...orig.notes].sort(byStart), b = [...roundTripped.notes].sort(byStart);
+    a.forEach((note, i) => {
+      assert.equal(b[i].pitch, note.pitch, `${orig.id} pitch ${i}`);
+      assert.ok(Math.abs(b[i].startBeat - note.startBeat) <= 1 / 480 + 1e-9,
+        `${orig.id} start ${i}: ${b[i].startBeat} vs ${note.startBeat}`);
+      assert.ok(Math.abs(b[i].durationBeats - note.durationBeats) <= 2 / 480 + 1e-9,
+        `${orig.id} duration ${i}: ${b[i].durationBeats} vs ${note.durationBeats}`);
+      const expectedVel = note.velocity === undefined ? Math.round(0.8 * 127)
+        : note.velocity > 1 ? note.velocity : Math.round(note.velocity * 127);
+      assert.ok(Math.abs((b[i].velocity ?? 0) - expectedVel) <= 1,
+        `${orig.id} velocity ${i}: ${b[i].velocity} vs ${expectedVel}`);
+    });
+  }
   assert.ok(back.tracks.find((t) => t.id === "drums")!.instrument === "drums");
 });
 
@@ -115,4 +134,155 @@ test("remix: transpose keeps drums, tempo scales duration, reharmonise changes c
   assert.notDeepEqual(reh.tracks[0].notes.map((n) => n.pitch), m.tracks[0].notes.map((n) => n.pitch));
   assert.equal(reh.tracks[0].notes.length, m.tracks[0].notes.length);
   for (const n of reh.tracks[0].notes) assert.ok(isInKey(n.pitch, reh.key!));
+});
+
+test("velocity: MIDI 0-127 and legacy fractions render with dynamics intact", () => {
+  const score = (velocity: number) => ({
+    bpm: 120, key: "C major", timeSignature: [4, 4] as [number, number],
+    tracks: [
+      { id: "melody", name: "Melody", kind: "midi" as const, instrument: "piano",
+        notes: [{ pitch: 60, startBeat: 0, durationBeats: 1, velocity }] },
+      { id: "drums", name: "Drums", kind: "midi" as const, instrument: "drums",
+        notes: [{ pitch: 36, startBeat: 0, durationBeats: 0.25, velocity }] },
+    ],
+  });
+  const opts = { sampleRate: 8000, tailSec: 0.1, normalize: false, reverb: 0, delay: 0 };
+  const quiet = peakLevel(renderMusic(score(32), opts));
+  const loud = peakLevel(renderMusic(score(127), opts));
+  const fraction = peakLevel(renderMusic(score(1), opts));
+  assert.ok(quiet > 0 && quiet < loud * 0.6, `quiet ${quiet} loud ${loud}`);
+  assert.ok(Math.abs(fraction - loud) < 0.05, `fraction ${fraction} vs MIDI127 ${loud}`);
+  // Export does not re-scale MIDI velocities past 127.
+  const back = importMidi(exportMidi(score(64)));
+  assert.equal(back.tracks[0].notes[0].velocity, 64);
+});
+
+test("stems share one master gain and keep mix balance", () => {
+  const m = {
+    bpm: 120, key: "C major", timeSignature: [4, 4] as [number, number],
+    tracks: [
+      { id: "loud", name: "Loud", kind: "midi" as const, instrument: "piano", gainDb: 0,
+        notes: [{ pitch: 60, startBeat: 0, durationBeats: 2, velocity: 127 }] },
+      { id: "quiet", name: "Quiet", kind: "midi" as const, instrument: "piano", gainDb: -24,
+        notes: [{ pitch: 64, startBeat: 0, durationBeats: 2, velocity: 127 }] },
+    ],
+  };
+  const stems = renderStems(m, { sampleRate: 8000, tailSec: 0.1, reverb: 0, delay: 0 });
+  const [loud, quiet] = stems.map((s) => rmsLevel(s.audio));
+  assert.ok(quiet < loud * 0.25, `quiet stem rms ${quiet} vs loud ${loud}`);
+});
+
+test("pentatonic keys generate in-key without hanging; bars validated", () => {
+  for (const key of ["C major-pentatonic", "A minor-pentatonic"]) {
+    const m = generateMusic({ genre: "pop", key, seed: 4, bars: 8 });
+    for (const track of m.tracks) {
+      if (track.id === "drums") continue;
+      for (const n of track.notes) assert.ok(isInKey(n.pitch, key), `${key} ${track.id} ${n.pitch}`);
+    }
+    const fitted = scoreToVideo({ durationMs: 20000, genre: "pop", key, seed: 2 });
+    assert.ok(fitted.music.tracks.length > 0);
+    const parsed = parseKey(key);
+    for (const degree of [0, 5, 6, -1]) {
+      for (const pitch of chordPitches(parsed, diatonicChord(parsed, degree))) {
+        assert.ok(isInKey(pitch, key), `${key} degree ${degree} pitch ${pitch}`);
+      }
+    }
+  }
+  assert.throws(() => generateMusic({ bars: Number.NaN }), /bars/);
+  assert.throws(() => generateMusic({ bars: Number.POSITIVE_INFINITY }), /bars/);
+});
+
+test("score-to-video keeps exact bpm in range; endpoint cuts reported exactly", () => {
+  const exactDuration = (10 * 4 * 60000) / 80.0045; // 10 bars at 80.0045 bpm
+  const r = scoreToVideo({ durationMs: exactDuration, bpmRange: [80.004, 80.005], targetBpm: 80.0045, genre: "lofi", seed: 1 });
+  assert.ok(r.bpm >= 80.004 && r.bpm <= 80.005, `bpm ${r.bpm}`);
+  assert.ok(Math.abs(r.durationMs - exactDuration) < 1e-6, `duration ${r.durationMs}`);
+  const end = scoreToVideo({ durationMs: 16000, cutsMs: [15900, 16000], genre: "pop", seed: 1 });
+  const endpoint = end.hitPoints[end.hitPoints.length - 1];
+  assert.equal(endpoint.kind, "endpoint");
+  assert.equal(endpoint.atMs, 16000);
+  assert.ok(Math.abs(endpoint.offsetMs) <= 100);
+  // No accent note is placed at/after the final bar line.
+  const hits = end.music.tracks.find((t) => t.id === "hits");
+  assert.ok(!hits || hits.notes.every((n) => n.startBeat < end.bars * 4));
+});
+
+test("reharmonise: empty degrees, event grouping, meter, pitch clamps", () => {
+  const pop = generateMusic({ genre: "pop", seed: 3, bars: 2 });
+  assert.throws(() => reharmonise(pop, { degrees: [] }), /degrees/);
+  const reh = reharmonise(pop, { degrees: [0] });
+  const chords = reh.tracks.find((t) => t.id === "chords")!;
+  // Pop comping strikes on every quarter: each event keeps its own voicing
+  // shape (same note count per start beat as the original).
+  const counts = (notes: typeof chords.notes) => {
+    const map = new Map<number, number>();
+    for (const n of notes) map.set(n.startBeat, (map.get(n.startBeat) ?? 0) + 1);
+    return [...map.entries()].sort((a, b) => a[0] - b[0]);
+  };
+  assert.deepEqual(counts(chords.notes), counts(pop.tracks.find((t) => t.id === "chords")!.notes));
+  assert.ok(chords.notes.every((n) => n.pitch >= 0 && n.pitch <= 127));
+
+  // 3/4 score: bar 2 starts at beat 3, bass root follows there.
+  const waltz = {
+    bpm: 120, key: "C major", timeSignature: [3, 4] as [number, number],
+    tracks: [
+      { id: "chords", name: "Chords", kind: "midi" as const, instrument: "piano", notes: [
+        { pitch: 60, startBeat: 0, durationBeats: 3, velocity: 80 },
+        { pitch: 64, startBeat: 0, durationBeats: 3, velocity: 80 },
+        { pitch: 67, startBeat: 0, durationBeats: 3, velocity: 80 },
+        { pitch: 60, startBeat: 3, durationBeats: 3, velocity: 80 },
+        { pitch: 64, startBeat: 3, durationBeats: 3, velocity: 80 },
+        { pitch: 67, startBeat: 3, durationBeats: 3, velocity: 80 },
+      ] },
+      { id: "bass", name: "Bass", kind: "midi" as const, instrument: "upright-bass", notes: [
+        { pitch: 0, startBeat: 3, durationBeats: 1, velocity: 80 },
+        { pitch: 127, startBeat: 0, durationBeats: 1, velocity: 80 },
+      ] },
+    ],
+  };
+  const rehWaltz = reharmonise(waltz, { degrees: [0, 4] }); // bar2 -> G
+  const bass = rehWaltz.tracks.find((t) => t.id === "bass")!;
+  assert.equal(bass.notes.find((n) => n.startBeat === 3)!.pitch % 12, 7); // G
+  assert.ok(bass.notes.every((n) => n.pitch >= 0 && n.pitch <= 127));
+
+  // Low-register chords cannot go below MIDI 0.
+  const low = structuredClone(waltz);
+  low.tracks[0].notes = low.tracks[0].notes.map((n) => ({ ...n, pitch: n.pitch - 60 }));
+  assert.ok(reharmonise(low, { degrees: [6] }).tracks[0].notes.every((n) => n.pitch >= 0));
+});
+
+test("ducking options are validated", () => {
+  assert.throws(() => computeDuckingEnvelope(1000, [], { hopMs: 0 }), /hopMs/);
+  assert.throws(() => computeDuckingEnvelope(1000, [], { duckDb: Number.NaN }), /duckDb/);
+  assert.throws(() => computeDuckingEnvelope(1000, [], { attackMs: Number.NaN }), /attackMs/);
+  assert.throws(() => computeDuckingEnvelope(Number.NaN, []), /durationMs/);
+  assert.throws(() => computeDuckingEnvelope(1000, [{ startMs: 5, endMs: 1 }]), /speech segment/);
+});
+
+test("MIDI import: first tempo wins, format-0 channels split (drums kept)", () => {
+  // Hand-built format-0 file: two tempo events, notes on ch0 + ch9.
+  const vlq = (v: number) => v < 128 ? [v] : [0x80 | (v >> 7), v & 0x7f];
+  const events: number[] = [
+    0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20,          // tempo 500000us = 120bpm
+    0, 0xff, 0x51, 3, 0x03, 0xd0, 0x90,          // tempo 250000us = 240bpm (ignored)
+    0, 0x90, 60, 100,                            // ch0 note on
+    0, 0x99, 36, 110,                            // ch9 drum on
+    ...vlq(480), 0x80, 60, 0,
+    0, 0x89, 36, 0,
+    0, 0xff, 0x2f, 0,
+  ];
+  const bytes = new Uint8Array([
+    ..."MThd".split("").map((c) => c.charCodeAt(0)), 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xe0,
+    ..."MTrk".split("").map((c) => c.charCodeAt(0)),
+    (events.length >>> 24) & 255, (events.length >>> 16) & 255,
+    (events.length >>> 8) & 255, events.length & 255,
+    ...events,
+  ]);
+  const m = importMidi(bytes);
+  assert.equal(m.bpm, 120);
+  assert.equal(m.tracks.length, 2);
+  const drums = m.tracks.find((t) => t.instrument === "drums")!;
+  assert.deepEqual(drums.notes.map((n) => n.pitch), [36]);
+  const melodic = m.tracks.find((t) => t.instrument !== "drums")!;
+  assert.deepEqual(melodic.notes.map((n) => [n.pitch, n.velocity]), [[60, 100]]);
 });

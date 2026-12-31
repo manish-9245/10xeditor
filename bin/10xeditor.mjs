@@ -168,8 +168,12 @@ async function boot(opts, children, isShuttingDown, shutdown) {
   // --- Studio ---
   let studioUrl = null;
   if (opts.studio) {
-    const viteBin = join(ROOT, "apps", "studio", "node_modules", ".bin",
-      process.platform === "win32" ? "vite.cmd" : "vite");
+    const viteName = process.platform === "win32" ? "vite.cmd" : "vite";
+    // npm workspaces hoist deps to the root node_modules, so a correct
+    // install may have no apps/studio/node_modules at all — check both.
+    const viteCwdLocal = join(ROOT, "apps", "studio", "node_modules", ".bin", viteName);
+    const viteRoot = join(ROOT, "node_modules", ".bin", viteName);
+    const viteBin = existsSync(viteCwdLocal) ? viteCwdLocal : viteRoot;
     if (existsSync(viteBin)) {
       studioUrl = `http://127.0.0.1:${opts.studioPort}`;
       if (await probe(studioUrl)) {

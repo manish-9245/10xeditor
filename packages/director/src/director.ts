@@ -31,6 +31,60 @@ export interface ApproveResult {
 
 let planCounter = 0;
 
+/** Stable-enough fingerprint of the exact project state a plan was made
+ *  against (content hash + op-log length), for stale-plan detection. */
+export function projectFingerprint(project: Project): string {
+  const json = JSON.stringify(project);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < json.length; i++) {
+    hash ^= json.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${(hash >>> 0).toString(36)}:${json.length}:${project.opLog?.length ?? 0}`;
+}
+
+/** Ids a step's ops create (tracks, clips, grades, assets). */
+function createdIds(step: PlanStep): Set<string> {
+  const ids = new Set<string>();
+  for (const op of step.ops) {
+    const o = op as unknown as Record<string, unknown>;
+    if (op.type === "timeline.addTrack") {
+      const track = o.track as { id?: string; clips?: { id?: string }[] } | undefined;
+      if (track?.id) ids.add(track.id);
+      for (const clip of track?.clips ?? []) if (clip.id) ids.add(clip.id);
+    } else if (op.type === "timeline.addClip") {
+      const clip = o.clip as { id?: string } | undefined;
+      if (clip?.id) ids.add(clip.id);
+    } else if (op.type === "colour.upsertGrade") {
+      const grade = o.grade as { id?: string } | undefined;
+      if (grade?.id) ids.add(grade.id);
+    } else if (op.type === "asset.add") {
+      const asset = o.asset as { id?: string } | undefined;
+      if (asset?.id) ids.add(asset.id);
+    }
+  }
+  return ids;
+}
+
+/** Existing ids a step's ops reference (must exist before the step runs). */
+function referencedIds(step: PlanStep): Set<string> {
+  const ids = new Set<string>();
+  for (const op of step.ops) {
+    const o = op as unknown as Record<string, unknown>;
+    for (const field of ["trackId", "clipId", "gradeId", "assetId"]) {
+      if (typeof o[field] === "string") ids.add(o[field] as string);
+    }
+    if (op.type === "timeline.addClip") {
+      const clip = o.clip as { assetId?: string; gradeId?: string | null } | undefined;
+      if (clip?.assetId) ids.add(clip.assetId);
+      if (clip?.gradeId) ids.add(clip.gradeId);
+    }
+  }
+  // Ids the step itself creates are not external references.
+  for (const id of createdIds(step)) ids.delete(id);
+  return ids;
+}
+
 export class Director {
   #brain: Brain;
   #now: () => string;
@@ -76,7 +130,17 @@ export class Director {
       if (!step || !Array.isArray(step.ops)) {
         issues.push({ severity: "error", code: "invalid_step", message: `step "${step?.id}" ops must be an array`, stepId: step?.id });
       } else if (step.ops.length === 0 && !step.deferredReason) {
-        issues.push({ severity: "warning", code: "empty_step", message: `step "${step.id}" has no ops and no deferredReason`, stepId: step.id });
+        // The PlanStep contract requires a deferredReason for no-op steps;
+        // without one this is malformed brain output, not a valid plan.
+        issues.push({ severity: "error", code: "empty_step", message: `step "${step.id}" has no ops and no deferredReason`, stepId: step.id });
+      }
+      if (step && step.confidence !== undefined
+        && (typeof step.confidence !== "number" || !Number.isFinite(step.confidence)
+          || step.confidence < 0 || step.confidence > 1)) {
+        issues.push({
+          severity: "error", code: "invalid_confidence", stepId: step.id,
+          message: `step "${step.id}" confidence ${String(step.confidence)} is outside the documented 0..1 range`,
+        });
       }
       if (step && step.ops?.length > 0 && (step.needsReview || (step.confidence !== undefined && step.confidence < this.#craft.confidenceThreshold))) {
         issues.push({
@@ -136,11 +200,45 @@ export class Director {
     if (plan.projectId !== project.id) {
       throw new DirectorError("project_mismatch", `plan was made for project ${plan.projectId}, not ${project.id}`);
     }
+    if (plan.baseFingerprint !== undefined && plan.baseFingerprint !== projectFingerprint(project)) {
+      throw new DirectorError(
+        "stale_plan",
+        "project has changed since this plan was made; the displayed diff no longer describes the state it would apply to. Re-plan before approving.",
+      );
+    }
     const steps = opts.stepIds ? plan.steps.filter((s) => opts.stepIds?.includes(s.id)) : plan.steps;
     if (opts.stepIds && steps.length !== opts.stepIds.length) {
       const known = new Set(plan.steps.map((s) => s.id));
       const unknown = opts.stepIds.filter((id) => !known.has(id));
       throw new DirectorError("unknown_step", `unknown step id(s): ${unknown.join(", ")}`);
+    }
+    if (opts.stepIds) {
+      // Reject subsets whose ops depend on omitted steps (e.g. punch-in
+      // targeting clips the cleanup step creates) with the dependency
+      // named, instead of failing obscurely inside applyOps.
+      const selected = new Set(steps.map((s) => s.id));
+      const existing = new Set<string>([
+        ...project.assets.map((a) => a.id),
+        ...project.colourGrades.map((g) => g.id),
+        ...project.timeline.tracks.flatMap((tr) => [tr.id, ...tr.clips.map((c) => c.id)]),
+      ]);
+      const createdBySelected = new Set<string>();
+      for (const step of plan.steps) {
+        if (selected.has(step.id)) {
+          const missing = [...referencedIds(step)]
+            .filter((id) => !existing.has(id) && !createdBySelected.has(id));
+          if (missing.length > 0) {
+            const providers = plan.steps
+              .filter((s) => !selected.has(s.id) && missing.some((id) => createdIds(s).has(id)))
+              .map((s) => s.id);
+            throw new DirectorError(
+              "dependent_steps",
+              `step "${step.id}" depends on id(s) ${missing.join(", ")} created by omitted step(s) ${providers.join(", ") || "(unknown)"}; approve those steps too or re-plan without them`,
+            );
+          }
+          for (const id of createdIds(step)) createdBySelected.add(id);
+        }
+      }
     }
     const flagged = (plan.diff?.flaggedSteps ?? []).filter((id) => steps.some((s) => s.id === id));
     if (flagged.length > 0 && !opts.acknowledgeFlagged) {
@@ -309,6 +407,8 @@ export class Director {
       validation: { ok: validation.ok, issues: validation.issues },
       diff: validation.diff,
       createdAt: this.#now(),
+      baseFingerprint: projectFingerprint(project),
+      baseOpLogLength: project.opLog?.length ?? 0,
     };
   }
 }

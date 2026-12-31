@@ -116,6 +116,11 @@ export interface DirectorPlan {
   /** Null when the plan is invalid (dry-run failed). */
   diff: PlanDiff | null;
   createdAt: string;
+  /** Fingerprint + op-log length of the project the plan was made against.
+   *  approve() rejects the plan as stale if the project has since changed,
+   *  so the displayed diff always describes the state being applied to. */
+  baseFingerprint?: string;
+  baseOpLogLength?: number;
 }
 
 export interface QcIssue {
@@ -143,6 +148,10 @@ export interface QcOptions {
   maxCaptionCharsPerSec?: number;
   /** Measured true peak in dBTP, when an analyser has run. */
   measuredTruePeakDbtp?: number;
+  /** True only when picture clips are known to carry embedded audio.
+   *  MIDI music (project.music) is not rendered as audio, and a video
+   *  asset's audio stream cannot be assumed from the IR alone. */
+  hasEmbeddedAudio?: boolean;
   /** True-peak ceiling. Default -1 dBTP. */
   truePeakCeilingDbtp?: number;
   /** Restraint budget: video cuts per minute before QC warns. Default 12 (natural). */

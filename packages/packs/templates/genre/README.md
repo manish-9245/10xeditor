@@ -6,13 +6,18 @@ A 10xeditor **genre** pack by {{author}}.
 Describe the before/after in two sentences. Link a demo GIF if you have one.
 
 ## Usage
-Install from the pack gallery, or locally:
+Validate and install locally with the pack CLI (run from anywhere; use the
+real paths to your 10xeditor checkout and to this pack directory):
 
 ```sh
-node packages/packs/src/cli.ts install .
+node /path/to/10xeditor/packages/packs/src/cli.ts validate /path/to/{{id}}
+node /path/to/10xeditor/packages/packs/src/cli.ts install /path/to/{{id}}
 ```
 
-Then apply the pack from the Director panel (builtin brain works; no key needed).
+Installing validates and copies the pack locally. Genre manifests are
+declarative data (tempo/key/mood/instruments), not executable recipes,
+and there is no gallery or Director-panel integration for installed
+packs yet; a caller that loads this manifest can use the payload itself.
 
 ## Rights
 All assets in this pack are original or licence-clear. List every font, LUT,

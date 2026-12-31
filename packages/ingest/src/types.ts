@@ -76,8 +76,10 @@ export function assertRightsAssertion(r: RightsAssertion | undefined): RightsAss
  */
 export function assertExportable(p: Provenance | undefined): void {
   if (!p) throw new IngestError("provenance_missing", "Asset has no provenance record; refusing export.");
-  if (!p.rightsConfirmed) throw new IngestError("rights_not_confirmed", "Rights were never confirmed for this asset; refusing export.");
-  if (p.rightsBasis === "personal-reference" || p.rightsBasis === "unknown") {
+  // Strict identity, not truthiness: malformed runtime provenance (e.g.
+  // rightsConfirmed: "yes" from untrusted JSON) must never pass the gate.
+  if (p.rightsConfirmed !== true) throw new IngestError("rights_not_confirmed", "Rights were never confirmed for this asset; refusing export.");
+  if (!["own-content", "licensed", "creative-commons"].includes(p.rightsBasis)) {
     throw new IngestError(
       "not_exportable",
       `Asset fetched as "${p.rightsBasis}" is for reference only and cannot be used in an export. Re-ingest with a licence/own-content/CC basis, or replace it with your own media.`,

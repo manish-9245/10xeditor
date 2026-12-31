@@ -1,5 +1,5 @@
 import { validateColour, type Issue } from "../../core-ir/src/index.ts";
-import type { Pack } from "./types.ts";
+import { PACK_ID_PATTERN, PACK_KINDS, type Pack } from "./types.ts";
 
 export class PackError extends Error {
   issues: Issue[];
@@ -10,8 +10,7 @@ export class PackError extends Error {
   }
 }
 
-const KINDS = new Set(["recipe", "grade", "caption-style", "genre"]);
-const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const KINDS = new Set<string>(PACK_KINDS);
 const SEMVER = /^\d+\.\d+\.\d+$/;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
@@ -32,7 +31,7 @@ export function validatePack(value: unknown): Issue[] {
     err(issues, "pack", "pack manifest must be a JSON object");
     return issues;
   }
-  if (typeof value.id !== "string" || !KEBAB.test(value.id)) {
+  if (typeof value.id !== "string" || !PACK_ID_PATTERN.test(value.id)) {
     err(issues, "pack.id", "id must be kebab-case (lowercase letters, digits, dashes)");
   }
   if (typeof value.name !== "string" || value.name.length === 0) err(issues, "pack.name", "name is required");
@@ -48,6 +47,11 @@ export function validatePack(value: unknown): Issue[] {
   if (value.requires !== undefined &&
       (!Array.isArray(value.requires) || !value.requires.every((t) => typeof t === "string"))) {
     err(issues, "pack.requires", "requires must be an array of capability strings");
+  }
+  for (const field of ["author", "license"] as const) {
+    if (value[field] !== undefined && (typeof value[field] !== "string" || value[field].length === 0)) {
+      err(issues, `pack.${field}`, `${field} must be a non-empty string when present`);
+    }
   }
   if (typeof value.kind !== "string" || !KINDS.has(value.kind)) {
     err(issues, "pack.kind", `kind must be one of ${[...KINDS].join(", ")}`);
@@ -74,6 +78,7 @@ export function validatePack(value: unknown): Issue[] {
         else stepIds.add(step.id);
         if (typeof step.title !== "string" || !step.title) err(issues, `${p}.title`, "step title is required");
         if (typeof step.action !== "string" || !step.action) err(issues, `${p}.action`, "step action is required");
+        if (step.params !== undefined && !isRecord(step.params)) err(issues, `${p}.params`, "step params must be an object when present");
       });
       break;
     }
@@ -81,7 +86,34 @@ export function validatePack(value: unknown): Issue[] {
       if (!isRecord(payload.grade)) {
         err(issues, "pack.payload.grade", "grade payload needs a grade object");
       } else {
-        issues.push(...validateColour(payload.grade as never, "pack.payload.grade"));
+        const grade = payload.grade;
+        // validateColour checks ranges but not types: id/name/lut.name as
+        // numbers (or a non-object lut/wheels) would slip through as a
+        // typed ColourIR. Check the full shape here.
+        if (grade.id !== undefined && typeof grade.id !== "string") err(issues, "pack.payload.grade.id", "grade id must be a string");
+        if (grade.name !== undefined && typeof grade.name !== "string") err(issues, "pack.payload.grade.name", "grade name must be a string");
+        if (!isRecord(grade.cdl)) err(issues, "pack.payload.grade.cdl", "grade cdl must be an object");
+        if (grade.wheels !== undefined && !isRecord(grade.wheels)) {
+          err(issues, "pack.payload.grade.wheels", "grade wheels must be an object when present");
+        }
+        if (grade.lut !== undefined) {
+          if (!isRecord(grade.lut)) {
+            err(issues, "pack.payload.grade.lut", "grade lut must be an object when present");
+          } else {
+            if (typeof grade.lut.name !== "string" || !grade.lut.name) {
+              err(issues, "pack.payload.grade.lut.name", "lut name must be a non-empty string");
+            }
+            if (grade.lut.assetId !== undefined && (typeof grade.lut.assetId !== "string" || !grade.lut.assetId)) {
+              err(issues, "pack.payload.grade.lut.assetId", "lut assetId must be a non-empty string when present");
+            }
+          }
+        }
+        for (const field of ["temperature", "tint"] as const) {
+          if (grade[field] !== undefined && !isNum(grade[field])) {
+            err(issues, `pack.payload.grade.${field}`, `grade ${field} must be a finite number when present`);
+          }
+        }
+        issues.push(...validateColour(grade as never, "pack.payload.grade"));
       }
       break;
     }
@@ -104,6 +136,13 @@ export function validatePack(value: unknown): Issue[] {
       if (!["none", "karaoke", "pop", "fade"].includes(payload.animation as string)) {
         err(issues, "pack.payload.animation", "animation must be none, karaoke, pop or fade");
       }
+      if (payload.backgroundColor !== undefined &&
+          (typeof payload.backgroundColor !== "string" || !HEX.test(payload.backgroundColor))) {
+        err(issues, "pack.payload.backgroundColor", "backgroundColor must be a #rrggbb hex colour when present");
+      }
+      if (payload.uppercase !== undefined && typeof payload.uppercase !== "boolean") {
+        err(issues, "pack.payload.uppercase", "uppercase must be a boolean when present");
+      }
       break;
     }
     case "genre": {
@@ -111,6 +150,9 @@ export function validatePack(value: unknown): Issue[] {
         err(issues, "pack.payload.bpm", "bpm needs numeric min, max and default");
       } else if (payload.bpm.min < 20 || payload.bpm.max > 300 || payload.bpm.min > payload.bpm.default || payload.bpm.default > payload.bpm.max) {
         err(issues, "pack.payload.bpm", "bpm must satisfy 20 <= min <= default <= max <= 300");
+      }
+      if (payload.key !== undefined && (typeof payload.key !== "string" || !payload.key)) {
+        err(issues, "pack.payload.key", "key must be a non-empty string when present");
       }
       for (const field of ["mood", "instruments", "chordProgression"] as const) {
         if (!Array.isArray(payload[field]) || payload[field].length === 0 ||

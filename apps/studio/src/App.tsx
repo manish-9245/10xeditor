@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import TopBar from './components/TopBar'
 import Preview from './components/Preview'
 import Timeline from './components/Timeline'
@@ -10,12 +10,35 @@ import ColourStudio from './components/ColourStudio'
 import PhotoStudio from './components/PhotoStudio'
 import MusicStudio from './components/MusicStudio'
 import TranscriptPanel from './components/TranscriptPanel'
+import ReferencePanel from './components/ReferencePanel'
+import LyricsPanel from './components/LyricsPanel'
 import RenderPanel from './components/RenderPanel'
 import { probeDaemon } from './api'
 import { useStudio } from './store'
 
+/** One panel at a time under the timeline — the studio stays scannable
+ *  instead of stacking every tool into one long page. */
+const MODE_TABS: Record<string, { id: string; label: string }[]> = {
+  video: [
+    { id: 'transcript', label: 'Transcript' },
+    { id: 'grade', label: 'Grade' },
+    { id: 'reference', label: 'Reference' },
+    { id: 'render', label: 'Render & QC' },
+  ],
+  photo: [
+    { id: 'photo', label: 'Photo' },
+    { id: 'grade', label: 'Grade' },
+  ],
+  music: [
+    { id: 'studio', label: 'Studio' },
+    { id: 'lyrics', label: 'Lyrics' },
+  ],
+}
+
 export default function App() {
-  const { set, togglePlay, toast, daemonLabel, mode } = useStudio()
+  const { set, togglePlay, toast, mode, panelTab: tab } = useStudio()
+  const setTab = (panelTab: string) => set({ panelTab })
+  const [rail, setRail] = useState<'agent' | 'inspector'>('agent')
 
   // Probe the optional local daemon once; offline = demo mode, never blocking.
   useEffect(() => {
@@ -49,23 +72,31 @@ export default function App() {
         <div className="center-col">
           <Preview />
           <Timeline />
-          {mode === 'video' && <><TranscriptPanel /><RenderPanel /></>}
-          {mode === 'colour' && <ColourStudio />}
-          {mode === 'photo' && <PhotoStudio />}
-          {mode === 'music' && <MusicStudio />}
-          <Packs />
+          <div className="mini-tabs" role="tablist" aria-label="Studio panel">
+            {MODE_TABS[mode].map((t) => (
+              <button key={t.id} role="tab" aria-selected={tab === t.id}
+                className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>{t.label}</button>
+            ))}
+            <span className="spacer" />
+            <button role="tab" aria-selected={tab === 'packs'}
+              className={tab === 'packs' ? 'active' : ''} onClick={() => setTab('packs')}>Packs</button>
+          </div>
+          {tab === 'packs' ? <Packs />
+            : tab === 'grade' ? <ColourStudio />
+            : mode === 'video' ? (tab === 'reference' ? <ReferencePanel /> : tab === 'render' ? <RenderPanel /> : <TranscriptPanel />)
+            : mode === 'photo' ? <PhotoStudio />
+            : tab === 'lyrics' ? <LyricsPanel /> : <MusicStudio />}
         </div>
         <aside className="right-col">
-          <AgentChat />
-          <Inspector />
+          <div className="mini-tabs" role="tablist" aria-label="Side panel">
+            <button role="tab" aria-selected={rail === 'agent'}
+              className={rail === 'agent' ? 'active' : ''} onClick={() => setRail('agent')}>Agent</button>
+            <button role="tab" aria-selected={rail === 'inspector'}
+              className={rail === 'inspector' ? 'active' : ''} onClick={() => setRail('inspector')}>Inspector</button>
+          </div>
+          {rail === 'agent' ? <AgentChat /> : <Inspector />}
         </aside>
       </main>
-      <footer className="statusbar">
-        <span>{daemonLabel}</span>
-        <span className="spacer" />
-        <span>Local-first · your media never leaves this machine</span>
-        <span className="badge ghost">v0.2 wired studio</span>
-      </footer>
       <CommandPalette />
       {toast && (
         <div className="toast" role="status">

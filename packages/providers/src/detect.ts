@@ -137,6 +137,29 @@ const LOCAL_SERVERS: LocalServerSpec[] = [
   },
 ];
 
+/**
+ * True only for loopback http(s) URLs (localhost, 127.0.0.0/8, ::1).
+ * A configured TENX_*_URL pointing anywhere else is not a local model:
+ * labelling it privacy:"local" would let a remote endpoint through the
+ * allowCloud=0 routing filter, so such endpoints are never probed and
+ * never get the local badge.
+ */
+export function isLoopbackUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+  if (url.username || url.password) return false;
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (host === "localhost" || host === "::1" || host === "[::1]") return true;
+  // URL parsing normalises exotic IPv4 forms (0x7f000001, 2130706433, 127.1)
+  // to dotted-quad, so a plain 127/8 check covers them.
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
 export async function detectLocalModels(opts: DetectOptions = {}): Promise<Provider[]> {
   const env = opts.env ?? process.env;
   const fetchFn: FetchFn = opts.fetchFn ?? ((url, init) => fetch(url, init));
@@ -144,13 +167,25 @@ export async function detectLocalModels(opts: DetectOptions = {}): Promise<Provi
   const providers: Provider[] = [];
 
   for (const spec of LOCAL_SERVERS) {
-    const base = (env[spec.envVar] ?? spec.defaultBase)?.replace(/\/$/, "");
+    const base = (env[spec.envVar] ?? spec.defaultBase)?.replace(/\/+$/, "");
     if (!base) {
       providers.push({
         id: spec.id, name: spec.name, kind: "local-model",
         capabilities: spec.capabilities, available: false,
         detail: `Not configured. ${spec.setupHint}`,
         badges: { privacy: "local", cost: "free", latency: "low" },
+        envVar: spec.envVar,
+      });
+      continue;
+    }
+    if (!isLoopbackUrl(base)) {
+      providers.push({
+        id: spec.id, name: spec.name, kind: "local-model",
+        capabilities: spec.capabilities, available: false,
+        detail: `Ignored ${spec.envVar}: "${base}" is not a loopback URL. ` +
+          `Local models must run on this machine (localhost / 127.0.0.1 / ::1); ` +
+          `a remote endpoint is never labelled local. ${spec.setupHint}`,
+        badges: { privacy: "cloud", cost: "free", latency: "medium" },
         envVar: spec.envVar,
       });
       continue;

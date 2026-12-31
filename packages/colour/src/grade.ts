@@ -124,12 +124,17 @@ export function normalizeCurvePoints(points: readonly CurvePoint[]): CurvePoint[
 /**
  * Monotone cubic (Fritsch–Carlson) interpolation through curve points:
  * smooth like a grading UI, never overshoots between points.
+ * `compileCurve` normalises points and precomputes tangents once, so
+ * buffer application does not rebuild/sort curve data per pixel.
  */
-export function evaluateCurve(points: readonly CurvePoint[], x: number): number {
+export interface CompiledCurve {
+  points: CurvePoint[];
+  dx: number[];
+  tangent: number[];
+}
+
+export function compileCurve(points: readonly CurvePoint[]): CompiledCurve {
   const pts = normalizeCurvePoints(points);
-  const cx = clamp01(x);
-  if (cx <= pts[0].x) return pts[0].y;
-  if (cx >= pts[pts.length - 1].x) return pts[pts.length - 1].y;
   const n = pts.length;
   const dx: number[] = [];
   const slope: number[] = [];
@@ -149,28 +154,41 @@ export function evaluateCurve(points: readonly CurvePoint[], x: number): number 
     const b = tangent[i + 1] / slope[i];
     const s = a * a + b * b;
     if (s > 9) {
-      const t = 3 / Math.sqrt(s);
-      tangent[i] = t * a * slope[i];
-      tangent[i + 1] = t * b * slope[i];
+      const scale = 3 / Math.sqrt(s);
+      tangent[i] = scale * a * slope[i];
+      tangent[i + 1] = scale * b * slope[i];
     }
   }
+  return { points: pts, dx, tangent };
+}
+
+export function evaluateCompiledCurve(curve: CompiledCurve, x: number): number {
+  const { points: pts, dx, tangent } = curve;
+  const cx = clamp01(x);
+  if (cx <= pts[0].x) return pts[0].y;
+  if (cx >= pts[pts.length - 1].x) return pts[pts.length - 1].y;
   let i = 0;
-  while (i < n - 2 && cx > pts[i + 1].x) i++;
+  while (i < pts.length - 2 && cx > pts[i + 1].x) i++;
   const h = dx[i];
-  const t = (cx - pts[i].x) / h;
-  const t2 = t * t;
-  const t3 = t2 * t;
-  return (2 * t3 - 3 * t2 + 1) * pts[i].y
-    + (t3 - 2 * t2 + t) * h * tangent[i]
-    + (-2 * t3 + 3 * t2) * pts[i + 1].y
-    + (t3 - t2) * h * tangent[i + 1];
+  const u = (cx - pts[i].x) / h;
+  const u2 = u * u;
+  const u3 = u2 * u;
+  return (2 * u3 - 3 * u2 + 1) * pts[i].y
+    + (u3 - 2 * u2 + u) * h * tangent[i]
+    + (-2 * u3 + 3 * u2) * pts[i + 1].y
+    + (u3 - u2) * h * tangent[i + 1];
+}
+
+export function evaluateCurve(points: readonly CurvePoint[], x: number): number {
+  return evaluateCompiledCurve(compileCurve(points), x);
 }
 
 /** Sample a curve into a LUT (default 256 entries, x = i/(size-1)). */
 export function buildCurveLut(points: readonly CurvePoint[], size = 256): Float32Array {
   if (size < 2) throw new RangeError("curve LUT size must be >= 2");
   const lut = new Float32Array(size);
-  for (let i = 0; i < size; i++) lut[i] = evaluateCurve(points, i / (size - 1));
+  const compiled = compileCurve(points);
+  for (let i = 0; i < size; i++) lut[i] = evaluateCompiledCurve(compiled, i / (size - 1));
   return lut;
 }
 
@@ -270,7 +288,24 @@ export function luma709([r, g, b]: Rgb): number {
 
 export interface ApplyGradeOptions { clamp?: boolean }
 
-export function applyGradeToPixel(pixel: Rgb, grade: GradeNode, options: ApplyGradeOptions = {}): Rgb {
+interface CompiledCurves {
+  master?: CompiledCurve; red?: CompiledCurve; green?: CompiledCurve; blue?: CompiledCurve;
+}
+
+function compileGradeCurves(grade: GradeNode): CompiledCurves | undefined {
+  if (!grade.curves) return undefined;
+  const { master, red, green, blue } = grade.curves;
+  return {
+    ...(master ? { master: compileCurve(master) } : {}),
+    ...(red ? { red: compileCurve(red) } : {}),
+    ...(green ? { green: compileCurve(green) } : {}),
+    ...(blue ? { blue: compileCurve(blue) } : {}),
+  };
+}
+
+function applyGradeInternal(
+  pixel: Rgb, grade: GradeNode, options: ApplyGradeOptions, curves: CompiledCurves | undefined,
+): Rgb {
   let [r, g, b] = pixel;
   const temp = grade.temperature ?? 0;
   const tint = grade.tint ?? 0;
@@ -305,12 +340,11 @@ export function applyGradeToPixel(pixel: Rgb, grade: GradeNode, options: ApplyGr
     b = l + (b - l) * saturation;
   }
   let out: Rgb = [r, g, b];
-  if (grade.curves) {
-    const { master, red, green, blue } = grade.curves;
-    if (master) out = out.map((v) => evaluateCurve(master, v)) as Rgb;
-    if (red) out[0] = evaluateCurve(red, out[0]);
-    if (green) out[1] = evaluateCurve(green, out[1]);
-    if (blue) out[2] = evaluateCurve(blue, out[2]);
+  if (curves) {
+    if (curves.master) out = out.map((v) => evaluateCompiledCurve(curves.master as CompiledCurve, v)) as Rgb;
+    if (curves.red) out[0] = evaluateCompiledCurve(curves.red, out[0]);
+    if (curves.green) out[1] = evaluateCompiledCurve(curves.green, out[1]);
+    if (curves.blue) out[2] = evaluateCompiledCurve(curves.blue, out[2]);
   }
   for (const qualifier of grade.hslQualifiers ?? []) out = applyQualifier(out, qualifier);
   if (grade.vibrance) {
@@ -324,21 +358,41 @@ export function applyGradeToPixel(pixel: Rgb, grade: GradeNode, options: ApplyGr
   return options.clamp === false ? out : out.map(clamp01) as Rgb;
 }
 
+export function applyGradeToPixel(pixel: Rgb, grade: GradeNode, options: ApplyGradeOptions = {}): Rgb {
+  return applyGradeInternal(pixel, grade, options, compileGradeCurves(grade));
+}
+
 export interface ApplyBufferOptions extends ApplyGradeOptions {
   channels?: 3 | 4;
   inPlace?: boolean;
 }
 
-/** Apply to an 8-bit RGB/RGBA buffer. Returns a new buffer unless inPlace. */
+/**
+ * Apply to an 8-bit RGB/RGBA buffer. Returns a new buffer unless inPlace.
+ * `channels` may be omitted only when the length is unambiguous (divisible
+ * by exactly one of 3/4); a length divisible by both could be RGB or RGBA
+ * and must say which, rather than being silently treated as RGBA.
+ */
 export function applyGradeToBuffer(
   buffer: Uint8ClampedArray, grade: GradeNode, options: ApplyBufferOptions = {},
 ): Uint8ClampedArray {
-  const channels = options.channels ?? 4;
+  let channels = options.channels;
+  if (channels === undefined) {
+    const by3 = buffer.length % 3 === 0;
+    const by4 = buffer.length % 4 === 0;
+    if (by3 && by4 && buffer.length > 0) {
+      throw new RangeError(
+        `buffer length ${buffer.length} is divisible by both 3 and 4; pass channels: 3 or 4 explicitly`,
+      );
+    }
+    channels = by3 && !by4 ? 3 : 4;
+  }
   if (buffer.length % channels !== 0) throw new RangeError(`buffer length ${buffer.length} not divisible by ${channels} channels`);
   const out = options.inPlace ? buffer : new Uint8ClampedArray(buffer);
+  const curves = compileGradeCurves(grade); // compiled once, not per pixel
   for (let i = 0; i < out.length; i += channels) {
-    const [r, g, b] = applyGradeToPixel(
-      [out[i] / 255, out[i + 1] / 255, out[i + 2] / 255], grade, options,
+    const [r, g, b] = applyGradeInternal(
+      [out[i] / 255, out[i + 1] / 255, out[i + 2] / 255], grade, options, curves,
     );
     out[i] = Math.round(clamp01(r) * 255);
     out[i + 1] = Math.round(clamp01(g) * 255);

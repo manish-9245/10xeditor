@@ -7,6 +7,12 @@ import { luma709 } from "./grade.ts";
 
 export interface ScopeBufferOptions { channels?: 3 | 4 }
 
+function maxOf(...arrays: Uint32Array[]): number {
+  let max = 0;
+  for (const arr of arrays) for (const v of arr) if (v > max) max = v;
+  return max;
+}
+
 function pixelCount(buffer: Uint8ClampedArray, channels: number): number {
   if (buffer.length % channels !== 0) {
     throw new RangeError(`buffer length ${buffer.length} not divisible by ${channels} channels`);
@@ -30,7 +36,7 @@ export function histogram(
 ): Histogram {
   const channels = options.channels ?? 4;
   const bins = options.bins ?? 256;
-  if (bins < 2 || bins > 1024) throw new RangeError("histogram bins must be 2..1024");
+  if (!Number.isInteger(bins) || bins < 2 || bins > 1024) throw new RangeError("histogram bins must be an integer in 2..1024");
   const count = pixelCount(buffer, channels);
   const r = new Uint32Array(bins);
   const g = new Uint32Array(bins);
@@ -43,7 +49,7 @@ export function histogram(
     b[binOf(buffer[i + 2])]++;
     luma[binOf(Math.round(luma709([buffer[i] / 255, buffer[i + 1] / 255, buffer[i + 2] / 255]) * 255))]++;
   }
-  const max = Math.max(0, ...r, ...g, ...b, ...luma);
+  const max = maxOf(r, g, b, luma);
   return { bins, pixelCount: count, r, g, b, luma, max };
 }
 
@@ -69,6 +75,12 @@ export function waveform(
 ): Waveform {
   const channels = options.channels ?? 4;
   const bins = options.bins ?? 256;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+    throw new RangeError(`waveform width/height must be positive integers, got ${width}x${height}`);
+  }
+  if (!Number.isInteger(bins) || bins < 2 || bins > 1024) {
+    throw new RangeError("waveform bins must be an integer in 2..1024");
+  }
   const count = pixelCount(buffer, channels);
   if (count !== width * height) {
     throw new RangeError(`buffer holds ${count} pixels, expected ${width}x${height}=${width * height}`);
@@ -87,7 +99,7 @@ export function waveform(
     b[base + binOf(buffer[i + 2])]++;
     luma[base + binOf(Math.round(luma709([buffer[i] / 255, buffer[i + 1] / 255, buffer[i + 2] / 255]) * 255))]++;
   }
-  const max = Math.max(0, ...r, ...g, ...b, ...luma);
+  const max = maxOf(r, g, b, luma);
   return { width, height, bins, pixelCount: count, r, g, b, luma, max };
 }
 
@@ -109,7 +121,7 @@ export function vectorscope(
 ): Vectorscope {
   const channels = options.channels ?? 4;
   const size = options.size ?? 256;
-  if (size < 3 || size > 1024) throw new RangeError("vectorscope size must be 3..1024");
+  if (!Number.isInteger(size) || size < 3 || size > 1024) throw new RangeError("vectorscope size must be an integer in 3..1024");
   const count = pixelCount(buffer, channels);
   const counts = new Uint32Array(size * size);
   for (let i = 0; i < buffer.length; i += channels) {
@@ -123,7 +135,7 @@ export function vectorscope(
     const row = Math.min(size - 1, Math.max(0, Math.floor((0.5 - cr) * size)));
     counts[row * size + col]++;
   }
-  return { size, pixelCount: count, counts, max: Math.max(0, ...counts) };
+  return { size, pixelCount: count, counts, max: maxOf(counts) };
 }
 
 /** Sum helper (scopes tests + UI sanity checks). */

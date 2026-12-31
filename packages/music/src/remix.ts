@@ -1,6 +1,6 @@
 /** Remix helpers: transpose, tempo change, reharmonisation. All pure. */
 import type { MusicIR } from "../../core-ir/src/types.ts";
-import { NOTE_NAMES, chordPitches, diatonicChord, parseKey, progressionFor, seededRng, type Genre, type Mood } from "./theory.ts";
+import { NOTE_NAMES, chordPitches, diatonicChord, parseKey, progressionFor, scaleIndex, seededRng, type Genre, type Mood } from "./theory.ts";
 
 const clone = (m: MusicIR): MusicIR => JSON.parse(JSON.stringify(m)) as MusicIR;
 const isDrumTrack = (t: MusicIR["tracks"][number]) => t.id === "drums" || /drum|perc/.test(`${t.instrument ?? ""} ${t.name}`.toLowerCase());
@@ -38,6 +38,10 @@ export function reharmonise(music: MusicIR, opts: { genre?: Genre; mood?: Mood; 
   const key = parseKey(out.key ?? "C major");
   let degrees = opts.degrees;
   let seventh = true;
+  if (degrees !== undefined && (!Array.isArray(degrees) || degrees.length === 0 ||
+      degrees.some((d) => !Number.isFinite(d)))) {
+    throw new Error("degrees must be a non-empty array of finite scale degrees");
+  }
   if (!degrees && opts.genre) { const p = progressionFor(opts.genre, opts.mood); degrees = p.degrees; seventh = p.seventh; }
   if (!degrees) {
     const rng = seededRng(opts.seed ?? 7);
@@ -45,34 +49,56 @@ export function reharmonise(music: MusicIR, opts: { genre?: Genre; mood?: Mood; 
   }
   const chords = out.tracks.find((t) => t.id === "chords" || /chord|rhodes|piano|string|pad|stab/.test(`${t.instrument ?? ""} ${t.name}`.toLowerCase()));
   if (!chords) throw new Error("No chords track to reharmonise");
-  // Group existing chord notes by start beat; replace each group (one per bar
-  // in generated scores) with the new chord voiced near the old centroid.
-  const groups = new Map<number, typeof chords.notes>();
-  for (const n of chords.notes) {
-    const barKey = Math.floor(n.startBeat / 4);
-    if (!groups.has(barKey)) groups.set(barKey, []);
-    groups.get(barKey)!.push(n);
+  const beatsPerBar = Number.isFinite(out.timeSignature?.[0]) && (out.timeSignature?.[0] ?? 0) > 0
+    ? out.timeSignature![0] : 4;
+  const barOf = (beat: number) => Math.floor(beat / beatsPerBar);
+  const degreeForBar = (bar: number) => degrees![((bar % degrees!.length) + degrees!.length) % degrees!.length];
+  // Group by chord EVENT, not whole bar: pop comping (quarter notes) and
+  // house stabs (off-beats) are distinct events whose voicing shape must
+  // survive. Notes starting within 0.3 beats of the event start belong to
+  // it, which keeps lofi arpeggios (0.06-beat stagger) one chord.
+  const sortedNotes = [...chords.notes].sort((a, b) => a.startBeat - b.startBeat || a.pitch - b.pitch);
+  const groups: { bar: number; notes: typeof chords.notes }[] = [];
+  for (const n of sortedNotes) {
+    const last = groups[groups.length - 1];
+    if (last && barOf(n.startBeat) === last.bar && n.startBeat - last.notes[0].startBeat <= 0.3) {
+      last.notes.push(n);
+    } else {
+      groups.push({ bar: barOf(n.startBeat), notes: [n] });
+    }
   }
   const bassRoots = new Map<number, number>();
   const newNotes: typeof chords.notes = [];
-  for (const [bar, group] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
-    const degree = degrees[bar % degrees.length];
+  // Fold by octaves into MIDI range, preserving pitch class (a hard clamp
+  // would change the note, e.g. a low G root becoming C).
+  const clampPitch = (pitch: number) => {
+    let p = pitch;
+    while (p < 0) p += 12;
+    while (p > 127) p -= 12;
+    return p;
+  };
+  for (const { bar, notes: group } of groups) {
+    const degree = degreeForBar(bar);
     const centroid = group.reduce((s, n) => s + n.pitch, 0) / group.length;
     const pitches = chordPitches(key, diatonicChord(key, degree, seventh), Math.round(centroid));
-    bassRoots.set(bar, key.scale[((degree % 7) + 7) % 7]);
+    bassRoots.set(bar, key.scale[scaleIndex(key, degree)]);
     // Preserve each original note's timing/duration, cycling new pitches.
     const sorted = [...group].sort((a, b) => a.pitch - b.pitch || a.startBeat - b.startBeat);
-    sorted.forEach((n, i) => newNotes.push({ ...n, pitch: pitches[i % pitches.length] + 12 * Math.floor(i / pitches.length) }));
+    sorted.forEach((n, i) => newNotes.push({
+      ...n,
+      pitch: clampPitch(pitches[i % pitches.length] + 12 * Math.floor(i / pitches.length)),
+    }));
   }
   chords.notes = newNotes.sort((a, b) => a.startBeat - b.startBeat);
   const bass = out.tracks.find((t) => t.id === "bass" || /bass/.test(`${t.instrument ?? ""} ${t.name}`.toLowerCase()));
   if (bass) for (const n of bass.notes) {
-    if (n.startBeat % 4 !== 0) continue;
-    const pc = bassRoots.get(Math.floor(n.startBeat / 4));
+    const barPos = ((n.startBeat % beatsPerBar) + beatsPerBar) % beatsPerBar;
+    if (barPos > 1e-6 && beatsPerBar - barPos > 1e-6) continue; // barline notes only
+    const pc = bassRoots.get(barOf(n.startBeat));
     if (pc === undefined) continue;
-    let p = n.pitch - (n.pitch % 12) + pc;
+    let p = n.pitch - (((n.pitch % 12) + 12) % 12) + pc;
     if (p > n.pitch + 6) p -= 12; if (p < n.pitch - 6) p += 12;
-    n.pitch = p;
+    n.pitch = clampPitch(p);
   }
   return out;
 }

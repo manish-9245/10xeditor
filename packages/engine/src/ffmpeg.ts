@@ -4,9 +4,9 @@
  * before it reaches argv or a filtergraph.
  */
 import { spawn } from "node:child_process";
-import { access, mkdir, stat } from "node:fs/promises";
+import { access, mkdir, realpath, stat } from "node:fs/promises";
 import { constants } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export class EngineError extends Error {
@@ -105,8 +105,18 @@ export function run(bin: string, args: string[], opts: RunOptions = {}): Promise
         lineBuf += chunk;
         let i: number;
         while ((i = lineBuf.indexOf("\n")) >= 0) {
-          opts.onStdoutLine(lineBuf.slice(0, i).trim());
+          const line = lineBuf.slice(0, i).trim();
           lineBuf = lineBuf.slice(i + 1);
+          try {
+            opts.onStdoutLine(line);
+          } catch (e) {
+            // A throwing progress callback must reject run(), not escape
+            // the event handler and crash the host process.
+            child.kill("SIGTERM");
+            setTimeout(() => child.kill("SIGKILL"), 1500).unref();
+            finish(e instanceof Error ? e : new EngineError("callback_failed", String(e)));
+            return;
+          }
         }
       }
     });
@@ -183,12 +193,41 @@ export async function probe(path: string, opts: RunOptions = {}): Promise<ProbeR
   };
 }
 
+/**
+ * Refuse an output that is the input under another name: identical string,
+ * symlink alias, or hardlink (same dev+inode). String equality alone misses
+ * `out -> src` symlinks and hardlinked paths, either of which would make
+ * ffmpeg destructively overwrite the source.
+ */
+export async function assertOutputNotInput(src: string, out: string, label: string): Promise<void> {
+  const fail = () => { throw new EngineError("output_overwrites_input", `${label} outputPath must differ from the input file (output_overwrites_input)`); };
+  if (out === src) fail();
+  const [srcStat, outStat] = await Promise.all([
+    stat(src).catch(() => null),
+    stat(out).catch(() => null),
+  ]);
+  if (srcStat && outStat && srcStat.dev === outStat.dev && srcStat.ino === outStat.ino) fail();
+  if (srcStat) {
+    const [srcReal, outReal] = await Promise.all([
+      realpath(src).catch(() => src),
+      realpath(out).catch(() => null),
+    ]);
+    if (outReal !== null && outReal === srcReal) fail();
+    if (outReal === null) {
+      // Output does not exist yet: compare via its real parent directory.
+      const parentReal = await realpath(dirname(out)).catch(() => null);
+      if (parentReal !== null && resolve(parentReal, basename(out)) === srcReal) fail();
+    }
+  }
+}
+
 export interface ProxyOptions { height?: number; crf?: number; signal?: AbortSignal; onProgress?: (pct: number) => void }
 
 /** Editing proxy: H.264, scaled to `height` (default 540), fast preset. */
 export async function makeProxy(input: string, output: string, opts: ProxyOptions = {}): Promise<{ path: string; probe: ProbeResult }> {
   const src = await assertReadableFile(input);
   const out = await ensureParentDir(output);
+  await assertOutputNotInput(src, out, "proxy");
   const info = await probe(src, { signal: opts.signal });
   const height = Math.max(72, Math.min(2160, Math.round(opts.height ?? 540)));
   await run(FFMPEG, [
@@ -207,6 +246,7 @@ export async function thumbnail(
 ): Promise<{ path: string }> {
   const src = await assertReadableFile(input);
   const out = await ensureParentDir(output);
+  await assertOutputNotInput(src, out, "thumbnail");
   const at = Math.max(0, (opts.atMs ?? 1000) / 1000);
   const width = Math.max(16, Math.min(4096, Math.round(opts.width ?? 480)));
   await run(FFMPEG, [
@@ -230,30 +270,76 @@ export function peaksFromPcm(pcm: Buffer, buckets: number): number[] {
   return peaks.map((v) => Math.round(v * 10000) / 10000);
 }
 
+/**
+ * Streaming peak aggregator: feed s16le PCM chunks (any split, odd bytes
+ * carried over) and read `buckets` peak amplitudes. Memory is O(buckets),
+ * never O(duration) — long recordings cannot exhaust the daemon.
+ * `totalSamples` (from probe) maps sample index -> bucket; samples past
+ * the estimate clamp into the last bucket.
+ */
+export function createPeakAggregator(totalSamples: number, buckets: number): {
+  push: (chunk: Buffer) => void; peaks: () => number[];
+} {
+  const n = Math.max(1, Math.floor(buckets));
+  const peaks = new Array<number>(n).fill(0);
+  const total = Math.max(1, Math.floor(totalSamples));
+  let carry: Buffer | undefined;
+  let index = 0;
+  return {
+    push(chunk: Buffer) {
+      const buf = carry ? Buffer.concat([carry, chunk]) : chunk;
+      const usable = buf.length - (buf.length % 2);
+      for (let off = 0; off < usable; off += 2, index++) {
+        const v = Math.abs(buf.readInt16LE(off)) / 32768;
+        const b = Math.min(n - 1, Math.floor((index / total) * n));
+        if (v > peaks[b]) peaks[b] = v;
+      }
+      carry = usable < buf.length ? buf.subarray(usable) : undefined;
+    },
+    peaks: () => peaks.map((v) => Math.round(v * 10000) / 10000),
+  };
+}
+
 export async function waveformPeaks(
   input: string, opts: { buckets?: number; signal?: AbortSignal } = {},
 ): Promise<{ peaks: number[]; buckets: number }> {
+  if (opts.signal?.aborted) throw new EngineError("cancelled", "waveform cancelled before start");
   const src = await assertReadableFile(input);
   const buckets = Math.max(1, Math.min(10000, Math.floor(opts.buckets ?? 200)));
-  // Decode to raw mono PCM on stdout via a binary-safe spawn (run() is text).
-  const pcm = await new Promise<Buffer>((resolvePromise, reject) => {
-    const child = spawn(FFMPEG, ["-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"],
+  // Expected sample count at the decode rate, so peaks can be aggregated
+  // while streaming instead of buffering the whole decoded PCM.
+  const info = await probe(src, { signal: opts.signal });
+  const sampleRate = 8000;
+  const aggregator = createPeakAggregator((info.durationMs / 1000) * sampleRate, buckets);
+  await new Promise<void>((resolvePromise, reject) => {
+    const child = spawn(FFMPEG, ["-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", String(sampleRate), "-f", "s16le", "pipe:1"],
       { shell: false, stdio: ["ignore", "pipe", "pipe"] });
-    const chunks: Buffer[] = []; let err = "";
-    const onAbort = () => child.kill("SIGTERM");
-    opts.signal?.addEventListener("abort", onAbort, { once: true });
-    child.stdout.on("data", (c: Buffer) => chunks.push(c));
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (c: string) => { err += c; });
-    child.on("error", (e) => reject(new EngineError("ffmpeg_missing", `ffmpeg failed to start: ${e.message}`)));
-    child.on("close", (code) => {
+    let err = "", settled = false;
+    const finish = (e?: Error) => {
+      if (settled) return;
+      settled = true;
       opts.signal?.removeEventListener("abort", onAbort);
-      if (opts.signal?.aborted) reject(new EngineError("cancelled", "waveform cancelled"));
-      else if (code === 0) resolvePromise(Buffer.concat(chunks));
-      else reject(new EngineError("ffmpeg_failed", `ffmpeg waveform exited ${code}: ${err.trim().split("\n").slice(-4).join("\n")}`));
+      if (e) reject(e); else resolvePromise();
+    };
+    const onAbort = () => {
+      child.kill("SIGTERM");
+      // Same delayed SIGKILL fallback as run(): cancellation must always
+      // release the process even if ffmpeg ignores SIGTERM.
+      setTimeout(() => child.kill("SIGKILL"), 1500).unref();
+    };
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    if (opts.signal?.aborted) onAbort();
+    child.stdout.on("data", (c: Buffer) => aggregator.push(c));
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (c: string) => { if (err.length < 8192) err += c; });
+    child.on("error", (e) => finish(new EngineError("ffmpeg_missing", `ffmpeg failed to start: ${e.message}`)));
+    child.on("close", (code) => {
+      if (opts.signal?.aborted) finish(new EngineError("cancelled", "waveform cancelled"));
+      else if (code === 0) finish();
+      else finish(new EngineError("ffmpeg_failed", `ffmpeg waveform exited ${code}: ${err.trim().split("\n").slice(-4).join("\n")}`));
     });
   });
-  return { peaks: peaksFromPcm(pcm, buckets), buckets };
+  return { peaks: aggregator.peaks(), buckets };
 }
 
 /** Build an `-progress pipe:1` line handler reporting 0..100 percent. */

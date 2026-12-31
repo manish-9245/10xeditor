@@ -124,9 +124,14 @@ export function parseVtt(text: string): Cue[] {
     const lines = [...block.lines];
     const head = lines[0].trim();
     if (head.startsWith("WEBVTT")) {
-      lines.shift(); // header block may carry metadata lines; drop them
+      lines.shift();
       if (lines.length === 0) continue;
-      // A cue glued to the header block (no blank line) is malformed VTT.
+      // Header metadata (X-TIMESTAMP-MAP=..., Kind: captions, Language: en)
+      // belongs to the header block and is dropped. Anything else — a cue
+      // glued to the header with no blank line — is malformed VTT.
+      const isMetadata = (line: string) => /^[A-Za-z][A-Za-z0-9-]*\s*[:=]/.test(line.trim())
+        && !line.includes("-->");
+      if (lines.every(isMetadata)) continue;
       throw new CaptionParseError("expected blank line after WEBVTT header", block.startLine);
     }
     if (/^(NOTE|STYLE|REGION)($|[ \t])/.test(head)) continue;
@@ -173,5 +178,5 @@ export function normalizeCues(cues: readonly Cue[]): Cue[] {
   return cues
     .filter((c) => c.text.trim() !== "")
     .map((c) => ({ ...c, startMs: Math.round(c.startMs), endMs: Math.round(c.endMs) }))
-    .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+    .sort((a, b) => a.startMs - b.startMs); // stable: input order kept for equal starts
 }

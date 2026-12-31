@@ -1,9 +1,12 @@
-export type StudioMode = 'video' | 'photo' | 'colour' | 'music'
+/** Colour grading lives inside Photo/Video (Grade tab), not as a mode. */
+export type StudioMode = 'video' | 'photo' | 'music'
 export type ProviderKind = 'coding-tool' | 'api-key' | 'local-model'
 export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:5'
 export type CaptionStyle = 'classic' | 'kinetic' | 'karaoke' | 'minimal'
 
 export interface ProviderInfo {
+  /** Unique per provider (daemon id, e.g. "claude"); kind groups families. */
+  id: string
   kind: ProviderKind; label: string; detail: string
   status: 'detected' | 'ready' | 'not-configured' | 'offline'; statusLabel: string
 }

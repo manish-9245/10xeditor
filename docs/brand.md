@@ -24,10 +24,13 @@ emotion, UI copy carries information.
 
 ## Poses
 
-Source of truth: `assets/dex-character-sheet.webp` (1408×1760, 3×2 grid) and
-`assets/dex-icon.webp` (1600×1600 app icon). Individual square crops
+Source of truth: `assets/dex-character-sheet.webp` (1536×1024, 3×2 grid) and
+`assets/dex-icon.webp` (1024×1024 app icon). Individual square crops
 (512×512) live beside them as `assets/dex-<pose>.webp` and are mirrored,
-web-optimised, in `apps/studio/public/dex/<pose>.webp`.
+web-optimised, in `apps/studio/public/dex/<pose>.webp`. The raster poses
+were exported from the shipped inline-SVG Dex (`apps/studio/src/components/
+DexSvg.tsx`, rendered per pose on the brand dark background); regenerate
+them from that component if the SVG changes — never hand-edit the WebPs.
 
 | Pose | File | Use it for |
 |---|---|---|

@@ -4,7 +4,7 @@
  * every result MUST carry licence + provenance before it can be ingested.
  * The builtin stub returns no results rather than inventing media.
  */
-import { IngestError, type Provenance } from "./types.ts";
+import { assertRightsAssertion, IngestError, type Provenance, type RightsAssertion } from "./types.ts";
 import { validatePublicHttpsUrl } from "./url-security.ts";
 
 export interface StockResult {
@@ -32,20 +32,26 @@ export const builtinStockProvider: StockProvider = {
 
 const EXPORTABLE_LICENCES = [/^cc0/i, /^cc by(?!-nc|-nd)/i, /public domain/i, /pexels/i, /pixabay/i, /unsplash/i];
 
-/** Validate a stock result and build its provenance record. */
-export function provenanceFromStock(result: StockResult): Provenance {
+/**
+ * Validate a stock result and build its provenance record. A provider's
+ * licence metadata alone is NOT a user rights assertion: without an
+ * explicit `rights` assertion the record is marked unconfirmed (usable
+ * for reference, refused by the export gate) even for CC0 results.
+ */
+export function provenanceFromStock(result: StockResult, rights?: RightsAssertion): Provenance {
   validatePublicHttpsUrl(result.downloadUrl);
   if (!result.licence?.trim()) {
     throw new IngestError("licence_note_required", "Stock result has no licence; refusing ingest.");
   }
   const usable = EXPORTABLE_LICENCES.some((re) => re.test(result.licence));
+  const asserted = rights ? assertRightsAssertion(rights) : undefined;
   return {
     sourceUrl: result.downloadUrl,
     fetchedAt: new Date().toISOString(),
     fetcher: "stock",
-    rightsBasis: usable ? "creative-commons" : "unknown",
-    licenceNote: result.attribution ? `${result.licence} — ${result.attribution}` : result.licence,
-    rightsConfirmed: usable,
+    rightsBasis: asserted ? asserted.rightsBasis : usable ? "creative-commons" : "unknown",
+    licenceNote: asserted?.licenceNote ?? (result.attribution ? `${result.licence} — ${result.attribution}` : result.licence),
+    rightsConfirmed: asserted !== undefined,
     title: result.title,
     uploader: result.provider,
   };

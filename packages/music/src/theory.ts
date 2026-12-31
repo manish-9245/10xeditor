@@ -1,8 +1,8 @@
 /** Music theory: keys, scales, diatonic chords and genre/mood progressions. */
 
-export type Genre = "lofi" | "pop" | "cinematic" | "house";
+export type Genre = "lofi" | "pop" | "cinematic" | "house" | "hiphop" | "trap" | "jazz" | "folk";
 export type Mood = "warm" | "nostalgic" | "calm" | "happy" | "sad" | "dark" | "epic" | "energetic" | "dreamy" | "uplifting";
-export type Mode = "major" | "minor" | "dorian" | "mixolydian" | "major-pentatonic" | "minor-pentatonic";
+export type Mode = "major" | "minor" | "dorian" | "mixolydian" | "lydian" | "phrygian" | "locrian" | "harmonic-minor" | "melodic-minor" | "major-pentatonic" | "minor-pentatonic";
 
 export const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] as const;
 const FLATS: Record<string, number> = { Db: 1, Eb: 3, Gb: 6, Ab: 8, Bb: 10 };
@@ -12,6 +12,11 @@ export const SCALES: Record<Mode, number[]> = {
   minor: [0, 2, 3, 5, 7, 8, 10], // natural minor
   dorian: [0, 2, 3, 5, 7, 9, 10],
   mixolydian: [0, 2, 4, 5, 7, 9, 10],
+  lydian: [0, 2, 4, 6, 7, 9, 11],
+  phrygian: [0, 1, 3, 5, 7, 8, 10],
+  locrian: [0, 1, 3, 5, 6, 8, 10],
+  "harmonic-minor": [0, 2, 3, 5, 7, 8, 11],
+  "melodic-minor": [0, 2, 3, 5, 7, 9, 11],
   "major-pentatonic": [0, 2, 4, 7, 9],
   "minor-pentatonic": [0, 3, 5, 7, 10],
 };
@@ -20,7 +25,7 @@ export interface KeyInfo { tonic: number; tonicName: string; mode: Mode; name: s
 
 /** Parse "F major", "A minor", "C# dorian", "Bb", "Am" (bare letter = major). */
 export function parseKey(key = "C major"): KeyInfo {
-  const m = key.trim().match(/^([A-G](?:#|b)?)(m|min|minor|maj|major|dorian|mixolydian)?(?:\s+(major|minor|dorian|mixolydian|major-pentatonic|minor-pentatonic))?$/i);
+  const m = key.trim().match(/^([A-G](?:#|b)?)(m|min|minor|maj|major|dorian|mixolydian|lydian|phrygian|locrian)?(?:\s+(major|minor|dorian|mixolydian|lydian|phrygian|locrian|harmonic-minor|melodic-minor|major-pentatonic|minor-pentatonic))?$/i);
   if (!m) throw new Error(`Unrecognised key: ${key}`);
   const raw = m[1][0].toUpperCase() + (m[1][1] ?? "");
   const tonic = FLATS[raw] ?? NOTE_NAMES.indexOf(raw as typeof NOTE_NAMES[number]);
@@ -28,7 +33,7 @@ export function parseKey(key = "C major"): KeyInfo {
   let mode: Mode = "major";
   const word = (m[3] ?? m[2] ?? "").toLowerCase();
   if (word === "m" || word === "min" || word === "minor") mode = "minor";
-  else if (word === "dorian" || word === "mixolydian" || word.includes("pentatonic")) mode = word as Mode;
+  else if (word) mode = word as Mode;
   const tonicName = NOTE_NAMES[tonic];
   return { tonic, tonicName, mode, name: `${tonicName} ${mode}`, scale: SCALES[mode].map((s) => (tonic + s) % 12) };
 }
@@ -53,21 +58,33 @@ export interface ChordSpec { degree: number; /** scale-degree offsets from root,
 
 /** Diatonic chord on a scale degree. Seventh chords stay inside the key. */
 export function diatonicChord(key: KeyInfo, degree: number, seventh = true): ChordSpec {
-  const romans = key.mode === "minor" || key.mode === "dorian"
+  if (!Number.isFinite(degree)) throw new Error(`chord degree must be finite, got ${degree}`);
+  const romans = ["minor","dorian","phrygian","locrian","harmonic-minor","melodic-minor","minor-pentatonic"].includes(key.mode)
     ? ["i", "ii°", "III", "iv", "v", "VI", "VII"] : ["I", "ii", "iii", "IV", "V", "vi", "vii°"];
+  // Roman numerals follow the 7-note degree system; pentatonic keys wrap
+  // the degree into their 5-note scale in chordPitches.
   return { degree, tones: seventh ? [0, 2, 4, 6] : [0, 2, 4], roman: romans[((degree % 7) + 7) % 7] };
+}
+
+/** Scale index for a progression degree in this key (wraps pentatonic 5). */
+export function scaleIndex(key: KeyInfo, degree: number): number {
+  const n = key.scale.length;
+  return ((Math.round(degree) % n) + n) % n;
 }
 
 /** Chord pitches voiced around `centre`, root position, ascending. */
 export function chordPitches(key: KeyInfo, chord: ChordSpec, centre = 57): number[] {
-  // Root pitch: nearest pitch >= centre-9 whose pitch class is the chord root.
-  const rootPc = key.scale[((chord.degree % 7) + 7) % 7];
+  if (!Number.isFinite(chord.degree)) throw new Error(`chord degree must be finite, got ${chord.degree}`);
+  // Use the key's own scale (5 notes for pentatonic modes): progression
+  // degrees 5/6 wrap into the scale instead of indexing past it (which
+  // hung the root search) or forcing major (which left the key).
+  const idx = scaleIndex(key, chord.degree);
+  const rootPc = key.scale[idx];
   let root = centre - 9;
   while (((root % 12) + 12) % 12 !== rootPc) root++;
-  const mode: Mode = key.mode.includes("pentatonic") ? "major" : key.mode;
   // Degree offsets are relative to the tonic scale, so walk from the tonic.
-  const tonicPitch = root - SCALES[mode][((chord.degree % 7) + 7) % 7];
-  return chord.tones.map((t) => scaleDegreePitch(tonicPitch, chord.degree + t, mode));
+  const tonicPitch = root - SCALES[key.mode][idx];
+  return chord.tones.map((t) => scaleDegreePitch(tonicPitch, idx + t, key.mode));
 }
 
 export interface Progression { name: string; degrees: number[]; seventh: boolean }
@@ -107,6 +124,30 @@ export const PROGRESSIONS: Record<Genre, Partial<Record<Mood | "default", Progre
     dark: { name: "basement", degrees: [0, 0, 1, 6], seventh: false },
     happy: { name: "disco-house", degrees: [0, 3, 5, 4], seventh: true },
   },
+  hiphop: { // degrees read in a minor key
+    default: { name: "boom-bap-loop", degrees: [0, 6, 5, 6], seventh: true }, // i VII VI VII
+    dark: { name: "menace", degrees: [0, 0, 1, 0], seventh: false },
+    nostalgic: { name: "soul-sample", degrees: [0, 3, 6, 2], seventh: true },
+    energetic: { name: "bounce", degrees: [0, 6, 0, 3], seventh: false },
+  },
+  trap: {
+    default: { name: "brooding", degrees: [0, 5, 0, 5], seventh: false }, // i VI
+    dark: { name: "phrygian-bells", degrees: [0, 1, 0, 6], seventh: false },
+    epic: { name: "orchestral-trap", degrees: [0, 5, 3, 4], seventh: false },
+    sad: { name: "melodic-trap", degrees: [0, 5, 2, 6], seventh: true },
+  },
+  jazz: {
+    default: { name: "ii-v-i", degrees: [1, 4, 0, 0], seventh: true },
+    warm: { name: "turnaround", degrees: [0, 5, 1, 4], seventh: true },
+    calm: { name: "modal-vamp", degrees: [0, 0, 3, 3], seventh: true },
+    dreamy: { name: "lydian-float", degrees: [3, 0, 5, 1], seventh: true },
+  },
+  folk: {
+    default: { name: "three-chord", degrees: [0, 3, 4, 0], seventh: false }, // I IV V I
+    happy: { name: "front-porch", degrees: [0, 4, 3, 0], seventh: false },
+    nostalgic: { name: "singer-songwriter", degrees: [0, 5, 3, 4], seventh: false },
+    calm: { name: "modal-drone", degrees: [0, 6, 3, 0], seventh: false },
+  },
 };
 
 export function progressionFor(genre: Genre, mood?: Mood): Progression {
@@ -120,7 +161,57 @@ export const GENRE_DEFAULTS: Record<Genre, GenreDefaults> = {
   pop: { bpm: 112, bpmRange: [96, 128], key: "C major", swing: 0, instruments: { chords: "piano", melody: "saw-lead", bass: "synth-bass", drums: "pop-drums" } },
   cinematic: { bpm: 72, bpmRange: [56, 92], key: "D minor", swing: 0, instruments: { chords: "strings", melody: "sine-lead", bass: "cello-bass", drums: "taiko-drums" } },
   house: { bpm: 124, bpmRange: [118, 130], key: "A minor", swing: 0.02, instruments: { chords: "house-stab", melody: "saw-lead", bass: "synth-bass", drums: "house-drums" } },
+  hiphop: { bpm: 92, bpmRange: [82, 102], key: "C minor", swing: 0.12, instruments: { chords: "rhodes", melody: "sine-lead", bass: "upright-bass", drums: "boom-bap-drums" } },
+  trap: { bpm: 140, bpmRange: [128, 155], key: "D minor", swing: 0, instruments: { chords: "piano", melody: "sine-lead", bass: "synth-bass", drums: "trap-drums" } },
+  jazz: { bpm: 132, bpmRange: [90, 200], key: "F major", swing: 0.2, instruments: { chords: "piano", melody: "sine-lead", bass: "upright-bass", drums: "jazz-drums" } },
+  folk: { bpm: 104, bpmRange: [84, 128], key: "G major", swing: 0, instruments: { chords: "piano", melody: "sine-lead", bass: "upright-bass", drums: "pop-drums" } },
 };
+
+/** Mode character: brightness -3 (locrian) .. +3 (lydian), characteristic degree. */
+export const MODE_INFO: Record<Mode, { brightness: number; character: string; characteristic: string; vamp: string }> = {
+  lydian: { brightness: 3, character: "brightest, dreamy, floating, wonder", characteristic: "#4", vamp: "I-II" },
+  major: { brightness: 2, character: "bright, stable, resolved", characteristic: "none", vamp: "I-V-vi-IV" },
+  mixolydian: { brightness: 1, character: "relaxed major, bluesy, swaggering", characteristic: "b7", vamp: "I-bVII-IV-I" },
+  dorian: { brightness: 0, character: "minor but hopeful, soulful, funky", characteristic: "natural 6", vamp: "i-IV" },
+  minor: { brightness: -1, character: "sad, serious, epic, melancholic", characteristic: "b6", vamp: "i-VI-III-VII" },
+  phrygian: { brightness: -2, character: "dark, tense, ominous, ancient", characteristic: "b2", vamp: "i-bII" },
+  locrian: { brightness: -3, character: "unstable, anxious, hollow", characteristic: "b5/b2", vamp: "rare as tonic; use as iiø7" },
+  "harmonic-minor": { brightness: -1, character: "dramatic, classical, fateful (leading tone)", characteristic: "natural 7 over b6", vamp: "i-V" },
+  "melodic-minor": { brightness: 0, character: "smooth minor, sophisticated, lyrical", characteristic: "natural 6+7", vamp: "i(maj7)" },
+  "major-pentatonic": { brightness: 2, character: "open, happy, folk, safe", characteristic: "no 4/7", vamp: "I-V-vi" },
+  "minor-pentatonic": { brightness: -1, character: "direct, soulful, blues/rock/hip-hop", characteristic: "b3/b7", vamp: "i-VII" },
+};
+
+/** Extra scales that are not 7-note modes (melody colour, not chord roots). */
+export const SCALE_LIBRARY: Record<string, { steps: number[]; character: string }> = {
+  blues: { steps: [0, 3, 5, 6, 7, 10], character: "gritty, vocal; resolve b5 to 5 or 4" },
+  "phrygian-dominant": { steps: [0, 1, 4, 5, 7, 8, 10], character: "flamenco / menacing major" },
+  "whole-tone": { steps: [0, 2, 4, 6, 8, 10], character: "dreamlike, rootless; transitions only" },
+  "half-whole-diminished": { steps: [0, 1, 3, 4, 6, 7, 9, 10], character: "dense dominant tension over dom7" },
+};
+
+/** Harmonic function of a scale degree: tonic / predominant / dominant / modal. */
+export function chordFunction(degree: number): "T" | "PD" | "D" | "modal" {
+  const d = ((degree % 7) + 7) % 7;
+  return d === 0 || d === 5 || d === 2 ? "T" : d === 3 || d === 1 ? "PD" : "D";
+}
+
+/** Tension 0..1 of a chord in context (function + quality colour). */
+export function chordTension(degree: number, seventh = true): number {
+  const base = { T: 0.15, PD: 0.45, D: 0.85, modal: 0.35 }[chordFunction(degree)];
+  return Math.min(1, base + (seventh ? 0.05 : 0));
+}
+
+/** Closure 0..1 of ending a progression on `last` after `prev` (loop = low). */
+export function cadenceClosure(prev: number, last: number): number {
+  const p = ((prev % 7) + 7) % 7, l = ((last % 7) + 7) % 7;
+  if (p === 4 && l === 0) return 1;        // perfect authentic V-I
+  if (p === 4 && l === 5) return 0.4;      // deceptive V-vi
+  if (p === 3 && l === 0) return 0.65;     // plagal IV-I
+  if (l === 4) return 0.25;                // half cadence
+  if (l === 0) return 0.7;
+  return 0.45;                             // open loop
+}
 
 /** Deterministic PRNG (mulberry32) seeded from a number or string. */
 export function seededRng(seed: number | string = 1): () => number {

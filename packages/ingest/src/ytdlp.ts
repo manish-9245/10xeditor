@@ -15,7 +15,7 @@
 import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { validatePublicHttpsUrl } from "./url-security.ts";
+import { validateAndResolve, validatePublicHttpsUrl } from "./url-security.ts";
 import { assertRightsAssertion, IngestError, type Provenance, type RightsAssertion } from "./types.ts";
 
 export const YTDLP = process.env.TENX_YTDLP ?? "yt-dlp";
@@ -119,7 +119,9 @@ export interface YtDlpMetadata {
 
 /** Metadata-only probe (`-J`); does not download media. */
 export async function ytDlpMetadata(url: string, bin: string = YTDLP): Promise<YtDlpMetadata> {
-  const parsed = validatePublicHttpsUrl(url);
+  // DNS-checked validation, not just lexical: a public-looking hostname
+  // resolving to loopback/private must never reach the yt-dlp binary.
+  const parsed = await validateAndResolve(url);
   const { stdout } = await runArgv(bin, ["--no-warnings", "--no-playlist", "-J", "--", parsed.toString()], 60_000);
   let data: Record<string, unknown>;
   try { data = JSON.parse(stdout); } catch {
@@ -154,7 +156,7 @@ export interface YtDlpDownloadResult {
 export async function ytDlpDownload(
   url: string, destDir: string, opts: YtDlpOptions, bin: string = YTDLP,
 ): Promise<YtDlpDownloadResult> {
-  const parsed = validatePublicHttpsUrl(url);
+  const parsed = await validateAndResolve(url);
   assertRightsAssertion(opts.rights);
   const status = await detectYtDlp(bin);
   if (!status.available) throw new IngestError("ytdlp_missing", YTDLP_INSTALL_HINT);

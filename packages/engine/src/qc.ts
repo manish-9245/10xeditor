@@ -149,6 +149,38 @@ export function captionSafeAreaCheck(
   return issues;
 }
 
+/**
+ * Pure loudness gate. A missing loudnorm measurement on a file with audio
+ * is an error, not a silent pass. The dBTP check uses true peak only:
+ * `peakDb` is a sample peak (dBFS), reported separately, never as dBTP.
+ */
+export function loudnessIssues(
+  loudness: Loudness,
+  opts: { hasAudio: boolean; targetLufs?: number; loudnessToleranceLu?: number; maxTruePeakDbtp?: number },
+): QcIssue[] {
+  const issues: QcIssue[] = [];
+  if (!opts.hasAudio) return issues;
+  const target = opts.targetLufs ?? -14;
+  const tolerance = opts.loudnessToleranceLu ?? 2;
+  if (loudness.integratedLufs === undefined || !Number.isFinite(loudness.integratedLufs)) {
+    issues.push({ code: "loudness_unmeasured", severity: "error",
+      message: "loudnorm produced no integrated loudness measurement; QC cannot pass without a LUFS reading" });
+  } else if (Math.abs(loudness.integratedLufs - target) > tolerance) {
+    issues.push({ code: "loudness_off_target", severity: "warning",
+      message: `integrated loudness ${loudness.integratedLufs.toFixed(1)} LUFS is outside ${target}\u00b1${tolerance} LUFS` });
+  }
+  const maxPeak = opts.maxTruePeakDbtp ?? -1;
+  if (loudness.truePeakDbtp !== undefined && loudness.truePeakDbtp > maxPeak) {
+    issues.push({ code: "true_peak_hot", severity: "warning",
+      message: `true peak ${loudness.truePeakDbtp.toFixed(1)} dBTP exceeds ${maxPeak} dBTP` });
+  } else if (loudness.truePeakDbtp === undefined
+      && loudness.peakDb !== undefined && loudness.peakDb > maxPeak) {
+    issues.push({ code: "sample_peak_hot", severity: "warning",
+      message: `sample peak ${loudness.peakDb.toFixed(1)} dBFS exceeds ${maxPeak} dBFS (true peak not measured)` });
+  }
+  return issues;
+}
+
 export async function runQc(path: string, opts: QcOptions = {}): Promise<QcReport> {
   const p = await assertReadableFile(path);
   const info = await probe(p, { signal: opts.signal });
@@ -158,12 +190,15 @@ export async function runQc(path: string, opts: QcOptions = {}): Promise<QcRepor
   let silenceSegments: Segment[] = [];
 
   if (info.hasAudio) {
-    // One pass: loudnorm analysis + astats + silencedetect on the audio.
+    // One pass. Measuring filters (astats, silencedetect) run BEFORE
+    // loudnorm: loudnorm gain-stages toward its -24 LUFS default, which
+    // would corrupt silence/peak measurements of the original audio.
+    // loudnorm still reports input_* analysis of the stream it receives.
     const noise = opts.silenceNoiseDb ?? -45;
     const minSilence = opts.silenceMinDurationSec ?? 1;
     const { stderr } = await run(FFMPEG, [
       "-v", "info", "-i", p, "-vn",
-      "-af", `loudnorm=print_format=json,astats=metadata=1:reset=0,silencedetect=noise=${noise}dB:d=${minSilence}`,
+      "-af", `astats=metadata=1:reset=0,silencedetect=noise=${noise}dB:d=${minSilence},loudnorm=print_format=json`,
       "-f", "null", "-",
     ], { signal: opts.signal });
     loudness = { ...parseLoudnorm(stderr), ...parseAstats(stderr) };
@@ -184,17 +219,11 @@ export async function runQc(path: string, opts: QcOptions = {}): Promise<QcRepor
     issues.push({ code: "no_video", severity: "error", message: "file has no video stream" });
   }
 
-  const target = opts.targetLufs ?? -14;
-  const tolerance = opts.loudnessToleranceLu ?? 2;
-  if (loudness.integratedLufs !== undefined && Math.abs(loudness.integratedLufs - target) > tolerance) {
-    issues.push({ code: "loudness_off_target", severity: "warning",
-      message: `integrated loudness ${loudness.integratedLufs.toFixed(1)} LUFS is outside ${target}±${tolerance} LUFS` });
-  }
-  const peak = loudness.truePeakDbtp ?? loudness.peakDb;
-  const maxPeak = opts.maxTruePeakDbtp ?? -1;
-  if (peak !== undefined && peak > maxPeak) {
-    issues.push({ code: "true_peak_hot", severity: "warning", message: `true peak ${peak.toFixed(1)} dBTP exceeds ${maxPeak} dBTP` });
-  }
+  issues.push(...loudnessIssues(loudness, {
+    hasAudio: info.hasAudio, targetLufs: opts.targetLufs,
+    loudnessToleranceLu: opts.loudnessToleranceLu,
+    maxTruePeakDbtp: opts.maxTruePeakDbtp,
+  }));
   for (const seg of blackSegments) {
     if (seg.durationMs >= 1000) {
       issues.push({ code: "black_segment", severity: "warning",

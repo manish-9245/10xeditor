@@ -131,7 +131,7 @@ export interface DetectFillersOptions {
 }
 
 export function normalizeWord(text: string): string {
-  return stripCaptionTags(text).toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}-]+$/gu, "");
+  return stripCaptionTags(text).toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
 }
 
 export function detectFillers(words: readonly CaptionWord[], options: DetectFillersOptions = {}): FillerHit[] {

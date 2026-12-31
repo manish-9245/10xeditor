@@ -87,11 +87,17 @@ export function humaniseNotes(
   notes: MidiNote[], opts: HumaniseOptions = {},
 ): { notes: MidiNote[]; report: HumaniseReport } {
   const bpm = opts.bpm ?? 120;
+  if (!Number.isFinite(bpm) || bpm <= 0) {
+    throw new RangeError(`humaniseNotes: bpm must be a positive finite number, got ${bpm}`);
+  }
   const seed = opts.seed ?? 1;
   const amounts: HumanisationAmounts = {
     ...getPreset(opts.preset).music.humanisation, ...opts.amounts,
   };
   const beatsPerBar = opts.beatsPerBar ?? 4;
+  if (!Number.isFinite(beatsPerBar) || beatsPerBar <= 0) {
+    throw new RangeError(`humaniseNotes: beatsPerBar must be positive, got ${beatsPerBar}`);
+  }
   const rng = seededRng(seed);
   const msPerBeat = 60000 / bpm;
   const contrast = amounts.velocityContrast;
@@ -174,10 +180,13 @@ export function humaniseNotes(
         break;
       }
     }
-    offsetsMs.push(offset);
+    // Never emit a negative startBeat (core-IR rejects it): clamp the
+    // applied offset at the timeline start and report the clamped value.
+    const clampedOffset = Math.max(offset, -note.startBeat * msPerBeat);
+    offsetsMs.push(clampedOffset);
     return {
       ...note,
-      startBeat: note.startBeat + offset / msPerBeat,
+      startBeat: Math.max(0, note.startBeat + clampedOffset / msPerBeat),
       velocity: clampVel(vel),
     };
   });
@@ -208,6 +217,9 @@ export interface HumanisationAssessment {
 
 /** Detect flat-MIDI tells (§6): grid timing + velocity ~100 everywhere. */
 export function assessHumanisation(notes: MidiNote[], bpm = 120): HumanisationAssessment {
+  if (!Number.isFinite(bpm) || bpm <= 0) {
+    throw new RangeError(`assessHumanisation: bpm must be a positive finite number, got ${bpm}`);
+  }
   const msPerBeat = 60000 / bpm;
   const gridOffsets = notes.map((n) => {
     const nearest16th = Math.round(n.startBeat * 4) / 4;
