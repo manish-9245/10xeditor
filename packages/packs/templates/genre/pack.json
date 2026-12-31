@@ -1,0 +1,18 @@
+{
+  "id": "{{id}}",
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "kind": "genre",
+  "description": "Describe this music genre pack: mood, tempo and what creators score with it.",
+  "author": "{{author}}",
+  "license": "MIT",
+  "tags": ["music"],
+  "requires": ["music"],
+  "payload": {
+    "bpm": { "min": 70, "max": 90, "default": 82 },
+    "key": "F major",
+    "mood": ["warm", "calm"],
+    "instruments": ["rhodes", "soft-drums", "upright-bass"],
+    "chordProgression": ["Fmaj7", "Em7", "Dm7", "Cmaj7"]
+  }
+}

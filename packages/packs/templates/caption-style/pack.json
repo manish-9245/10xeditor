@@ -1,0 +1,21 @@
+{
+  "id": "{{id}}",
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "kind": "caption-style",
+  "description": "Describe this caption style and where it shines (shorts, podcasts, karaoke).",
+  "author": "{{author}}",
+  "license": "MIT",
+  "tags": ["captions"],
+  "payload": {
+    "fontFamily": "Inter, system-ui, sans-serif",
+    "fontSizePx": 54,
+    "color": "#ffffff",
+    "highlightColor": "#ffd60a",
+    "backgroundColor": "#000000",
+    "position": "bottom",
+    "maxWordsPerLine": 4,
+    "animation": "karaoke",
+    "uppercase": true
+  }
+}
