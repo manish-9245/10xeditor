@@ -76,13 +76,24 @@ shift, loudness/ducking errors, music masking speech, title typos, aspect/
 export errors, provenance missing. Verdict: PASS / FIX (op list) / BLOCK
 (rights or factual issue). Never pass your own edit without citing evidence.
 ```
-Deterministic QC runs regardless of brain: loudness LUFS, caption CPS/line
-length, safe areas, aspect/duration, black/freeze frames, provenance
-completeness.
+Deterministic QC that actually runs today, regardless of brain: the
+Director/craft QC over the project IR (caption CPS/line length, safe
+areas, cut density, structural invariants; loudness only against a
+measured value — unmeasured is reported as unmeasured, never guessed)
+and the engine QC over rendered media via the daemon `/qc` route
+(LUFS/true-peak, black/silence, caption safe areas). The MCP `qc` tool
+is a stub job today, so an agent must not emit PASS from it: a PASS
+requires citing the deterministic report (or frame evidence) it ran.
 
 ## Contributor prompt (add a pack)
 ```text
-Using packs/TEMPLATE, create a {caption|grade|title|transition|recipe|music}
-pack: original assets only, provenance+licence declared, sample input/output,
-eval fixture, README with before/after. Run pack CI; fix QC.
+Scaffold with `node packages/packs/src/cli.ts new <id> --kind
+{recipe|grade|caption-style|genre}` (templates in
+`packages/packs/templates/`; title/transition packs are planned and the
+validator rejects them), then create the pack: original assets only,
+`license` set in pack.json, provenance/rights declared in the README,
+sample input/output, eval.json fixture, README with before/after. Run
+`node packages/packs/src/cli.ts validate <id>` and `npm test`; fix what
+fails. (No pack CI/eval runner exists yet — validation is schema/layout
+plus eval.json parsing.)
 ```

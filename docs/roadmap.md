@@ -37,15 +37,17 @@ without a shipped, reproducible feature.
 ## Later (explicitly not now)
 Tauri desktop packaging, collaboration (CRDT over op-log), generative
 video/voice cloning (consent + provenance first), hosted sync/render
-(open-core), paid pack marketplace, Resolve/Premiere panels, mobile.
+(open-core), paid pack marketplace, panels for other NLEs, mobile.
 
 ## Migration note (existing work)
 Base: `manish-9245/10xeditor` main `c6ad862`. Open PRs #24/#26/#29–#32 and
 issues #33–#40 (local fixes implemented/tested, not yet pushed; #35 blocked
 on GitHub App `workflows` permission) are dispositioned in issue 22 —
 keep / port / close with successor link, maintainer sign-off before closing.
-Prototype recipes/skills port to packs; Kdenlive/MLT becomes an export
-backend; GarageBand an optional sidecar. Nothing is silently abandoned.
+Prototype recipes/skills port to packs; the existing editor backend
+becomes an export backend; the existing music app an optional sidecar.
+Nothing is silently abandoned. (Names and per-item disposition:
+`docs/migration.md`.)
 
 ## Kill / pivot criteria
 Activation <15% after demo+install fixes → narrow to one recipe as a
