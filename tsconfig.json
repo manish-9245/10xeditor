@@ -24,6 +24,8 @@
     "packages/craft/src",
     "packages/craft/test",
     "apps/daemon/src",
-    "apps/daemon/test"
+    "apps/daemon/test",
+    "packages/ingest/src",
+    "packages/ingest/test"
   ]
 }

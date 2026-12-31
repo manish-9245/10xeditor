@@ -47,6 +47,9 @@
       ],
       "@10xeditor/craft": [
         "./packages/craft/src/index.ts"
+      ],
+      "@10xeditor/ingest": [
+        "./packages/ingest/src/index.ts"
       ]
     }
   }
