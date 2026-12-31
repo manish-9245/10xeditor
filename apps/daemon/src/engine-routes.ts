@@ -63,6 +63,14 @@ export interface EngineContext {
   /** When set, every path in a request body must resolve under one root. */
   allowedRoots?: string[];
   maxBodyBytes?: number;
+  /**
+   * Resolve an uploaded asset id (asset store) to its local blob path.
+   * Lets render bodies reference real media as {id, uri:"asset://<id>"}
+   * (or a bare id) instead of leaking filesystem paths through the studio.
+   * Daemon-managed blobs are exempt from allowedRoots — the daemon put
+   * them there itself; caller-supplied paths are still confined.
+   */
+  resolveAssetPath?: (assetId: string) => Promise<string | undefined>;
 }
 
 const STUB_JOB_KINDS = ["qc", "analyse", "preview"] as const;
@@ -72,6 +80,7 @@ export function createEngineContext(opts: {
   jobs?: JobManager;
   getProject?: EngineContext["getProject"];
   allowedRoots?: string[];
+  resolveAssetPath?: EngineContext["resolveAssetPath"];
   maxConcurrent?: number;
   maxBodyBytes?: number;
   /** Delay before stub qc/analyse/preview jobs complete (tests/lifecycle). */
@@ -105,6 +114,7 @@ export function createEngineContext(opts: {
     getProject: opts.getProject,
     allowedRoots: opts.allowedRoots?.map((r) => resolve(r)),
     maxBodyBytes: opts.maxBodyBytes,
+    resolveAssetPath: opts.resolveAssetPath,
   };
 }
 
@@ -193,6 +203,32 @@ async function resolveTimeline(ctx: EngineContext, body: Record<string, unknown>
   };
 }
 
+/**
+ * Resolve asset URIs for a render: "asset://<id>" (or an empty uri with a
+ * known id) becomes the daemon-managed blob path; plain paths pass the
+ * allowedRoots confinement check. Returns fresh asset objects — the
+ * caller's/project's assets are never mutated.
+ */
+async function resolveAssets(context: EngineContext, assets: Asset[]): Promise<Asset[]> {
+  const resolved: Asset[] = [];
+  for (const asset of assets) {
+    const uri = typeof asset.uri === "string" ? asset.uri : "";
+    const storeId = uri.startsWith("asset://") ? uri.slice("asset://".length) : (!uri ? asset.id : null);
+    if (storeId !== null && context.resolveAssetPath) {
+      const path = await context.resolveAssetPath(storeId);
+      if (!path) {
+        throw new EngineError("asset_not_found", `asset "${storeId}" is not in the daemon asset store; upload it first (POST /assets)`);
+      }
+      resolved.push({ ...asset, uri: path });
+    } else if (storeId !== null) {
+      throw new EngineError("asset_not_found", `asset "${asset.id}" has no uri and no asset store is configured`);
+    } else {
+      resolved.push({ ...asset, uri: await checkPath(context, uri, `asset ${asset.id} uri`) });
+    }
+  }
+  return resolved;
+}
+
 const ASPECT_SET = new Set(["9:16", "1:1", "16:9", "4:5"]);
 const JOB_KINDS = new Set(["render", ...STUB_JOB_KINDS]);
 
@@ -200,9 +236,9 @@ async function startRenderJob(
   context: EngineContext,
   body: Record<string, unknown>,
 ): Promise<Awaited<ReturnType<JobManager["start"]>>> {
-  const { timeline, assets, grades } = await resolveTimeline(context, body);
+  const { timeline, assets: rawAssets, grades } = await resolveTimeline(context, body);
+  const assets = await resolveAssets(context, rawAssets);
   const outputPath = await checkPath(context, body.outputPath, "outputPath");
-  for (const asset of assets) await checkPath(context, asset.uri, `asset ${asset.id} uri`);
   if (body.aspect !== undefined && !ASPECT_SET.has(String(body.aspect))) {
     throw new EngineError("invalid_aspect", `aspect must be one of ${[...ASPECT_SET].join(", ")}`);
   }
@@ -360,7 +396,7 @@ export async function handleEngineRoute(
       const response: Record<string, unknown> = { variants, trackPoints };
       if (body.render === true) {
         const outputDir = await checkPath(context, body.outputDir, "outputDir");
-        for (const asset of assets) await checkPath(context, asset.uri, `asset ${asset.id} uri`);
+        const renderAssets = await resolveAssets(context, assets);
         const jobs = [];
         for (const variant of variants) {
           const outputPath = join(outputDir, `variant-${variant.aspect.replace(":", "x")}.mp4`);
@@ -368,7 +404,7 @@ export async function handleEngineRoute(
             kind: "render",
             label: `variant ${variant.aspect}`,
             render: {
-              timeline: applyVariantToTimeline(timeline, variant), assets, grades, outputPath,
+              timeline: applyVariantToTimeline(timeline, variant), assets: renderAssets, grades, outputPath,
               aspect: variant.aspect, fit: "crop",
               crf: typeof body.crf === "number" ? body.crf : undefined,
               preset: typeof body.preset === "string" ? body.preset : undefined,
