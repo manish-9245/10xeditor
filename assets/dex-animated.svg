@@ -40,10 +40,6 @@
       .bob, .eyes, .wheel, .arm, .note, .note2 { animation: none; }
     }
   </style>
-  <rect width="512" height="512" rx="72" fill="#08080f"/>
-  <rect width="512" height="512" rx="72" fill="url(#dots-anim)"/>
-  <ellipse cx="256" cy="250" rx="240" ry="220" fill="url(#glowV-anim)"/>
-  <ellipse cx="150" cy="150" rx="180" ry="150" fill="url(#glowL-anim)"/>
   <text class="note" x="404" y="128" font-family="Geist, Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="44" font-weight="800" fill="#d4ff3a">♪</text>
   <text class="note2" x="58" y="108" font-family="Geist, Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="36" font-weight="800" fill="#c4b5fd">♫</text>
   <g transform="translate(76,76) scale(3)">
