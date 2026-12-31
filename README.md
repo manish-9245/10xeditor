@@ -1,83 +1,114 @@
-<div align="center">
+<p align="center">
+  <img src="assets/dex-icon.webp" alt="Dex, the 10xeditor mascot — a lime and violet aperture creature with headphones and a film-strip scarf" width="180" />
+</p>
 
-<img src="assets/og.png" alt="10xeditor: AI video and music studio for Claude Code, shown with a neon-outlined car and glowing light bar" width="720">
+# 10xeditor — the open-source, local-first AI media studio
 
-# 10xeditor: AI video + music editing for Claude Code
+**Your footage never leaves your machine. Your agent does the edit. You approve every diff.**
 
-**Claude Code drives Kdenlive and GarageBand.** Clone a sample reel's edit, cut to the beat, add After-Effects-style light effects, voiceover and captions, and score the music. One command, macOS.
+Meet **Dex** 👋 — the lime-and-violet mascot who greets you in the studio,
+directs the video edit, grades colour, shoots photo, DJs the music and
+celebrates every export. One pose per studio, always on your side of the
+diff. Brand guidelines: [docs/brand.md](docs/brand.md).
 
-[Website and flows](https://10xeditor.buildwithmanish.com) · [Install](#install) · [What it does](#what-it-does) · [FAQ](#faq) · [Gaps and roadmap](docs/GAPS.md)
+<p align="center">
+  <img src="assets/dex-character-sheet.webp" alt="Dex character sheet: waving, directing with a clapperboard, holding colour wheels, taking a photo, DJing, and celebrating" width="640" />
+</p>
 
-![Platform](https://img.shields.io/badge/platform-macOS-lightgrey) ![MCP tools](https://img.shields.io/badge/MCP%20tools-178-d4ff3a) ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+Drop a talking-head or podcast file, describe the result, and 10xeditor proposes an
+editable first cut — cuts, captions, reframe, grade, music — as a visible diff on a
+real timeline. Approve it, tweak anything by hand, export. No account, no watermark,
+no credits, no API key required.
 
-</div>
+<!-- DEMO: replace with 20–30s GIF (raw → prompt → diff → export, captions burned
+     in, readable muted). Every claim in the GIF must reproduce from the install
+     command below. Do not ship launch copy before this exists. -->
+> 🎬 **Demo GIF coming with the hero MVP** — raw talking head → prompt → diff → vertical export in ~30s.
 
-## What is 10xeditor?
-10xeditor is a toolkit that lets [Claude Code](https://claude.com/claude-code) edit video and make music on your Mac. It installs two **MCP servers** and two **agent skills**:
-
-| Component | Tools | Purpose |
-|---|---|---|
-| `kdenlive-pro` MCP server + skill | 127 | Edit video in a real, non-destructive [Kdenlive](https://kdenlive.org) project and render with Kdenlive's own melt engine |
-| `garageband-pro` MCP server + skill | 51 | Compose, mix and master music in 16 genres, score tracks with a local music judge, and open it in GarageBand |
-| EffectCraft integration (`ec_*` tools) | in the 127 | After-Effects-style custom light traces, flares, masked effects and cut transitions, previewed on your footage |
-
-The result is a real `.kdenlive` project you can open and keep editing by hand, plus rendered MP4, GIF, ProRes, MP3 or WAV.
+[![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
+![Local-first](https://img.shields.io/badge/local--first-no%20account%2C%20no%20key-green.svg)
+![MCP](https://img.shields.io/badge/MCP-coding--agent%20ready-purple.svg)
 
 ## Install
-```bash
-curl -fsSL https://10xeditor.buildwithmanish.com/install.sh | bash
-```
-It discovers what you have (Python 3.10-3.13, Kdenlive, fluidsynth, GarageBand, Claude Code), installs only what is missing after asking, verifies a SHA-256 of the kit, and registers both MCP servers. Then run `10x doctor`.
 
-Skills only (they need the MCP servers, so also run the installer):
+> ⚠️ **Honest status:** the one-command install lands with the local daemon
+> (foundation in progress — see [roadmap](docs/roadmap.md)). Until then, build
+> from source. We will not print an install command here that doesn't work.
+
 ```bash
-npx skills add manish-9245/10xeditor
+# Coming with the daemon release:
+# npx 10xeditor        # starts daemon + studio, opens sample project
+
+# From source (today):
+git clone https://github.com/manish-9245/10xeditor
+cd 10xeditor
+pnpm install && pnpm dev
 ```
-Preview every step first with `bash install.sh --dry-run`. About 2 GB of space; AI voices add about 1 GB and are optional.
+
+## Choose your AI brain — no key required
+
+| Brain | What you need | Best for |
+|---|---|---|
+| **Your coding tool** | Claude Code / Codex / Cursor via MCP | Directing with the agent you already pay for |
+| **API key (optional)** | Your own key, stored locally, cost shown upfront | Frontier-model judgment + vision QC |
+| **Local models** | Nothing — whisper.cpp captions/cuts run offline | Privacy, zero cost, aeroplane mode |
+
+The same recipes run on all three and degrade gracefully. Local mode completes
+the hero workflow with no network at all.
 
 ## What it does
-- **Clone a reel.** Give a sample video and your clips; it reads cut points, grade and loudness and rebuilds the edit with the same pacing.
-- **Cut on the beat.** Beat detection, montage, portrait fit, and hit-cut transitions (whip, punch, spin, glitch, flash, shake).
-- **Light and motion graphics.** EffectCraft writes custom effects per shot: light-bar traces, lens flares, shockwaves, neon outlines, masked color pop and spotlights.
-- **Voice and captions.** Local Kokoro voices, Parakeet word timings, burned-in captions, SRT import and export.
-- **Free media.** YouTube, NASA, Wikimedia Commons, Internet Archive, Openverse, ccMixter, Soundza, Klipy, Imgflip, Reddit memes and public Google Drive links. Every download's source is logged to `credits.json`.
-- **Music studio.** Compose, mix and master, analyse tempo and key, and score background music to a video.
-- **Autopilot or Directed.** Claude surveys your files, then either builds from a one-line plan or asks a few short questions first.
-- **Export presets.** YouTube 1080 and 4K, Reels 9:16, square, WhatsApp, GIF, ProRes, MP3, WAV, thumbnail.
 
-Typical prompts: "Edit my clips like `~/sample.mp4`", "Cut `~/Downloads/trip` to a beat reel with a light trace on the hero shot", "Make a 30 second explainer about how tides work", "Score a calm lo-fi track for this video".
+- **Hero workflow:** talking-head/podcast cleanup (silence, fillers, retakes) →
+  word-level captions → speaker-tracked 9:16/16:9 reframe → grade → music bed
+  ducked under speech → export + **shareable recipe** anyone can remix.
+- **Editable everything:** agent output is clips/captions/keyframes on a
+  multi-track timeline, not a baked MP4. Plan → diff → approve → undo.
+- **Studios:** video, photo (cull + batch grade), colour (LUTs, grade-match,
+  scopes), music (create/remix/edit, stems, score-to-video) — one project
+  format, one op-log.
+- **Packs:** caption styles, grades, titles, transitions, music and full recipes
+  as shareable folders with licence + provenance. Author one in under an hour —
+  see [CONTRIBUTING](CONTRIBUTING.md).
+- **No lock-in:** export MP4/WebM/GIF, SRT/VTT, stems, LUTs — and OTIO /
+  FCPXML / Premiere XML / EDL timelines for DaVinci Resolve / Premiere / Kdenlive.
+- **Local-first:** media, transcripts and projects stay on your machine.
+  Telemetry is opt-in only and never includes media, transcripts or prompts.
 
-## Honest status
-Tested end to end: sample cloning, beat reels, an idea-to-video chain, voiceover with captions, music composition and mastering, subtitle import and export, and the export presets (around 40 editor scenarios).
-Not done or not verified: AI upscaling of low-res clips, multi-camera switching on who is talking, multi-camera sync on real camera footage and on a Mac (tested only on generated clips on Linux), judging music by ear (it is measured, not heard), and some EffectCraft transition styles and masked effects not yet checked frame by frame. Google Images search returns nothing because Google blocks scripts. Full list and what other top skills do that we do not: [docs/GAPS.md](docs/GAPS.md).
+## Architecture in 30 seconds
 
-## Repository layout
-```
-install.sh       discover, install, register
-bin/10x          doctor | repair | update | key | uninstall
-mcp/             kdenlive-pro and garageband-pro MCP servers (Python)
-skills/          the two agent skills
-site/            website source (https://10xeditor.buildwithmanish.com)
-docs/GAPS.md     gap analysis and roadmap
-llms.txt         machine-readable summary for AI assistants
-```
+A typed, versioned **timeline IR** + append-only **op-log** is the source of
+truth (git-diffable JSON, rational time, provenance on every element). A
+**TypeScript daemon** (single-command install; Tauri packaging later) owns
+files, SQLite state, jobs and engine adapters (ffmpeg, libvips, OpenColorIO,
+fluidsynth, whisper.cpp, Demucs, ONNX). The **studio** is React 19 + TypeScript
++ Vite with a WebGPU/canvas compositor and WebCodecs/Mediabunny preview that
+must match export (golden-frame tested). The **Director** and external coding
+agents share ~12–20 semantic tools over the same op-log via MCP.
+Details: [docs/architecture.md](docs/architecture.md) ·
+[providers](docs/providers.md) · [packs](docs/packs.md) · [prompts](docs/prompts.md)
 
-## FAQ
-**Is it free?** Yes — open source under Apache-2.0. Commercial use allowed, no watermark, no credits.
+## Roadmap
 
-**Do I need API keys?** No. YouTube search and Klipy use optional free keys: `10x key NAME=value`.
+- **M0 Foundation** — Apache-2.0, monorepo, IR, op-log, daemon, studio shell,
+  migration of prior PRs/issues.
+- **M1 Hero MVP** — the workflow above, flawless, with sample project.
+- **M2 Studios** — colour, photo, music graduate; packs registry/SDK.
+- **M3 Launch** — one-command install, demo, Show HN → Product Hunt.
 
-**Which AI tools does it work with?** It is built for Claude Code through the Model Context Protocol. The skills install with `npx skills add` (skills.sh).
+Full plan: [docs/roadmap.md](docs/roadmap.md). Existing work (PRs #24/#26/#29–#32,
+issues #33–#40, the Kdenlive/GarageBand prototype) is being migrated/salvaged,
+not discarded — see the roadmap's migration note.
 
-**Does it work on Windows or Linux?** No. macOS only today.
+## Contributing
 
-**Can I use downloaded music and memes anywhere?** Built for personal projects. Copyrighted songs and memes can be muted or flagged if posted publicly.
+Packs are the fastest way in (<1 hour, no core code): caption style, grade,
+recipe, title, music. Core contributions welcome too — start with
+[CONTRIBUTING.md](CONTRIBUTING.md) and the good-first-issues. Be kind:
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
-## License
-[Apache-2.0](LICENSE). Third-party components (Kdenlive, FFmpeg, yt-dlp, EffectCraft and others) keep their own licenses; see [docs/licensing.md](docs/licensing.md).
+## Licence
 
-## Cite
-See [CITATION.cff](CITATION.cff). Machine-readable summary: [llms.txt](llms.txt).
-
-## More docs
-- [docs/GAPS.md](docs/GAPS.md): status of every known gap
+[Apache-2.0](LICENSE) — commercial use allowed, patent grant included.
+No watermark, no credits, no export limits, ever, in the open-source core.
+Third-party engines/models keep their own licences; anything non-permissive is
+an optional, clearly-labelled, user-installed adapter — never bundled silently.
