@@ -8,7 +8,7 @@ const MODE_POSE: Record<string, DexPose> = { video: 'director', photo: 'photo', 
 export default function TopBar() {
   const { mode, setMode, provider, providers, daemonOnline, daemonLabel, set, showToast } = useStudio()
   const [pickerOpen, setPickerOpen] = useState(false)
-  const active = providers.find((p) => p.kind === provider) ?? providers[0]
+  const active = providers.find((p) => p.id === provider) ?? providers[0]
 
   return (
     <header className="topbar">
@@ -22,7 +22,7 @@ export default function TopBar() {
 
       <nav className="mode-tabs" aria-label="Studio">
         {MODES.map((m) => (
-          <button key={m.id} className={mode === m.id ? 'active' : ''} onClick={() => setMode(m.id)} title={m.hint}>
+          <button key={m.id} className={mode === m.id ? 'active' : ''} aria-pressed={mode === m.id} onClick={() => setMode(m.id)} title={m.hint}>
             <Dex pose={MODE_POSE[m.id]} size={22} animated={mode === m.id} /> {m.label}
           </button>
         ))}
@@ -41,12 +41,12 @@ export default function TopBar() {
           </button>
           {pickerOpen && (
             <div className="provider-menu" role="listbox" aria-label="Choose AI provider">
-              <p>Pick your brain — <b>no API key required</b>.{daemonOnline ? '' : ' Statuses below are demo data until the daemon is running.'}</p>
+              <p>Pick your brain — <b>no API key required</b>.{daemonOnline ? '' : ' Statuses below are demo data until the daemon is running.'} Selection only for now — the planner is a demo until provider calls land.</p>
               {providers.map((p) => (
                 <button
-                  key={p.kind} role="option" aria-selected={provider === p.kind}
-                  className={provider === p.kind ? 'selected' : ''}
-                  onClick={() => { set({ provider: p.kind }); setPickerOpen(false); showToast(`AI brain · ${p.label}`) }}
+                  key={p.id} role="option" aria-selected={provider === p.id}
+                  className={provider === p.id ? 'selected' : ''}
+                  onClick={() => { set({ provider: p.id }); setPickerOpen(false); showToast(`AI brain · ${p.label}`) }}
                 >
                   <span className={`dot ${p.status}`} />
                   <span className="grow"><strong>{p.label}</strong><small>{p.detail}</small></span>
@@ -57,8 +57,8 @@ export default function TopBar() {
           )}
         </div>
 
-        <button className="ghost-btn" onClick={() => set({ paletteOpen: true })}>⌘K</button>
-        <button className="export-btn" onClick={() => showToast('Export queued locally (demo) — renders on your machine')}>Export ⤒</button>
+        <button className="ghost-btn" aria-label="Open command palette" onClick={() => set({ paletteOpen: true })}>⌘K</button>
+        <button className="export-btn" onClick={() => { if (mode !== 'video') setMode('video'); showToast('Render panel below the timeline — daemon first, demo fallback') }}>Export ⤒</button>
       </div>
     </header>
   )
