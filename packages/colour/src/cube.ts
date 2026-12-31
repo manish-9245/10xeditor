@@ -23,6 +23,8 @@ export function parseCube(text: string): CubeLut {
   let size = 0;
   let domainMin: Rgb = [0, 0, 0];
   let domainMax: Rgb = [1, 1, 1];
+  let explicitDomainMin = false;
+  let explicitDomainMax = false;
   const values: number[] = [];
   const lines = text.replace(/^\uFEFF/, "").split(/\r\n?|\n/);
   lines.forEach((raw, i) => {
@@ -43,10 +45,18 @@ export function parseCube(text: string): CubeLut {
       if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
         throw new CubeParseError(`invalid domain on line ${i + 1}: "${line}"`);
       }
-      if (upper.startsWith("DOMAIN_MIN")) domainMin = parts as Rgb;
-      else domainMax = parts as Rgb;
+      if (upper.startsWith("DOMAIN_MIN")) { domainMin = parts as Rgb; explicitDomainMin = true; }
+      else { domainMax = parts as Rgb; explicitDomainMax = true; }
+    } else if (upper.startsWith("LUT_3D_INPUT_RANGE")) {
+      const parts = line.split(/\s+/).slice(1).map(Number);
+      if (parts.length !== 2 || parts.some((n) => !Number.isFinite(n)) || parts[1] <= parts[0]) {
+        throw new CubeParseError(`invalid LUT_3D_INPUT_RANGE on line ${i + 1}: "${line}"`);
+      }
+      // Scalar input domain; explicit DOMAIN_MIN/MAX take precedence.
+      if (!explicitDomainMin) domainMin = [parts[0], parts[0], parts[0]];
+      if (!explicitDomainMax) domainMax = [parts[1], parts[1], parts[1]];
     } else if (/^[A-Z_]+/.test(upper) && !/^[-\d.]/.test(line)) {
-      // Unknown keyword (LUT_3D_INPUT_RANGE etc.): ignore, data still parses.
+      // Unknown keyword: ignore, data still parses.
       return;
     } else {
       const parts = line.split(/\s+/).map(Number);
@@ -68,7 +78,7 @@ export function serializeCube(lut: CubeLut, options: { precision?: number } = {}
   const precision = options.precision ?? 6;
   const fmt = (n: number) => n.toFixed(precision);
   const lines: string[] = [];
-  if (lut.title) lines.push(`TITLE "${lut.title.replace(/"/g, "")}"`);
+  if (lut.title) lines.push(`TITLE "${lut.title.replace(/["\r\n\u0000-\u001f\u007f]/g, " ")}"`);
   lines.push(`LUT_3D_SIZE ${lut.size}`);
   if (lut.domainMin.some((v) => v !== 0)) lines.push(`DOMAIN_MIN ${lut.domainMin.map(fmt).join(" ")}`);
   if (lut.domainMax.some((v) => v !== 1)) lines.push(`DOMAIN_MAX ${lut.domainMax.map(fmt).join(" ")}`);
@@ -79,6 +89,9 @@ export function serializeCube(lut: CubeLut, options: { precision?: number } = {}
 }
 
 export function identityCube(size = 17, title = "Identity"): CubeLut {
+  if (!Number.isInteger(size) || size < 2 || size > 256) {
+    throw new RangeError(`identityCube size must be an integer in 2..256, got ${size}`);
+  }
   const data = new Float32Array(size * size * size * 3);
   let i = 0;
   for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
