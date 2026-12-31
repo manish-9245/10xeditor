@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { SUGGESTIONS } from '../data'
 import { useStudio } from '../store'
+import { approveDirectorPlan, requestDirectorPlan, type RenderRequest } from '../api'
 import type { AgentOp, StudioMode } from '../types'
 import Dex, { DexLoop } from './Dex'
 
 /** Agent panel with the core 10xeditor loop: prompt → plan → diff → approve.
- *  Mock planner for now; the daemon will stream real plans from the chosen
- *  provider (coding tool / API key / local model). */
+ *  Planning goes to the daemon Director, which actually invokes the chosen
+ *  provider (coding tool / local model / API key) or its builtin brain.
+ *  The local demo planner below is only the labelled offline fallback. */
 
-/** Demo planner: turns a prompt into executable ops. Approving applies
+/** Demo planner (offline fallback only): turns a prompt into executable ops. Approving applies
  *  them to the real store (timeline clips, grade, aspect, music).
  *  Ops are gated on prompt intent — the current mode only routes an op to
  *  that studio's tracks/state, it never adds unrelated edits (an
@@ -85,6 +87,9 @@ export function planOps(text: string, mode: StudioMode, ctx: PlannerContext = { 
   return [{ kind: 'grade', label: 'Polish grade (+saturation/contrast)', grade: { saturation: 30, contrast: 18 } }]
 }
 
+/** Daemon plans awaiting approval, by chat message id. */
+const daemonPlans = new Map<number, { projectId: string }>()
+
 export default function AgentChat() {
   const { messages, pushMessage, resolveMessage, mode, provider, providers, showToast, applyOps, genre, musicKey, bpm } = useStudio()
   const [draft, setDraft] = useState('')
@@ -94,17 +99,52 @@ export default function AgentChat() {
 
   useEffect(() => { scrollRef.current?.scrollTo({ top: 1e9, behavior: 'smooth' }) }, [messages, thinking])
 
-  const send = (raw: string) => {
+  const renderPayload = (): RenderRequest => {
+    const s = useStudio.getState()
+    return {
+      label: 'studio-project', format: 'MP4', aspect: s.aspect,
+      captionsOn: s.captionsOn, captionStyle: s.captionStyle,
+      tracks: s.tracks.video.map((tr) => ({
+        id: tr.id, label: tr.label,
+        clips: tr.clips.map((c) => ({ id: c.id, label: c.label, start: c.start, duration: c.duration, kind: c.kind })),
+      })),
+      captionCues: s.captions,
+      grade: { saturation: s.grade.saturation, contrast: s.grade.contrast,
+               temperature: s.grade.temperature, tint: s.grade.tint, lut: s.grade.lut },
+    }
+  }
+
+  const send = async (raw: string) => {
     const text = raw.trim(); if (!text || thinking) return
     setDraft('')
     pushMessage({ role: 'user', text })
     setThinking(true)
-    window.setTimeout(() => {
-      setThinking(false)
+    try {
+      const result = await requestDirectorPlan(text, provider, renderPayload())
+      if (result.via === 'daemon' && result.projectId) {
+        useStudio.getState().set({ daemonOnline: true, daemonProjectId: result.projectId })
+        if (result.valid && result.steps?.length) {
+          const id = pushMessage({
+            role: 'agent',
+            text: `Here's my plan for \u201c${text}\u201d — nothing changes until you approve. (Planned by ${result.brainLabel ?? 'daemon Director'}${result.providerError ? `; ${result.providerError}` : ''}.)`,
+            plan: result.steps.map((step) => step.deferred ? `${step.title} (deferred)` : step.title),
+            diff: result.diff ?? [],
+            state: 'planned',
+          })
+          daemonPlans.set(id, { projectId: result.projectId })
+          return
+        }
+        pushMessage({
+          role: 'agent',
+          text: `The daemon Director could not make a valid plan for \u201c${text}\u201d${result.issues?.length ? `: ${result.issues.join('; ')}` : ''}. Nothing was changed — try rephrasing, or check the timeline has real clips.`,
+        })
+        return
+      }
+      // Daemon unreachable: labelled demo planner, never passed off as real.
       const ops = planOps(text, mode, { genre, musicKey, bpm })
       pushMessage({
         role: 'agent',
-        text: `Here's my plan for \u201c${text}\u201d \u2014 nothing changes until you approve. (Demo planner via ${providerLabel}.)`,
+        text: `Here's my plan for \u201c${text}\u201d — nothing changes until you approve. (Demo planner — daemon offline, ${providerLabel} not called.)`,
         plan: [
           `Analyse the ${mode} timeline & transcript locally`,
           'Draft the edit as a reviewable diff',
@@ -117,11 +157,29 @@ export default function AgentChat() {
         ops,
         state: 'planned',
       })
-    }, 650)
+    } finally {
+      setThinking(false)
+    }
   }
 
-  const decide = (id: number, ok: boolean) => {
+  const decide = async (id: number, ok: boolean) => {
     const msg = messages.find((m) => m.id === id)
+    const daemonPlan = daemonPlans.get(id)
+    if (ok && daemonPlan) {
+      const result = await approveDirectorPlan(daemonPlan.projectId)
+      daemonPlans.delete(id)
+      if (result.ok && result.project) {
+        resolveMessage(id, 'approved')
+        useStudio.getState().applyDaemonProject(result.project)
+        showToast('Approved · daemon applied the plan, timeline updated')
+        pushMessage({ role: 'system', text: '✓ Approved — ops applied on the daemon project and mirrored to this timeline. Original media untouched.' })
+      } else {
+        showToast(result.detail)
+        pushMessage({ role: 'system', text: `✕ ${result.detail} — plan not applied.` })
+      }
+      return
+    }
+    daemonPlans.delete(id)
     resolveMessage(id, ok ? 'approved' : 'rejected')
     if (ok && msg?.ops) { applyOps(msg.ops); showToast(`Approved · ${msg.ops.length} ops applied to timeline`) }
     else if (ok) showToast('Approved')
@@ -163,8 +221,8 @@ export default function AgentChat() {
             )}
             {m.state === 'planned' && (
               <div className="approve-row">
-                <button className="approve" onClick={() => decide(m.id, true)}>✓ Approve & apply</button>
-                <button className="reject" onClick={() => decide(m.id, false)}>Reject</button>
+                <button className="approve" onClick={() => void decide(m.id, true)}>✓ Approve & apply</button>
+                <button className="reject" onClick={() => void decide(m.id, false)}>Reject</button>
               </div>
             )}
             {m.state && m.state !== 'planned' && <span className={`state-pill ${m.state}`}>{m.state}</span>}
@@ -174,17 +232,17 @@ export default function AgentChat() {
       </div>
 
       <div className="suggestions">
-        {SUGGESTIONS[mode].map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}
+        {SUGGESTIONS[mode].map((s) => <button key={s} onClick={() => void send(s)}>{s}</button>)}
       </div>
 
-      <form className="chat-input" onSubmit={(e) => { e.preventDefault(); send(draft) }}>
+      <form className="chat-input" onSubmit={(e) => { e.preventDefault(); void send(draft) }}>
         <input
           value={draft} onChange={(e) => setDraft(e.target.value)}
           placeholder={`Ask the agent to edit this ${mode}…`} aria-label="Prompt the agent"
         />
         <button type="submit" disabled={!draft.trim() || thinking}>Send</button>
       </form>
-      <p className="chat-note">Demo planner for now — {providerLabel} is selected but not called yet. Nothing is uploaded; no key required.</p>
+      <p className="chat-note">Plans run on the local daemon Director — {providerLabel} is actually invoked when selected. Daemon offline = labelled demo planner. Nothing is uploaded; no key required.</p>
     </section>
   )
 }
