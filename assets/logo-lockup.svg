@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 180" role="img" aria-label="10xeditor"><title>10xeditor</title><g transform="translate(8,8) scale(0.32)">
+<title>10xeditor — play triangle extending into an x</title>
+<defs><linearGradient id="g" x1="118" y1="0" x2="400" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#d4ff3a"/><stop offset=".62" stop-color="#a78bfa"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs>
+<rect width="512" height="512" rx="114" fill="#08080f"/>
+<path d="M118 176 Q118 128 166 128 Q184 128 204 142 L338 256 L204 370 Q184 384 166 384 Q118 384 118 336 Z" fill="url(#g)"/>
+<path d="M318 256 L400 174 L400 206 L350 256 L400 306 L400 338 Z" fill="url(#g)"/>
+</g><text x="190" y="118" font-family="Geist, Inter, -apple-system, 'Segoe UI', sans-serif" font-size="76" font-weight="800" letter-spacing="-3" fill="#f4f2ff">10<tspan fill="#d4ff3a">x</tspan>editor</text></svg>

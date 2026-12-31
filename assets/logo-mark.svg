@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="10xeditor logo">
+<title>10xeditor — play triangle extending into an x</title>
+<defs><linearGradient id="g" x1="118" y1="0" x2="400" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#d4ff3a"/><stop offset=".62" stop-color="#a78bfa"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs>
+
+<path d="M118 176 Q118 128 166 128 Q184 128 204 142 L338 256 L204 370 Q184 384 166 384 Q118 384 118 336 Z" fill="url(#g)"/>
+<path d="M318 256 L400 174 L400 206 L350 256 L400 306 L400 338 Z" fill="url(#g)"/>
+</svg>

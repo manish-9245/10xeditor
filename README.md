@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="assets/dex-animated.svg" alt="Animated Dex, a lime-and-violet aperture and play-button mascot wearing headphones and a film-strip scarf, bobbing, blinking and waving on a transparent background" width="300" />
+  <img src="assets/logo.svg" alt="10xeditor logo — a rounded play triangle extending into an x, lime to violet on a dark squircle" width="160" />
+</p>
+
+<p align="center">
+  <img src="assets/dex-hero.svg" alt="Animated Dex, a lime-and-violet aperture and play-button mascot wearing headphones and a film-strip scarf, bobbing, blinking and waving on a transparent background" width="300" />
 </p>
 
 <h1 align="center">10xeditor — the open-source, local-first AI media studio</h1>
@@ -96,11 +100,15 @@ diff. Brand guidelines, palette and provenance: [docs/brand.md](docs/brand.md).
 
 | Wave | Director (Video) | Colour | Photo | Music | Celebrate |
 |:---:|:---:|:---:|:---:|:---:|:---:|
-| <img src="assets/dex-animated-wave.svg" alt="Dex waving hello" width="130" /> | <img src="assets/dex-animated-director.svg" alt="Dex holding a clapperboard, directing the edit" width="130" /> | <img src="assets/dex-animated-colour.svg" alt="Dex holding colour wheels" width="130" /> | <img src="assets/dex-animated-photo.svg" alt="Dex taking a photo" width="130" /> | <img src="assets/dex-animated-music.svg" alt="Dex DJing with headphones" width="130" /> | <img src="assets/dex-animated-celebrate.svg" alt="Dex celebrating an export" width="130" /> |
+| <img src="assets/dex-wave.webp" alt="Dex waving hello" width="130" /> | <img src="assets/dex-director.webp" alt="Dex holding a clapperboard, directing the edit" width="130" /> | <img src="assets/dex-colour.webp" alt="Dex holding colour wheels" width="130" /> | <img src="assets/dex-photo.webp" alt="Dex taking a photo" width="130" /> | <img src="assets/dex-music.webp" alt="Dex DJing with headphones" width="130" /> | <img src="assets/dex-celebrate.webp" alt="Dex celebrating an export" width="130" /> |
 | Onboarding, empty states | Video studio, planning | Colour studio, grades | Photo studio, cull/batch | Music studio, remix | Export success, milestones |
 
 <p align="center">
-  <img src="assets/dex-animated.svg" alt="Animated Dex bobbing, blinking and waving, with a spinning colour-wheel cheek" width="220" />
+  <img src="assets/logo.svg" alt="10xeditor logo — a rounded play triangle extending into an x, lime to violet on a dark squircle" width="160" />
+</p>
+
+<p align="center">
+  <img src="assets/dex-hero.svg" alt="Animated Dex bobbing, blinking and waving, with a spinning colour-wheel cheek" width="220" />
   <img src="assets/dex-character-sheet.webp" alt="Dex character sheet: waving, directing with a clapperboard, holding colour wheels, taking a photo, DJing, and celebrating" width="420" />
 </p>
 
@@ -118,7 +126,7 @@ same character, bob/blink/spin included — so Dex is never a broken image.
 The banner, social card and animated Dex on this page
 ([`assets/dex-hero.svg`](assets/dex-hero.svg),
 [`assets/dex-social.svg`](assets/dex-social.svg),
-[`assets/dex-animated.svg`](assets/dex-animated.svg)) are that same SVG Dex,
+[`assets/dex-hero.svg`](assets/dex-hero.svg)) are that same SVG Dex,
 self-contained on the dark `#08080f` canvas so they read correctly on both
 GitHub light and dark themes.
 
@@ -361,6 +369,6 @@ silently. Details: [docs/licensing.md](docs/licensing.md).
 ---
 
 <p align="center">
-  <img src="assets/dex-animated-celebrate.svg" alt="Dex celebrating" width="72" /><br />
+  <img src="assets/dex-celebrate.webp" alt="Dex celebrating" width="72" /><br />
   <sub>Built in the open. Your agent does the edit — you approve every diff.</sub>
 </p>

@@ -13,7 +13,8 @@ export default function TopBar() {
   return (
     <header className="topbar">
       <div className="brand">
-        <Dex pose="wave" size={46} interactive label="Dex, the 10xeditor mascot" />
+        <img src="/logo.svg" alt="10xeditor logo" width="42" height="42" className="brand-logo" />
+        <Dex pose="wave" size={40} interactive label="Dex, the 10xeditor mascot" />
         <div>
           <strong>10x<span>editor</span></strong>
           <small>local-first AI studio · open source</small>

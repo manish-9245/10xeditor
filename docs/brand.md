@@ -18,6 +18,28 @@ counterpart to "your agent does the edit, you approve every diff."
 
 ![Dex character sheet — wave, director, colour, photo, music, celebrate](../assets/dex-character-sheet.webp)
 
+
+## Logo — 10x
+
+The mark is minimal: a single rounded **play triangle** whose point extends
+into an **x** — play, and the multiplier — lime `#d4ff3a` → violet `#7c3aed`
+on a dark squircle (`#08080f`).
+
+- `assets/logo.svg` — primary mark on dark squircle (app icon / favicon)
+- `assets/logo-mark.svg` — transparent mark for dark surfaces
+- `assets/logo-lockup.svg` — mark + `10xeditor` wordmark (Geist stack)
+- `assets/favicon.svg`, `assets/logo-{32,180,192,512,1024}.png` — exports
+- Studio: `/logo.svg` in the TopBar, favicon, apple-touch and PWA icons
+- Desktop: Tauri icons generated from the same mark
+- Clear space: 25% of mark width; minimum size 24px; don't recolour,
+  stretch, rotate, add shadows, or place the transparent mark on light
+  backgrounds without the squircle.
+
+Provenance: concept icon generated 2026-12-31 at the maintainer's request
+(AI-generated raster, `assets/logo-1024.png` lineage); `logo.svg` /
+`logo-mark.svg` / `logo-lockup.svg` are clean geometric recreations authored
+for this repo. Maintainer to confirm generator terms, as with Dex.
+
 ## Colours
 
 | Token | Value | Use |
