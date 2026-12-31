@@ -1,7 +1,7 @@
 # Licensing
 
 <!-- dex-doc-header -->
-<p><img src="../assets/dex-wave.webp" alt="Dex waving hello" width="72" /></p>
+<p><img src="../assets/dex-animated-wave.svg" alt="Dex waving hello" width="72" /></p>
 
 > **Purpose:** Apache-2.0, dependency policy, external-tool exception, provenance and DCO sign-off.
 >
@@ -75,6 +75,6 @@ merged.
 ---
 
 <!-- dex-doc-footer -->
-<p><img src="../assets/dex-celebrate.webp" alt="Dex celebrating" width="48" /></p>
+<p><img src="../assets/dex-animated-celebrate.svg" alt="Dex celebrating" width="48" /></p>
 
 10xeditor is open source under [Apache-2.0](../LICENSE) — preserve copyright/licence notices and any `NOTICE` file contents on redistribution; third-party media and components keep their own terms ([licensing](licensing.md)). Contributions welcome: [CONTRIBUTING](../CONTRIBUTING.md) · [Docs index](README.md) · [Project README](../README.md). Your agent does the edit — you approve every diff.

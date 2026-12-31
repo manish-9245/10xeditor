@@ -1,7 +1,7 @@
 # Brand — Dex, the 10xeditor mascot
 
 <!-- dex-doc-header -->
-<p><img src="../assets/dex-wave.webp" alt="Dex waving hello" width="72" /></p>
+<p><img src="../assets/dex-animated-wave.svg" alt="Dex waving hello" width="72" /></p>
 
 > **Purpose:** Dex, the mascot: poses, palette, gradients, typography, voice, do/don't and artwork provenance.
 >
@@ -33,8 +33,9 @@ emotion, UI copy carries information.
 ## Poses
 
 Source of truth: `assets/dex-character-sheet.webp` (1408×1760, 3×2 grid) and
-`assets/dex-icon.webp` (1600×1600 app icon). Individual square crops
-(512×512) live beside them as `assets/dex-<pose>.webp` and are mirrored,
+`assets/dex-icon.webp` (1600×1600 app icon). Poses live beside them as **transparent alpha cutouts**
+`assets/dex-<pose>.webp` (+ `.png`), animated wrappers
+`assets/dex-animated-<pose>.svg` for GitHub/docs, and are mirrored
 web-optimised, in `apps/studio/public/dex/<pose>.webp`.
 
 | Pose | File | Use it for |
@@ -253,6 +254,14 @@ tool/source, upstream licence), per [licensing.md](licensing.md).
 ---
 
 <!-- dex-doc-footer -->
-<p><img src="../assets/dex-celebrate.webp" alt="Dex celebrating" width="48" /></p>
+<p><img src="../assets/dex-animated-celebrate.svg" alt="Dex celebrating" width="48" /></p>
 
 10xeditor is open source under [Apache-2.0](../LICENSE) — preserve copyright/licence notices and any `NOTICE` file contents on redistribution; third-party media and components keep their own terms ([licensing](licensing.md)). Contributions welcome: [CONTRIBUTING](../CONTRIBUTING.md) · [Docs index](README.md) · [Project README](../README.md). Your agent does the edit — you approve every diff.
+
+## Design tooling provenance
+
+UI polish follows the **impeccable** skill (pbakaus/impeccable, Apache-2.0),
+vendored as markdown only under `.claude/skills/impeccable/` (SKILL.md +
+reference/; its scripts/launcher are intentionally not vendored — fetch them
+from upstream if needed). Brief wins: Liquid Glass, Dex and the dark canvas
+are pinned identity, refined rather than redesigned away.
