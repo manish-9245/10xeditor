@@ -1,8 +1,9 @@
 # Human craft — making AI edits look done by a skilled human
 
 `@10xeditor/craft` (`packages/craft/`) encodes the craft rules from
-**`HUMAN_CRAFT_RESEARCH.md`** (researched 2026-12-31; the source of truth for
-rationale and citations) as typed, pure, zero-dependency code. This page is a
+**[human-craft-research.md](human-craft-research.md)** (researched
+2026-12-31; the source of truth for rationale and citations) as typed,
+pure, zero-dependency code. This page is a
 summary of what is implemented and how the Director should enforce it — it is
 not a copy of the research. Thresholds the research marks **[default]** are
 starting points to tune with evals on real footage, not universal laws.
@@ -38,8 +39,11 @@ hard QC block.
 | Pattern interrupts | ≥10 s apart | ≥6 s | ≥20 s | ≥4 s |
 | Filler removal cap | 70% (keep ≥1/45 s) | 85% | 50% | 95% |
 
-All presets: breaths attenuated −6…−10 dB, never deleted; punch-ins 110–130%
-(<110% reads as a dropped frame); caption hard limit 20 CPS (target 17);
+All presets: **loud** breaths attenuated −6…−10 dB, never deleted
+(gentle or zero attenuation is allowed — `clampBreathGainDb` only caps
+how deep a cut may go); punch-ins 110–130%
+(<110% reads as a dropped frame); caption hard limit 20 CPS (target 17,
+except Cinematic, whose target is 15 CPS and is enforced as such);
 loudness −14 LUFS social / −16 podcast, true peak ≤ −1 dBTP. Retention raises
 the ceiling with hook/punch-ins/karaoke but **CPS, skin and loudness QC stay
 hard** — it cannot rescue weak content, and overuse destroys trust.
@@ -52,17 +56,20 @@ hard** — it cannot rescue weak content, and overuse destroys trust.
 | Min shot | 0.7 s | 1.5 s | 2.5 s | 0.6 s | n/a |
 | Residual pause floor | 120 ms | 200 ms | 250 ms | 120 ms | — |
 | Zoom punches/min | ≤8 | ≤4 | ≤2 | ≤4 | n/a |
-| Pattern interrupt | ≤1/4 s | ≤1/10 s | ≤1/20 s | ≤1/4 s | n/a |
+| Pattern interrupt (min interval) | ≥4 s | ≥10 s | ≥20 s | ≥4 s | n/a |
 | SFX/min | ≤4 | ≤2 | ≤1 | ≤4 | n/a |
 | Caption CPS | ≤20 (target 17) | ≤20 | ≤20 | ≤20 | ≤20 |
 
 Shared rules: pre-punchline pause ≥400 ms preserved (emotional beat ≥600 ms);
-shot-length CV ≥0.35 (uniform lengths = slideshow); ≤50% of montage cuts
-exactly on beat; B-roll needs a motivation tag and "cover" (hiding a jump
-cut) ≤30% of inserts, held ≥1.2 s; ≥40% of dialogue cuts J or L
+shot-length CV ≥0.35 (≥0.3 short-form; uniform lengths = slideshow);
+≤50% of montage cuts exactly on beat; B-roll needs a motivation tag and
+"cover" (hiding a jump cut) ≤30% of inserts. Format-specific limits —
+do not read these as shared: B-roll minimum hold is ≥1.2 s except montage
+(≥0.8 s); J/L dialogue-cut share is ≥40% for talking-head/podcast, ≥30%
+for short-form, and montage has **no J/L minimum** (0%)
 (`planJlCuts`: J lead 0.3–1.5 s, default 0.5–1.0 s; same-speaker jump cuts
 stay straight and get a punch-in/B-roll disguise instead); talking-head
-speech 140–210 wpm.
+speech 140–210 wpm (short-form 140–230).
 
 ## QC gate (`evaluateCraft`)
 
@@ -76,8 +83,11 @@ deviation, LUT intensity, texture retention and LUFS.
 **Hard blocks** (block export or require explicit override): caption >20 CPS,
 cue <0.83 s or >7 s, >42/25 chars per line, caption in platform UI safe area
 (9:16 centre-Y 55–75%, clear of right rail); pause cut below half its floor
-(zero-silence included); all breaths deleted; mid-word cut; audio join with
-no crossfade; skin hue >12° off the skin-tone line (HSV hue 25° /
+(zero-silence included); all breaths deleted; mid-word cut; audio join
+with an explicitly zero crossfade (`audioCrossfadeMs ≤ 0` — note an
+*omitted* `audioCrossfadeMs` is not currently checked by
+`validateCutPlan`, so plans must set 5–20 ms explicitly); skin hue >12°
+off the skin-tone line (HSV hue 25° /
 vectorscope 123°); LUT ≥95% strength; saturation far over cap; >15% pixels
 beyond 90% vectorscope radius; texture retention <0.6 (plastic skin);
 halo proxy >0.3; integrated loudness >1 LU from platform target
