@@ -1,4 +1,8 @@
 <p align="center">
+  <img src="assets/logo.svg" alt="10xeditor logo — a rounded play triangle extending into an x, lime to violet on a dark squircle" width="160" />
+</p>
+
+<p align="center">
   <img src="assets/dex-animated.svg" alt="Animated Dex, a lime-and-violet aperture and play-button mascot wearing headphones and a film-strip scarf, bobbing, blinking and waving on a transparent background" width="300" />
 </p>
 
@@ -98,6 +102,10 @@ diff. Brand guidelines, palette and provenance: [docs/brand.md](docs/brand.md).
 |:---:|:---:|:---:|:---:|:---:|:---:|
 | <img src="assets/dex-animated-wave.svg" alt="Dex waving hello" width="130" /> | <img src="assets/dex-animated-director.svg" alt="Dex holding a clapperboard, directing the edit" width="130" /> | <img src="assets/dex-animated-colour.svg" alt="Dex holding colour wheels" width="130" /> | <img src="assets/dex-animated-photo.svg" alt="Dex taking a photo" width="130" /> | <img src="assets/dex-animated-music.svg" alt="Dex DJing with headphones" width="130" /> | <img src="assets/dex-animated-celebrate.svg" alt="Dex celebrating an export" width="130" /> |
 | Onboarding, empty states | Video studio, planning | Colour studio, grades | Photo studio, cull/batch | Music studio, remix | Export success, milestones |
+
+<p align="center">
+  <img src="assets/logo.svg" alt="10xeditor logo — a rounded play triangle extending into an x, lime to violet on a dark squircle" width="160" />
+</p>
 
 <p align="center">
   <img src="assets/dex-animated.svg" alt="Animated Dex bobbing, blinking and waving, with a spinning colour-wheel cheek" width="220" />
