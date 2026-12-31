@@ -771,3 +771,99 @@ body{background:
   .transport,.stage-play,.preview-dex{forced-color-adjust:none}
   .roll-cell.on,.tword.now{outline:2px solid Highlight}
 }
+
+/* =====================================================================
+   Moving transparent Dex + micro-interactions + impeccable polish
+   (Operate mode; brief wins: Liquid Glass + Dex + dark canvas pinned).
+   Dex poses are alpha cutouts: no masking, contain, soft ground shadow.
+   Motion: transform/opacity only, one authored moment (Dex himself),
+   routine feedback 110-260ms, pauses off-screen, reduced-motion keeps
+   state feedback (opacity/colour) without spatial movement.
+   ===================================================================== */
+:root{
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-6:24px;
+  --text-meta:12px; --text-body:14px; --text-lead:15px; --text-title:20px;
+  --muted-strong:#c6c3e2; /* >=4.5:1 on --bg and glass panels */
+}
+.dex{border-radius:0;overflow:visible}
+.dex-img{object-fit:contain;border-radius:0;
+  filter:drop-shadow(0 6px 10px rgba(0,0,0,.38))}
+.mode-tabs .dex,.daemon .dex,.brand .dex{border-radius:0;box-shadow:none}
+.mode-tabs .dex-img,.daemon .dex-img{border-radius:0}
+.pack-dex{box-shadow:none}
+.dex-paused .dex-img,.dex-paused .dex-wheel,.dex-paused .dex-notes i,
+.dex-paused .dex-frames i,.dex-paused .dex-confetti i,.dex-paused .dex-playhead{
+  animation-play-state:paused!important}
+/* signature pose motions (idle bob/breathe is the base .dex-animated rule) */
+.dex-animated.dex-director .dex-img{animation:dex-clapper 2.8s ease-in-out infinite;transform-origin:50% 88%}
+@keyframes dex-clapper{0%,72%,100%{transform:rotate(0) translateY(0)}78%{transform:rotate(-3deg) translateY(2%)}84%{transform:rotate(1.5deg) translateY(-3%)}90%{transform:rotate(0)}}
+.dex-animated.dex-photo .dex-img{animation:dex-bob 3.6s ease-in-out infinite}
+.dex-flash{position:absolute;right:2%;top:8%;width:26%;height:26%;border-radius:99px;pointer-events:none;
+  background:radial-gradient(circle,#fffbe6 0%,rgba(255,240,180,.75) 35%,transparent 70%);
+  opacity:0;animation:dex-flash 3.6s ease-in-out infinite}
+@keyframes dex-flash{0%,88%,100%{opacity:0;transform:scale(.4)}92%{opacity:1;transform:scale(1.5)}96%{opacity:0;transform:scale(2)}}
+.dex-animated.dex-music .dex-img{animation:dex-dj .92s ease-in-out infinite;transform-origin:50% 92%}
+@keyframes dex-dj{0%,100%{transform:translateY(0) scale(1,1)}35%{transform:translateY(-5%) scale(.99,1.02)}55%{transform:translateY(1%) scale(1.02,.97)}}
+.dex-animated.dex-colour .dex-img{animation:dex-bob 3.2s ease-in-out infinite}
+.dex-animated.dex-thinking .dex-img{animation:dex-think 2.2s ease-in-out infinite;transform-origin:50% 88%}
+@keyframes dex-think{0%,100%{transform:rotate(-2.5deg) translateY(0)}50%{transform:rotate(2.5deg) translateY(-3%)}}
+.dex-state-error .dex-img{transform:rotate(4deg) translateY(3%);filter:saturate(.55) brightness(.85) drop-shadow(0 4px 8px rgba(0,0,0,.4))}
+/* interactive Dex: hover/focus perk-up + speech tip, click squash-stretch */
+.dex-interactive{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.dex-interactive .dex-img{transition:transform 180ms var(--ease-spring)}
+.dex-interactive:hover .dex-img,.dex-interactive:focus-visible .dex-img{transform:translateY(-6%) scale(1.07) rotate(-2deg)}
+.dex-interactive:active .dex-img{transform:scale(1.12,.82)}
+.dex-interactive:focus-visible{outline:2px solid var(--dex-lime);outline-offset:3px;border-radius:12px}
+.dex-tip{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translate(-50%,4px);z-index:40;
+  width:max-content;max-width:220px;padding:7px 11px;border-radius:12px;pointer-events:none;
+  background:rgba(16,16,32,.96);border:1px solid rgba(212,255,58,.45);color:#f4f2ff;
+  font-size:12px;font-weight:650;line-height:1.4;text-align:center;opacity:0;
+  transition:opacity 160ms var(--ease-out),transform 180ms var(--ease-spring)}
+.dex-interactive:hover .dex-tip,.dex-interactive:focus-visible .dex-tip{opacity:1;transform:translate(-50%,0)}
+/* studio switcher: active Dex pops, idle Dexes keep bobbing quietly */
+.mode-tabs .dex{transition:transform 220ms var(--ease-spring),opacity 180ms var(--ease-out)}
+.mode-tabs button:hover .dex,.mode-tabs button:focus-visible .dex{transform:translateY(-2px) scale(1.12)}
+.mode-tabs .dex-tab-active{transform:scale(1.14)}
+.mode-tabs .dex-tab-idle{opacity:.82}
+.mode-tabs button{min-height:40px}
+/* Dex loop tile (video has its own backdrop; poses stay transparent) */
+.dex-loop{display:inline-block;flex:none;border-radius:22px;overflow:hidden;line-height:0;
+  box-shadow:0 14px 34px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.14)}
+.dex-loop video,.dex-loop img{width:100%;height:100%;object-fit:cover;display:block}
+.chat-empty .dex-loop{margin-bottom:2px}
+/* render progress: Dex rides the bar */
+.job-bar{position:relative;overflow:visible;margin-top:20px}
+.job-bar>span:first-child{overflow:hidden}
+.job-dex{position:absolute;top:-24px;transform:translateX(-50%);pointer-events:none;
+  transition:left 300ms var(--ease-out);line-height:0}
+/* pack cards: Dex perks on hover/focus, card itself stays put for pointer */
+.pack:hover .pack-dex,.pack:focus-within .pack-dex{transform:translateY(-4px) scale(1.1) rotate(-3deg)}
+.pack-dex{transition:transform 200ms var(--ease-spring)}
+/* springy buttons everywhere (press feedback, no neighbour movement) */
+button{transition:transform var(--dur-press) var(--ease-spring),background var(--dur-state) var(--ease-out),color var(--dur-state) var(--ease-out),border-color var(--dur-state) var(--ease-out),filter var(--dur-state) var(--ease-out)}
+button:active:not(:disabled){transform:scale(.96)}
+button:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.mini-btn,.suggestions button,.preview-tools button{min-height:32px}
+.transport button{width:40px;height:40px}
+/* impeccable audit fixes: no gradient text, themed browser surfaces */
+.brand strong span{background:none;-webkit-background-clip:initial;background-clip:initial;color:var(--dex-lime)}
+::selection{background:rgba(212,255,58,.32);color:#fff}
+input,textarea{caret-color:var(--dex-lime)}
+input::placeholder,textarea::placeholder{color:var(--muted-strong);opacity:1}
+*{scrollbar-color:#3d3a63 transparent}
+::-webkit-scrollbar-thumb{background:#3d3a63;border-radius:99px;border:2px solid transparent;background-clip:content-box}
+.transport strong,.job-status,.slider-row output,.ruler span{font-variant-numeric:tabular-nums}
+.panel-head strong{font-size:var(--text-lead);letter-spacing:-.01em;text-wrap:balance}
+.muted,.chat-note,.timeline-hint{color:var(--muted-strong)}
+.msg p,.chat-empty span{text-wrap:pretty}
+:focus-visible{outline:2px solid var(--dex-lime);outline-offset:2px}
+/* reduced motion: gentler, not dead — keep opacity/colour state feedback */
+@media (prefers-reduced-motion:reduce){
+  .dex-animated .dex-img,.dex-wheel,.dex-notes i,.dex-frames i,.dex-confetti i,
+  .dex-playhead,.dex-flash,.dexsvg-animated *{animation:none!important}
+  .dex-notes,.dex-frames,.dex-confetti,.dex-playhead,.dex-flash{display:none}
+  .dex-interactive:hover .dex-img,.dex-interactive:focus-visible .dex-img,
+  .mode-tabs button:hover .dex,.pack:hover .pack-dex,button:active:not(:disabled){transform:none}
+  .dex-tip{transition:opacity 120ms linear}
+  .job-dex{transition:none}
+}
