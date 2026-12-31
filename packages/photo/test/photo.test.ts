@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   applyAdjustments, applyPreset, batchApply, beforeAfterStats, blurImage,
   createImage, cropToAspect, decodeBmp, decodeImageFile, decodePpm, encodeBmp,
-  encodePpm, flattenPhotoIR, imageStats, listPresets, processImageFile,
+  encodeImageFile, encodePpm, flattenPhotoIR, getPreset, imageStats,
+  listPresets, localImagePath, probeImageSize, processImageFile,
   resizeImage, resizeToFit, rotate90, sharpenImage, type RgbaImage,
 } from "../src/index.ts";
 
@@ -120,7 +122,10 @@ test("PhotoIR flatten applies adjustment layers in order, honours opacity/visibi
   assert.ok(imageStats(image).meanLuminance > imageStats(base).meanLuminance);
 });
 
-test("ffmpeg adapter: real file decode -> preset -> encode -> decode", async () => {
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 &&
+  spawnSync("ffprobe", ["-version"]).status === 0;
+test("ffmpeg adapter: real file decode -> preset -> encode -> decode",
+  { skip: hasFfmpeg ? false : "ffmpeg/ffprobe not available" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "10x-photo-"));
   const input = join(dir, "in.bmp"), output = join(dir, "out.png");
   writeFileSync(input, encodeBmp(gradient(40, 30)));
@@ -133,4 +138,85 @@ test("ffmpeg adapter: real file decode -> preset -> encode -> decode", async () 
   const jpg = join(dir, "out.jpg");
   await processImageFile(input, jpg, { exposure: 0.5 });
   assert.ok(existsSync(jpg));
+});
+
+test("flatten: image layers use source-over alpha compositing", () => {
+  const base = createImage(1, 1, [0, 0, 255, 128]); // translucent blue
+  const layer = createImage(1, 1, [255, 0, 0, 128]); // translucent red
+  const photo = {
+    width: 1, height: 1,
+    layers: [{ id: "img", name: "Red", kind: "image" as const, visible: true, opacity: 1 }],
+  };
+  const { image } = flattenPhotoIR(photo, base, { resolveImage: () => layer });
+  // sa=da=128/255: outAlpha = sa + da(1-sa) ~= 0.752 -> 192, not max=128.
+  assert.equal(image.data[3], 192);
+  // R = 255*sa/outAlpha ~= 170, B = 255*da(1-sa)/outAlpha ~= 85.
+  assert.ok(Math.abs(image.data[0] - 170) <= 1, `R ${image.data[0]}`);
+  assert.ok(Math.abs(image.data[2] - 85) <= 1, `B ${image.data[2]}`);
+});
+
+test("codec: PPM CRLF header, P3 raster comments, truncated rasters", () => {
+  const crlf = new Uint8Array([
+    ...new TextEncoder().encode("P6\r\n2 1\r\n255\r\n"),
+    255, 0, 0, 0, 255, 0,
+  ]);
+  const img = decodePpm(crlf);
+  assert.deepEqual([...img.data], [255, 0, 0, 255, 0, 255, 0, 255]);
+
+  const p3 = new TextEncoder().encode("P3\n2 1\n255\n255 0 0 # red pixel\n0 255 0\n");
+  assert.deepEqual([...decodePpm(p3).data], [255, 0, 0, 255, 0, 255, 0, 255]);
+
+  assert.throws(
+    () => decodePpm(new Uint8Array([...new TextEncoder().encode("P6\n2 1\n255\n"), 1, 2, 3])),
+    /Truncated PPM raster/);
+  assert.throws(
+    () => decodePpm(new TextEncoder().encode("P3\n2 1\n255\n255 0 0\n")),
+    /Truncated PPM raster/);
+});
+
+test("codec: 32-bit BMP BI_RGB alpha is opaque; BI_BITFIELDS masks applied", () => {
+  const bmp32 = (compression: number, masks: number[], pixel: number[]) => {
+    const dataOff = compression === 3 ? 66 : 54;
+    const out = new Uint8Array(dataOff + 4);
+    const v = new DataView(out.buffer);
+    out[0] = 0x42; out[1] = 0x4d;
+    v.setUint32(2, out.length, true); v.setUint32(10, dataOff, true);
+    v.setUint32(14, 40, true); v.setInt32(18, 1, true); v.setInt32(22, 1, true);
+    v.setUint16(26, 1, true); v.setUint16(28, 32, true);
+    v.setUint32(30, compression, true);
+    masks.forEach((m, i) => v.setUint32(54 + i * 4, m, true));
+    out.set(pixel, dataOff);
+    return out;
+  };
+  // BI_RGB: bytes B,G,R,reserved(0) -> opaque, not transparent black alpha.
+  assert.deepEqual([...decodeBmp(bmp32(0, [], [30, 20, 10, 0])).data], [10, 20, 30, 255]);
+  // BI_BITFIELDS with RGBA byte order masks: R in low byte, A in high byte.
+  const masked = decodeBmp(bmp32(3, [0x000000ff, 0x0000ff00, 0x00ff0000], [10, 20, 30, 0]));
+  assert.deepEqual([...masked.data], [10, 20, 30, 255]);
+  // Unsupported compression is refused, not misdecoded.
+  assert.throws(() => decodeBmp(bmp32(1, [], [0, 0, 0, 0])), /Unsupported BMP compression/);
+});
+
+test("ffmpeg paths: non-local schemes refused, encode validates image first", async () => {
+  assert.throws(() => localImagePath("https://example.com/x.png"), /non-local/);
+  assert.throws(() => localImagePath("pipe:0"), /non-local/);
+  assert.ok(localImagePath("relative/x.png").endsWith(join("relative", "x.png")));
+  await assert.rejects(probeImageSize("https://example.com/x.png"), /non-local/);
+  await assert.rejects(decodeImageFile("http://example.com/x.png"), /non-local/);
+  const bad = { width: 4, height: 4, data: new Uint8ClampedArray(3) };
+  await assert.rejects(encodeImageFile(bad, "out.png"), /Invalid RGBA image/);
+  await assert.rejects(encodeImageFile(createImage(2, 2), "https://example.com/out.png"), /non-local/);
+});
+
+test("presets/batch/transform validation edges", () => {
+  assert.throws(() => getPreset("toString"), /Unknown preset/);
+  assert.throws(() => applyPreset(createImage(2, 2), "constructor"), /Unknown preset/);
+  assert.throws(() => batchApply([], "nope"), /Unknown preset/);
+  assert.deepEqual(batchApply([], "vivid").report.count, 0);
+  const img = gradient(101, 100);
+  const fit = resizeToFit(img, 50, 50);
+  assert.ok(fit.width <= 50 && fit.height <= 50, `${fit.width}x${fit.height}`);
+  for (const aspect of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => cropToAspect(img, aspect), /aspect/);
+  }
 });

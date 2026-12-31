@@ -61,7 +61,7 @@ export const PRESETS: Record<string, PhotoPreset> = {
 
 export function listPresets(): PhotoPreset[] { return Object.values(PRESETS); }
 export function getPreset(id: string): PhotoPreset {
-  const p = PRESETS[id];
+  const p = Object.hasOwn(PRESETS, id) ? PRESETS[id] : undefined;
   if (!p) throw new Error(`Unknown preset "${id}". Available: ${Object.keys(PRESETS).join(", ")}`);
   return p;
 }

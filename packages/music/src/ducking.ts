@@ -15,8 +15,19 @@ export interface DuckingEnvelope { hopMs: number; durationMs: number; duckDb: nu
 export function computeDuckingEnvelope(durationMs: number, speech: SpeechSegment[], opts: DuckingOptions = {}): DuckingEnvelope {
   const hopMs = opts.hopMs ?? 10;
   const duckDb = opts.duckDb ?? -12;
-  const duckGain = Math.pow(10, duckDb / 20);
   const attack = opts.attackMs ?? 80, release = opts.releaseMs ?? 350, lookahead = opts.lookaheadMs ?? 60;
+  if (!Number.isFinite(durationMs) || durationMs < 0) throw new Error(`durationMs must be finite and >= 0, got ${durationMs}`);
+  if (!Number.isFinite(hopMs) || hopMs <= 0) throw new Error(`hopMs must be finite and > 0, got ${hopMs}`);
+  if (!Number.isFinite(duckDb)) throw new Error(`duckDb must be finite, got ${duckDb}`);
+  for (const [name, value] of [["attackMs", attack], ["releaseMs", release], ["lookaheadMs", lookahead]] as const) {
+    if (!Number.isFinite(value) || value < 0) throw new Error(`${name} must be finite and >= 0, got ${value}`);
+  }
+  for (const seg of speech) {
+    if (!Number.isFinite(seg.startMs) || !Number.isFinite(seg.endMs) || seg.endMs < seg.startMs) {
+      throw new Error(`invalid speech segment ${seg.startMs}-${seg.endMs}`);
+    }
+  }
+  const duckGain = Math.pow(10, duckDb / 20);
   const count = Math.max(1, Math.ceil(durationMs / hopMs) + 1);
   const target = new Float32Array(count).fill(1);
   for (const seg of speech) {

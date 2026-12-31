@@ -15,6 +15,8 @@ export function cropImage(img: RgbaImage, x: number, y: number, width: number, h
 
 /** Centre-crop to an aspect ratio (w/h), e.g. 16/9 or 1 for square. */
 export function cropToAspect(img: RgbaImage, aspect: number): RgbaImage {
+  assertImage(img);
+  if (!Number.isFinite(aspect) || aspect <= 0) throw new Error(`aspect must be finite and > 0, got ${aspect}`);
   const current = img.width / img.height;
   if (Math.abs(current - aspect) < 1e-6) return cropImage(img, 0, 0, img.width, img.height);
   if (current > aspect) { const w = Math.floor(img.height * aspect); return cropImage(img, (img.width - w) / 2, 0, w, img.height); }
@@ -50,8 +52,13 @@ export function resizeImage(img: RgbaImage, width: number, height: number, metho
 
 /** Resize to fit inside maxWidth x maxHeight, preserving aspect; never upscales unless asked. */
 export function resizeToFit(img: RgbaImage, maxWidth: number, maxHeight: number, opts: { upscale?: boolean } = {}): RgbaImage {
+  assertImage(img);
+  if (!Number.isFinite(maxWidth) || maxWidth < 1 || !Number.isFinite(maxHeight) || maxHeight < 1) {
+    throw new Error(`maxWidth/maxHeight must be finite and >= 1, got ${maxWidth}x${maxHeight}`);
+  }
   const scale = Math.min(maxWidth / img.width, maxHeight / img.height, opts.upscale ? Infinity : 1);
-  return resizeImage(img, Math.max(1, Math.round(img.width * scale)), Math.max(1, Math.round(img.height * scale)));
+  // Floor (not round) so the result never exceeds the requested bounds.
+  return resizeImage(img, Math.max(1, Math.floor(img.width * scale)), Math.max(1, Math.floor(img.height * scale)));
 }
 
 export function flipImage(img: RgbaImage, axis: "horizontal" | "vertical" = "horizontal"): RgbaImage {

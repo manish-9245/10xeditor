@@ -42,9 +42,16 @@ export function flattenPhotoIR(photo: PhotoIR, base: RgbaImage, opts: FlattenOpt
         ? pixels : resizeImageSafe(pixels, current.width, current.height);
       const out = cloneImage(current);
       for (let i = 0; i < out.data.length; i += 4) {
-        const a = (sized.data[i + 3] / 255) * opacity;
-        for (let c = 0; c < 3; c++) out.data[i + c] = sized.data[i + c] * a + out.data[i + c] * (1 - a);
-        out.data[i + 3] = Math.max(out.data[i + 3], sized.data[i + 3] * opacity);
+        // Source-over compositing on unpremultiplied RGBA.
+        const sa = (sized.data[i + 3] / 255) * opacity;
+        const da = out.data[i + 3] / 255;
+        const outAlpha = sa + da * (1 - sa);
+        for (let c = 0; c < 3; c++) {
+          out.data[i + c] = outAlpha > 0
+            ? (sized.data[i + c] * sa + out.data[i + c] * da * (1 - sa)) / outAlpha
+            : 0;
+        }
+        out.data[i + 3] = outAlpha * 255;
       }
       current = out;
       appliedLayers.push(layer.id);

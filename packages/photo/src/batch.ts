@@ -1,6 +1,6 @@
 /** Batch apply + before/after stats reporting. */
 import { applyAdjustments, imageStats, type Adjustments, type ImageStats, type RgbaImage } from "./image.ts";
-import { applyPreset } from "./presets.ts";
+import { applyPreset, getPreset } from "./presets.ts";
 
 export interface BeforeAfter { before: ImageStats; after: ImageStats; deltaLuminance: number; deltaSaturation: number }
 export function beforeAfterStats(before: RgbaImage, after: RgbaImage): BeforeAfter {
@@ -22,6 +22,7 @@ export function batchApply(
   recipe: string | Adjustments,
   opts: { intensity?: number } = {},
 ): { results: BatchResultItem[]; report: BatchReport } {
+  if (typeof recipe === "string") getPreset(recipe); // validate even for an empty batch
   const results = items.map(({ name, image }) => {
     const graded = typeof recipe === "string"
       ? applyPreset(image, recipe, opts.intensity ?? 1)
