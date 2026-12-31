@@ -9,6 +9,7 @@
 import type { Clip, ColourIR, MusicIR, Op } from "../../core-ir/src/index.ts";
 import type { Brain, PlanStep, ProjectSummary, SummaryClip, SummaryTrack } from "./types.ts";
 import { resolveCraft, type CraftOptions, type ResolvedCraft, type TastePreset } from "./craft.ts";
+import { segmentWordsIntoCues } from "../../captions/src/craft.ts";
 
 export interface BuiltinBrainOptions {
   minSilenceMs?: number;
@@ -24,7 +25,7 @@ export interface BuiltinBrainOptions {
 }
 
 interface Interval { start: number; end: number }
-interface WorkingClip { trackId: string; clipId: string; startMs: number; durationMs: number; hasScaleKf: boolean }
+interface WorkingClip { trackId: string; clipId: string; startMs: number; durationMs: number; hasScaleKf: boolean; hasCaption?: boolean; hasFocalKf?: boolean }
 
 const GRADE_PRESETS: Record<string, ColourIR> = {
   "teal-orange": {
@@ -136,16 +137,28 @@ export class BuiltinBrain implements Brain {
     // ---- Cleanup: derive cut intervals, transform every track. ----
     let cuts: Interval[] = [];
     let working: WorkingClip[] = videoTracks.flatMap((t) =>
-      t.clips.map((c) => ({ trackId: t.id, clipId: c.id, startMs: c.startMs, durationMs: c.durationMs, hasScaleKf: (c.keyframes ?? []).some((k) => k.property === "scale") })),
+      t.clips.map((c) => ({
+        trackId: t.id, clipId: c.id, startMs: c.startMs, durationMs: c.durationMs,
+        hasScaleKf: (c.keyframes ?? []).some((k) => k.property === "scale"),
+        hasCaption: c.captionText !== undefined,
+        hasFocalKf: (c.keyframes ?? []).some((k) => k.property === "reframe.focalX" || k.property === "reframe.focalY"),
+      })),
     );
     let newDurationMs = summary.durationMs;
 
+    // When captions will be regenerated from the transcript, cleanup must
+    // not also transform the old caption clips: regeneration removes the
+    // originals by id and adds fresh cues, so transforming them first
+    // would make the captions step remove ids that no longer exist.
+    const regenerateCaptions = wantCaptions && /regenerate|redo|replace/.test(p)
+      && summary.tracks.some((tr) => tr.kind === "video"
+        && tr.clips.some((c) => (c.words?.length ?? 0) > 0 || c.captionText));
     if (wantCleanup) {
       const removeAllFiller = this.#opts.removeAllFiller || has("remove filler", "cut filler", "no filler");
       cuts = this.#cutIntervals(summary, videoTracks, removeAllFiller);
       // Restraint budget: over-cutting is the loudest AI tell. Keep the
       // longest cuts, drop the rest, and flag the step for review.
-      const budget = Math.max(8, Math.ceil(this.#craft.maxCutsPerMinute * (summary.durationMs / 60_000)));
+      const budget = Math.max(1, Math.ceil(this.#craft.maxCutsPerMinute * (summary.durationMs / 60_000)));
       let droppedCuts = 0;
       if (cuts.length > budget) {
         droppedCuts = cuts.length - budget;
@@ -161,7 +174,7 @@ export class BuiltinBrain implements Brain {
           confidence: 0,
         });
       } else {
-        const { ops, working: after } = this.#applyCuts(summary, cuts, freshId);
+        const { ops, working: after } = this.#applyCuts(summary, cuts, freshId, { skipCaptionTracks: regenerateCaptions });
         working = after;
         newDurationMs = mapTime(summary.durationMs, cuts);
         const cutMs = cuts.reduce((n, c) => n + (c.end - c.start), 0);
@@ -181,7 +194,7 @@ export class BuiltinBrain implements Brain {
     }
 
     // ---- Captions from word timings (re-timed through any cuts). ----
-    if (wantCaptions) steps.push(this.#captionsStep(p, summary, cuts, freshId));
+    if (wantCaptions) steps.push(this.#captionsStep(p, summary, cuts, freshId, working, newDurationMs));
 
     // ---- Punch-in keyframes on the working video clips. ----
     if (wantPunch && working.length > 0) {
@@ -234,42 +247,32 @@ export class BuiltinBrain implements Brain {
       });
     }
 
-    // ---- Reframe variants as effect tracks the exporter consumes. ----
+    // ---- Reframe variants: focal keyframes on the picture clips, which
+    // is what the renderer actually reads for crop fit. ----
     if (variants.length > 0) {
       const ops: Op[] = [];
       const variantParams: Record<string, unknown>[] = [];
       for (const v of variants) {
-        const trackId = `track_reframe_${v.label.replace(":", "x")}`;
-        const clipId = `clip_reframe_${v.label.replace(":", "x")}`;
         const targetAspect = v.width / v.height;
         const cropScale = targetAspect < summary.timeline.aspect
           ? Number((summary.timeline.aspect / targetAspect).toFixed(3)) : 1;
         variantParams.push({ variant: v.label, width: v.width, height: v.height, cropScale });
-        if (summary.tracks.some((t) => t.id === trackId)) continue;
-        const durationMs = Math.max(1000, newDurationMs);
+      }
+      for (const clip of working) {
+        if (clip.hasFocalKf) continue;
         ops.push(
-          { type: "timeline.addTrack", track: { id: trackId, kind: "effect", name: `Reframe ${v.label}`, clips: [] } },
-          {
-            type: "timeline.addClip", trackId,
-            clip: {
-              id: freshId(clipId), startMs: 0, durationMs, label: `reframe:${v.label}`,
-              keyframes: [
-                { atMs: 0, property: "cropScale", value: cropScale },
-                { atMs: 0, property: "safeAreaX", value: 0.5 },
-                { atMs: 0, property: "safeAreaY", value: 0.5 },
-              ],
-            },
-          },
+          { type: "timeline.addKeyframe", trackId: clip.trackId, clipId: clip.clipId, keyframe: { atMs: 0, property: "reframe.focalX", value: 0.5 } },
+          { type: "timeline.addKeyframe", trackId: clip.trackId, clipId: clip.clipId, keyframe: { atMs: 0, property: "reframe.focalY", value: 0.5 } },
         );
       }
       steps.push(ops.length > 0
         ? {
             id: "reframe", title: `Reframe variants (${variants.map((v) => v.label).join(", ")})`, ops,
-            rationale: "Effect tracks carry centre-crop/safe-area keyframes (no subject tracking yet, so flagged for review); the export job renders one deliverable per variant from the same timeline.",
+            rationale: "Centre focal point (reframe.focalX/Y keyframes on each picture clip, the renderer's crop-fit input; no subject tracking yet, so flagged for review); the export job renders one deliverable per variant from the same timeline.",
             params: { variants: variantParams, trackingConfidence: null },
             confidence: 0.65, needsReview: true,
           }
-        : { id: "reframe", title: "Reframe variants", ops: [], deferredReason: "Reframe effect tracks already exist for the requested variants.", params: { variants: variantParams }, confidence: 0 });
+        : { id: "reframe", title: "Reframe variants", ops: [], deferredReason: working.length === 0 ? "No picture clips to reframe yet." : "Picture clips already carry reframe focal keyframes.", params: { variants: variantParams }, confidence: 0 });
     }
 
     // ---- Music score. ----
@@ -277,7 +280,7 @@ export class BuiltinBrain implements Brain {
 
     // ---- Loudness: honest deferred step (no gain op exists in the IR). ----
     if (wantLoudness) {
-      const match = p.match(/-(\d{1,2})\s*lufs/);
+      const match = p.match(/-(\d{1,2}(?:\.\d+)?)\s*lufs/);
       const targetLufs = match ? -Number(match[1]) : has("podcast") ? this.#craft.podcastLufs : this.#opts.targetLufs;
       steps.push({
         id: "loudness", title: `Normalise loudness to ${targetLufs} LUFS`, ops: [],
@@ -326,7 +329,7 @@ export class BuiltinBrain implements Brain {
         const next = clips[i + 1];
         if (next) {
           const gapStart = clip.startMs + clip.durationMs;
-          if (next.startMs - gapStart > 400) cuts.push({ start: gapStart, end: next.startMs });
+          if (next.startMs - gapStart > minSilenceMs) cuts.push({ start: gapStart, end: next.startMs });
         }
         if (/^(silence|filler|um|uh|erm|pause)$/i.test(clip.label ?? "")) {
           cuts.push({ start: clip.startMs, end: clip.startMs + clip.durationMs });
@@ -360,26 +363,28 @@ export class BuiltinBrain implements Brain {
    *  ordering is what keeps the batch legal. */
   #applyCuts(
     summary: ProjectSummary, cuts: Interval[], freshId: (base: string) => string,
+    opts: { skipCaptionTracks?: boolean } = {},
   ): { ops: Op[]; working: WorkingClip[] } {
     const removes: Op[] = [];
     const moves: { startMs: number; op: Op }[] = [];
     const adds: Op[] = [];
-    const audioSegments: { trackId: string; clipId: string }[] = [];
+    const audioSegments: { trackId: string; clip: Clip }[] = [];
     const working: WorkingClip[] = [];
 
     for (const track of summary.tracks) {
+      if (opts.skipCaptionTracks && track.kind === "caption") continue;
       for (const clip of track.clips) {
         const start = clip.startMs;
         const end = clip.startMs + clip.durationMs;
         const hit = cuts.some((c) => c.start < end && c.end > start);
         const shift = start - mapTime(start, cuts);
         if (!hit && shift === 0) {
-          if (track.kind === "video") working.push({ trackId: track.id, clipId: clip.id, startMs: start, durationMs: clip.durationMs, hasScaleKf: (clip.keyframes ?? []).some((k) => k.property === "scale") });
+          if (track.kind === "video") working.push({ trackId: track.id, clipId: clip.id, startMs: start, durationMs: clip.durationMs, hasScaleKf: (clip.keyframes ?? []).some((k) => k.property === "scale"), hasCaption: clip.captionText !== undefined, hasFocalKf: (clip.keyframes ?? []).some((k) => k.property.startsWith("reframe.focal")) });
           continue;
         }
         if (!hit) {
           moves.push({ startMs: start, op: { type: "timeline.moveClip", trackId: track.id, clipId: clip.id, startMs: start - shift } });
-          if (track.kind === "video") working.push({ trackId: track.id, clipId: clip.id, startMs: start - shift, durationMs: clip.durationMs, hasScaleKf: (clip.keyframes ?? []).some((k) => k.property === "scale") });
+          if (track.kind === "video") working.push({ trackId: track.id, clipId: clip.id, startMs: start - shift, durationMs: clip.durationMs, hasScaleKf: (clip.keyframes ?? []).some((k) => k.property === "scale"), hasCaption: clip.captionText !== undefined, hasFocalKf: (clip.keyframes ?? []).some((k) => k.property.startsWith("reframe.focal")) });
           continue;
         }
         removes.push({ type: "timeline.removeClip", trackId: track.id, clipId: clip.id });
@@ -424,26 +429,46 @@ export class BuiltinBrain implements Brain {
           }
           if (seg.keyframes && seg.keyframes.length === 0) delete seg.keyframes;
           adds.push({ type: "timeline.addClip", trackId: track.id, clip: seg });
-          if (track.kind === "audio") audioSegments.push({ trackId: track.id, clipId: segId });
+          if (track.kind === "audio") audioSegments.push({ trackId: track.id, clip: seg });
           if (track.kind === "video") {
-            working.push({ trackId: track.id, clipId: segId, startMs: seg.startMs, durationMs, hasScaleKf: (seg.keyframes ?? []).some((k) => k.property === "scale") });
+            working.push({ trackId: track.id, clipId: segId, startMs: seg.startMs, durationMs, hasScaleKf: (seg.keyframes ?? []).some((k) => k.property === "scale"), hasCaption: seg.caption !== undefined, hasFocalKf: (seg.keyframes ?? []).some((k) => k.property.startsWith("reframe.focal")) });
           }
         });
       }
     }
     moves.sort((a, b) => a.startMs - b.startMs);
     working.sort((a, b) => a.startMs - b.startMs);
-    // J/L cuts: alternate audio lead/trail markers at joins so sound does
-    // not start/stop exactly on every picture cut (mechanical tell). The
-    // renderer offsets audio by jlCutMs; negative = J (audio leads).
-    const jlOps: Op[] = audioSegments.slice(1).map((seg, i) => ({
-      type: "timeline.addKeyframe" as const, trackId: seg.trackId, clipId: seg.clipId,
-      keyframe: { atMs: 0, property: "jlCutMs", value: i % 2 === 0 ? -240 : 240 },
-    }));
-    return { ops: [...removes, ...moves.map((m) => m.op), ...adds, ...jlOps], working };
+    // J/L cuts as real audio timing: alternate shifting each joined audio
+    // segment 240ms earlier (J: next sound leads the picture cut) or later
+    // (L: previous sound trails over it). The renderer mixes audio clips
+    // at their startMs, so the shift is audible; an inert marker keyframe
+    // would not be. The final segment's tail is trimmed on an L shift so
+    // the timeline does not grow past the picture.
+    const byTrack = new Map<string, Clip[]>();
+    for (const seg of audioSegments) {
+      const list = byTrack.get(seg.trackId) ?? [];
+      list.push(seg.clip);
+      byTrack.set(seg.trackId, list);
+    }
+    for (const clips of byTrack.values()) {
+      clips.sort((a, b) => a.startMs - b.startMs);
+      clips.slice(1).forEach((clip, i) => {
+        if (clip.durationMs <= 480) return;
+        if (i % 2 === 0) {
+          clip.startMs = Math.max(0, clip.startMs - 240); // J lead
+        } else {
+          clip.startMs += 240; // L trail
+          if (clip === clips[clips.length - 1]) clip.durationMs -= 240;
+        }
+      });
+    }
+    return { ops: [...removes, ...moves.map((m) => m.op), ...adds], working };
   }
 
-  #captionsStep(p: string, summary: ProjectSummary, cuts: Interval[], freshId: (b: string) => string): PlanStep {
+  #captionsStep(
+    p: string, summary: ProjectSummary, cuts: Interval[], freshId: (b: string) => string,
+    working: WorkingClip[] = [], timelineEndMs: number = summary.durationMs,
+  ): PlanStep {
     const captionTrack = summary.tracks.find((t) => t.kind === "caption");
     const regenerate = /regenerate|redo|replace/.test(p);
     if (captionTrack && captionTrack.clips.length > 0 && !regenerate) {
@@ -484,47 +509,49 @@ export class BuiltinBrain implements Brain {
     } else if (regenerate) {
       for (const clip of captionTrack?.clips ?? []) ops.push({ type: "timeline.removeClip", trackId, clipId: clip.id });
     }
+    // The caption track becomes the displayed captions; clear the same
+    // transcript text off picture clips or the renderer (which collects
+    // captions from video clips too) burns every cue in twice.
+    for (const clip of working) {
+      if (clip.hasCaption) ops.push({ type: "timeline.clearCaption", trackId: clip.trackId, clipId: clip.clipId });
+    }
     const groups: { text: string; startMs: number; endMs: number; words: typeof words }[] = [];
     if (words.length > 0) {
-      words.sort((a, b) => a.startMs - b.startMs);
-      let group: typeof words = [];
-      const flush = () => {
-        if (!group.length) return;
-        const text = group.map((w) => w.text).join(" ");
-        // Human-craft cue floor: >=0.83s and slow enough for <=17 CPS target.
-        const needMs = Math.max(830, Math.ceil((text.length / this.#craft.captionTargetCps) * 1000));
-        groups.push({
-          text,
-          startMs: group[0].startMs,
-          endMs: Math.min(group[0].startMs + 7000, Math.max(group[group.length - 1].endMs, group[0].startMs + needMs)),
-          words: group,
-        });
-        group = [];
-      };
-      const maxChars = summary.timeline.width >= summary.timeline.height ? 84 : 50;
-      for (const word of words) {
-        group.push(word);
-        const span = word.endMs - group[0].startMs;
-        const chars = group.map((w) => w.text).join(" ").length;
-        if (group.length >= 4 || span >= 1800 || chars >= maxChars || /[.!?]$/.test(word.text)) flush();
+      // Professional segmentation: phrase boundaries, CPS/duration budgets,
+      // profile by aspect (vertical = social safe zone, else broadcast).
+      const profile = summary.timeline.width < summary.timeline.height ? "social-vertical" as const : "broadcast" as const;
+      for (const cue of segmentWordsIntoCues(words, { profile })) {
+        groups.push({ text: cue.text, startMs: cue.startMs, endMs: cue.endMs, words: cue.words ?? [] });
       }
-      flush();
     } else {
       for (const tc of textClips) groups.push({ text: tc.text, startMs: tc.startMs, endMs: tc.startMs + tc.durationMs, words: [] });
     }
     groups.forEach((group, i) => {
       const nextStart = groups[i + 1]?.startMs;
-      const endMs = nextStart !== undefined ? Math.min(group.endMs, nextStart) : group.endMs;
-      const durationMs = Math.max(200, endMs - group.startMs);
+      // Cue padding must not extend past the (post-cut) timeline end or
+      // the caption track inflates the project duration.
+      const endMs = Math.min(
+        nextStart !== undefined ? Math.min(group.endMs, nextStart) : group.endMs,
+        timelineEndMs,
+      );
+      let startMs = group.startMs;
+      let durationMs = endMs - startMs;
+      if (durationMs < 200) {
+        // Under-duration final cue: pull the start back (not before the
+        // previous cue) instead of pushing the end past the media.
+        const floor = i > 0 ? groups[i - 1].endMs : 0;
+        startMs = Math.max(floor, Math.min(startMs, endMs - 200));
+        durationMs = Math.max(1, endMs - startMs);
+      }
       ops.push({
         type: "timeline.addClip", trackId: trackId as string,
         clip: {
           id: freshId(`clip_caption_${i + 1}`),
-          startMs: group.startMs, durationMs,
+          startMs, durationMs,
           caption: {
             text: group.text,
             words: group.words.length
-              ? group.words.map((w) => ({ text: w.text, startMs: w.startMs - group.startMs, endMs: Math.min(w.endMs, group.startMs + durationMs) - group.startMs }))
+              ? group.words.map((w) => ({ text: w.text, startMs: Math.max(0, w.startMs - startMs), endMs: Math.max(1, Math.min(w.endMs, startMs + durationMs) - startMs) }))
               : undefined,
           },
           keyframes: [{ atMs: 0, property: "captionY", value: 0.85 }],
@@ -533,7 +560,7 @@ export class BuiltinBrain implements Brain {
     });
     return {
       id: "captions", title: `Generate ${groups.length} caption clip(s)`, ops,
-      rationale: `Word-timed groups of up to 4 words, sentence case, >=0.83s cues at <=${this.#craft.captionTargetCps} CPS target, placed at captionY 0.85 (inside the safe area).`,
+      rationale: `Phrase-boundary segmentation (broadcast/social profile by aspect), >=0.83s cues at <=${this.#craft.captionTargetCps} CPS target, line-broken at clause boundaries, placed inside the safe area.`,
       params: { captionClips: groups.length, stylePack: "karaoke-captions", targetCps: this.#craft.captionTargetCps, maxCps: this.#craft.captionMaxCps },
       confidence: 0.9,
     };
