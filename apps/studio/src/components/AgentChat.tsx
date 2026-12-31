@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { SUGGESTIONS } from '../data'
 import { useStudio } from '../store'
 import type { AgentOp, StudioMode } from '../types'
-import Dex from './Dex'
+import Dex, { DexLoop } from './Dex'
 
 /** Agent panel with the core 10xeditor loop: prompt → plan → diff → approve.
  *  Mock planner for now; the daemon will stream real plans from the chosen
@@ -90,8 +90,7 @@ export default function AgentChat() {
   const [draft, setDraft] = useState('')
   const [thinking, setThinking] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const providerLabel = providers.find((p) => p.id === provider)?.label
-    ?? providers.find((p) => p.kind === provider)?.label ?? provider
+  const providerLabel = providers.find((p) => p.id === provider)?.label ?? provider
 
   useEffect(() => { scrollRef.current?.scrollTo({ top: 1e9, behavior: 'smooth' }) }, [messages, thinking])
 
@@ -133,7 +132,7 @@ export default function AgentChat() {
   return (
     <section className="chat-card" aria-label="Agent">
       <div className="panel-head">
-        <Dex pose="wave" size={28} /><strong>Dex · Agent</strong>
+        <Dex pose="wave" size={30} interactive /><strong>Dex · Agent</strong>
         <span className="badge">{providerLabel}</span>
         <span className="badge ghost">plan → diff → approve</span>
       </div>
@@ -141,7 +140,7 @@ export default function AgentChat() {
       <div className="chat-scroll" ref={scrollRef} role="log" aria-live="polite" aria-label="Agent conversation">
         {messages.length === 0 && (
           <div className="chat-empty">
-            <Dex pose="wave" size={84} state="empty" label="Dex waving hello" />
+            <DexLoop size={132} />
             <span><strong>Hi, I'm Dex!</strong><br />Tell me the edit you want — I'll draft a plan and diff for your approval. Nothing leaves this machine.</span>
           </div>
         )}
@@ -149,7 +148,7 @@ export default function AgentChat() {
           <article key={m.id} className={`msg ${m.role}`}>
             {m.role !== 'system' && (
               <header className="msg-head">
-                {m.role === 'agent' && <Dex pose="icon" size={20} animated={false} />}
+                {m.role === 'agent' && <Dex pose="icon" size={20} />}
                 {m.role === 'user' ? 'You' : 'Dex · 10x agent'}
               </header>
             )}
@@ -183,7 +182,7 @@ export default function AgentChat() {
           value={draft} onChange={(e) => setDraft(e.target.value)}
           placeholder={`Ask the agent to edit this ${mode}…`} aria-label="Prompt the agent"
         />
-        <button type="submit" disabled={!draft.trim() || thinking}>Send ↑</button>
+        <button type="submit" disabled={!draft.trim() || thinking}>Send</button>
       </form>
       <p className="chat-note">Demo planner for now — {providerLabel} is selected but not called yet. Nothing is uploaded; no key required.</p>
     </section>

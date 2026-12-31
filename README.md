@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/dex-hero.svg" alt="10xeditor banner: Dex, a lime-and-violet aperture and play-button mascot wearing headphones and a film-strip scarf, waves beside the 10xeditor wordmark and the tagline 'Your agent does the edit. You approve every diff.'" width="100%" />
+  <img src="assets/dex-animated.svg" alt="Animated Dex, a lime-and-violet aperture and play-button mascot wearing headphones and a film-strip scarf, bobbing, blinking and waving on a transparent background" width="300" />
 </p>
 
 <h1 align="center">10xeditor — the open-source, local-first AI media studio</h1>
@@ -44,7 +44,14 @@ No account, no watermark, no in-app credit requirement, no API key required.
 <!-- DEMO: replace with a 20–30s GIF (raw → prompt → diff → export, captions
      burned in, readable muted). Every claim in the GIF must reproduce from
      the quickstart below. Do not ship launch copy before this exists. -->
-> 🎬 **Demo GIF coming with the hero MVP** — raw talking head → prompt → diff →
+> **Dex in motion:** [assets/dex-loop.mp4](assets/dex-loop.mp4) /
+> [assets/dex-loop.webm](assets/dex-loop.webm) (8s loop, muted, poster:
+> `assets/dex-loop-poster.webp`). GitHub only plays video inline when it is
+> drag-dropped into an issue/PR/comment or uploaded via the web editor —
+> a repo-relative link opens the file page instead, so drag `dex-loop.mp4`
+> into the launch PR description for an inline player.
+>
+> **Demo GIF coming with the hero MVP** — raw talking head → prompt → diff →
 > vertical export in ~30s. Until then, the honest, test-verified list of what
 > works today is [below](#honest-status-shipped-vs-planned).
 
@@ -89,7 +96,7 @@ diff. Brand guidelines, palette and provenance: [docs/brand.md](docs/brand.md).
 
 | Wave | Director (Video) | Colour | Photo | Music | Celebrate |
 |:---:|:---:|:---:|:---:|:---:|:---:|
-| <img src="assets/dex-wave.webp" alt="Dex waving hello" width="130" /> | <img src="assets/dex-director.webp" alt="Dex holding a clapperboard, directing the edit" width="130" /> | <img src="assets/dex-colour.webp" alt="Dex holding colour wheels" width="130" /> | <img src="assets/dex-photo.webp" alt="Dex taking a photo" width="130" /> | <img src="assets/dex-music.webp" alt="Dex DJing with headphones" width="130" /> | <img src="assets/dex-celebrate.webp" alt="Dex celebrating an export" width="130" /> |
+| <img src="assets/dex-animated-wave.svg" alt="Dex waving hello" width="130" /> | <img src="assets/dex-animated-director.svg" alt="Dex holding a clapperboard, directing the edit" width="130" /> | <img src="assets/dex-animated-colour.svg" alt="Dex holding colour wheels" width="130" /> | <img src="assets/dex-animated-photo.svg" alt="Dex taking a photo" width="130" /> | <img src="assets/dex-animated-music.svg" alt="Dex DJing with headphones" width="130" /> | <img src="assets/dex-animated-celebrate.svg" alt="Dex celebrating an export" width="130" /> |
 | Onboarding, empty states | Video studio, planning | Colour studio, grades | Photo studio, cull/batch | Music studio, remix | Export success, milestones |
 
 <p align="center">
@@ -97,8 +104,15 @@ diff. Brand guidelines, palette and provenance: [docs/brand.md](docs/brand.md).
   <img src="assets/dex-character-sheet.webp" alt="Dex character sheet: waving, directing with a clapperboard, holding colour wheels, taking a photo, DJing, and celebrating" width="420" />
 </p>
 
-The six poses above are the shipped raster artwork (`assets/dex-*.webp`,
-512×512 crops of the character sheet, mirrored in the studio). If a WebP
+The six poses above are **animated transparent cutouts**
+(`assets/dex-animated-<pose>.svg`, embedding the alpha WebP poses
+`assets/dex-<pose>.webp` + `.png` — tight-cropped, de-fringed, no backdrop,
+mirrored in the studio at `apps/studio/public/dex/`). Dex moves everywhere:
+idle bob/breathe, a signature move per pose, hover tips and click confetti
+in the studio, all paused off-screen and stilled by `prefers-reduced-motion`.
+The full-bleed character sheet and filled app icon stay as originals
+(`assets/dex-character-sheet.webp`, `assets/dex-icon.webp`; transparent icon:
+`assets/dex-icon-transparent.webp`). If a WebP
 ever fails to load, the studio falls back to a hand-drawn inline SVG Dex —
 same character, bob/blink/spin included — so Dex is never a broken image.
 The banner, social card and animated Dex on this page
@@ -115,7 +129,7 @@ One project format, one op-log, four crafts — with a human-craft QC layer
 targets) so AI edits look done by a person, not by a template. Details:
 [docs/human-craft.md](docs/human-craft.md).
 
-| 🎬 Video | 📸 Photo |
+| Video | Photo |
 |---|---|
 | Talking-head/podcast cleanup (silence, fillers, retakes) → word-level captions → 9:16 / 1:1 / 16:9 / 4:5 reframe → grade → music bed ducked under speech → export + shareable recipe. Agent output is clips, captions and keyframes on a multi-track timeline — plan → diff → approve → undo, never a baked MP4. | Pure pixel pipeline with 8 presets, cull + batch grade, PhotoIR flattening and ffmpeg file IO. Batch the boring 200 frames; hand-tune the hero shot. |
 
@@ -334,6 +348,6 @@ silently. Details: [docs/licensing.md](docs/licensing.md).
 ---
 
 <p align="center">
-  <img src="assets/dex-celebrate.webp" alt="Dex celebrating" width="72" /><br />
+  <img src="assets/dex-animated-celebrate.svg" alt="Dex celebrating" width="72" /><br />
   <sub>Built in the open. Your agent does the edit — you approve every diff.</sub>
 </p>

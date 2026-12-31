@@ -121,7 +121,7 @@ export default function RenderPanel() {
         <select value={format} aria-label="Export format" onChange={(e) => setFormat(e.target.value)}>
           {['MP4 · H.264 · 1080p', 'MP4 · H.265 · 4K', 'MOV · ProRes 422', 'WebM · VP9 · 1080p', 'GIF · 720p'].map((f) => <option key={f}>{f}</option>)}
         </select>
-        <button className="approve" onClick={startRender}>Render {s.aspect} ⤒</button>
+        <button className="approve" onClick={startRender}>Render {s.aspect}</button>
       </div>
       {s.renderJobs.length === 0 && (
         <p className="muted">No renders yet. Export tries the local daemon first (POST /render on 127.0.0.1:4317) and falls back to a labelled demo simulation — your media never leaves this machine either way.</p>
@@ -139,6 +139,11 @@ export default function RenderPanel() {
             </div>
             <div className="job-bar" role="progressbar" aria-valuenow={Math.round(job.progress)} aria-valuemin={0} aria-valuemax={100} aria-label={`Render progress ${job.label}`}>
               <span style={{ width: `${job.progress}%` }} />
+              {(job.status === 'rendering' || job.status === 'queued') && (
+                <span className="job-dex" style={{ left: `${job.progress}%` }} aria-hidden>
+                  <Dex pose="director" size={30} state="loading" />
+                </span>
+              )}
             </div>
             <small className="muted">{job.detail}</small>
           </li>

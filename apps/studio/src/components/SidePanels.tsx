@@ -46,7 +46,7 @@ export function Inspector() {
 }
 
 export function Packs() {
-  const { mode, appliedPacks, applyPack, setMode, set } = useStudio()
+  const { mode, appliedPacks, applyPack, setMode } = useStudio()
   const ordered = [...PACKS].sort((a, b) => Number(b.mode === mode) - Number(a.mode === mode))
 
   return (
@@ -63,20 +63,15 @@ export function Packs() {
           return (
             <article key={p.id} className={`pack ${p.mode === mode ? 'relevant' : ''}`}>
               <div className="pack-art" style={{ background: p.gradient }}>
-                <span>{p.category}</span><em>⬇ {p.downloads}</em>
-                <Dex pose={PACK_POSE[p.mode]} size={34} animated={applied} className="pack-dex" />
+                <span>{p.category}</span><em>{p.downloads} downloads</em>
+                <Dex pose={PACK_POSE[p.mode]} size={34}  className="pack-dex" />
               </div>
               <strong>{p.name}</strong>
               <p>{p.blurb}</p>
               <button
                 className={applied ? 'applied' : ''}
-                onClick={() => {
-                  // Grade packs open the Grade tab inside Photo/Video.
-                  if (p.category === 'Grade') set({ mode: p.mode, panelTab: 'grade' })
-                  else if (p.mode !== mode) setMode(p.mode)
-                  applyPack(p.id, p.name)
-                }}
-              >{applied ? '✓ Applied' : p.category === 'Grade' ? 'Open Grade →' : p.mode === mode ? 'Apply pack' : `Open in ${p.mode} →`}</button>
+                onClick={() => { if (p.mode !== mode) setMode(p.mode); applyPack(p.id, p.name) }}
+              >{applied ? '✓ Applied' : p.mode === mode ? 'Apply pack' : `Open in ${p.mode} →`}</button>
             </article>
           )
         })}
