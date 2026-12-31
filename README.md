@@ -8,7 +8,7 @@
 
 [Website and flows](https://10xeditor.buildwithmanish.com) · [Install](#install) · [What it does](#what-it-does) · [FAQ](#faq) · [Gaps and roadmap](docs/GAPS.md)
 
-![Platform](https://img.shields.io/badge/platform-macOS-lightgrey) ![MCP tools](https://img.shields.io/badge/MCP%20tools-178-d4ff3a) ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)
+![Platform](https://img.shields.io/badge/platform-macOS-lightgrey) ![MCP tools](https://img.shields.io/badge/MCP%20tools-178-d4ff3a) ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 </div>
 
@@ -63,7 +63,7 @@ llms.txt         machine-readable summary for AI assistants
 ```
 
 ## FAQ
-**Is it free?** Free for personal, hobby, educational and noncommercial use. Business, client work or anything that earns money needs a paid license: [open a commercial license request](https://github.com/manish-9245/10xeditor/issues/new?template=commercial-license.yml).
+**Is it free?** Yes — open source under Apache-2.0. Commercial use allowed, no watermark, no credits.
 
 **Do I need API keys?** No. YouTube search and Klipy use optional free keys: `10x key NAME=value`.
 
@@ -74,7 +74,7 @@ llms.txt         machine-readable summary for AI assistants
 **Can I use downloaded music and memes anywhere?** Built for personal projects. Copyrighted songs and memes can be muted or flagged if posted publicly.
 
 ## License
-[PolyForm Noncommercial 1.0.0](LICENSE) with a commercial-use notice. Third-party components (Kdenlive, FFmpeg, yt-dlp, EffectCraft and others) keep their own licenses.
+[Apache-2.0](LICENSE). Third-party components (Kdenlive, FFmpeg, yt-dlp, EffectCraft and others) keep their own licenses; see [docs/licensing.md](docs/licensing.md).
 
 ## Cite
 See [CITATION.cff](CITATION.cff). Machine-readable summary: [llms.txt](llms.txt).
