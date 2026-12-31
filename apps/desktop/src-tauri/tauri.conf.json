@@ -1,0 +1,62 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "10xeditor",
+  "version": "0.1.0",
+  "identifier": "com.buildwithmanish.10xeditor",
+  "build": {
+    "frontendDist": "../../studio/dist",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeDevCommand": "npm --prefix ../studio run dev",
+    "beforeBuildCommand": "npm --prefix ../studio run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "10xeditor",
+        "width": 1440,
+        "height": 920,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "fullscreen": false,
+        "transparent": true,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 18, "y": 20 },
+        "windowEffects": {
+          "effects": ["sidebar", "acrylic", "mica"],
+          "state": "followsWindowActiveState",
+          "radius": 16
+        }
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: http://127.0.0.1:4317; connect-src 'self' http://127.0.0.1:4317 ws://127.0.0.1:5173; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg", "nsis", "appimage", "deb"],
+    "category": "Video",
+    "shortDescription": "Local-first AI media studio",
+    "longDescription": "Edit video, grade colour, retouch photos, make and remix music — with your coding tool, an API key, or a local model. No key required. Your media never leaves this machine.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "resources": {
+      "../../daemon/src": "daemon",
+      "../../../packages": "packages"
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "signingIdentity": null,
+      "entitlements": "entitlements.plist"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser" }
+    },
+    "linux": { "appimage": { "bundleMediaFramework": false } }
+  },
+  "plugins": {}
+}

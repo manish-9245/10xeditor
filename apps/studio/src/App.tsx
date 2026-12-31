@@ -62,7 +62,7 @@ export default function App() {
   }, [set, togglePlay])
 
   return (
-    <div className="app">
+    <div className="app" data-mode={mode}>
       <div className="aurora" aria-hidden />
       <TopBar />
       <main className="layout">

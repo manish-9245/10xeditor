@@ -1,0 +1,20 @@
+{
+  "name": "@10xeditor/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "10xeditor desktop app (Tauri v2) — same studio frontend, native shell, local daemon sidecar.",
+  "type": "module",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "info": "tauri info",
+    "icon": "tauri icon ../studio/public/apple-touch-icon.png"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-dialog": "^2"
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "app": { "windows": [{ "label": "main", "windowEffects": { "effects": ["sidebar"], "state": "followsWindowActiveState", "radius": 16 } }] },
+  "bundle": { "targets": ["app", "dmg"] }
+}

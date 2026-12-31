@@ -40,7 +40,7 @@ export default function Timeline() {
       <div className="timeline-body">
         <div className="track-labels">
           <div className="ruler-label">0s</div>
-          {tracks.map((t) => <div key={t.id} className="track-label"><span aria-hidden>{t.icon}</span>{t.label}</div>)}
+          {tracks.map((t) => <div key={t.id} className="track-label" data-kind={t.clips[0]?.kind ?? 'video'}><span aria-hidden>{t.icon}</span>{t.label}</div>)}
         </div>
 
         <div className="lanes-scroll">
@@ -59,11 +59,11 @@ export default function Timeline() {
                     style={{
                       left: `${(clip.start / duration) * 100}%`,
                       width: `${(clip.duration / duration) * 100}%`,
-                      background: `linear-gradient(135deg, hsl(${clip.hue} 72% 42%), hsl(${clip.hue + 38} 78% 30%))`,
                     }}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={() => { set({ selectedClip: clip.id }); seek(clip.start + 0.01) }}
                     title={`${clip.label} · ${clip.duration}s`}
+                    aria-pressed={selectedClip === clip.id}
                   >
                     <span>{clip.label}</span>
                     {(clip.kind === 'audio' || clip.kind === 'midi') && (
