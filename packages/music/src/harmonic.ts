@@ -3,6 +3,7 @@
  * Key detection is an estimate — surface confidence and allow override.
  */
 import { NOTE_NAMES, parseKey } from "./theory.ts";
+import { requireBpm, requireFinite } from "./validate.ts";
 
 export interface CamelotCode { number: number; letter: "A" | "B"; code: string; openKey: string }
 
@@ -18,6 +19,7 @@ export function camelotCode(key: string): CamelotCode {
 }
 
 export function parseCamelot(code: string): { number: number; letter: "A" | "B" } {
+  if (typeof code !== "string") throw new Error(`Bad Camelot code: ${String(code)}`);
   const m = code.trim().toUpperCase().match(/^(1[0-2]|[1-9])([AB])$/);
   if (!m) throw new Error(`Bad Camelot code: ${code}`);
   return { number: Number(m[1]), letter: m[2] as "A" | "B" };
@@ -64,6 +66,8 @@ export interface BpmCompatibility {
   advice: string;
 }
 export function bpmCompatibility(sourceBpm: number, targetBpm: number): BpmCompatibility {
+  requireBpm("sourceBpm", sourceBpm);
+  requireBpm("targetBpm", targetBpm);
   // Check half/double-time first: 70<->140 needs no stretch at all.
   const candidates = [targetBpm, targetBpm * 2, targetBpm / 2];
   const best = candidates.reduce((a, b) => Math.abs(Math.log(b / sourceBpm)) < Math.abs(Math.log(a / sourceBpm)) ? b : a);
@@ -103,15 +107,18 @@ export function mashupScore(a: { key: string; bpm: number }, b: { key: string; b
 export function ffmpegStretchPlan(opts: {
   fromBpm?: number; toBpm?: number; semitones?: number; sampleRate?: number; rubberband?: boolean;
 }): { filter: string; notes: string[] } {
-  // Validate before any ratio loop: 0/Infinity ratios never converge
-  // (Infinity/2 = Infinity, 0/0.5 = 0) and would spin forever.
-  const positive = (name: string, v: number | undefined) => {
-    if (v !== undefined && (!Number.isFinite(v) || v <= 0)) throw new Error(`${name} must be finite and > 0, got ${String(v)}`);
-  };
-  positive("fromBpm", opts.fromBpm); positive("toBpm", opts.toBpm); positive("sampleRate", opts.sampleRate);
-  if (opts.semitones !== undefined && !Number.isFinite(opts.semitones)) throw new Error(`semitones must be finite, got ${String(opts.semitones)}`);
   const notes: string[] = [];
+  if (opts.semitones !== undefined) requireFinite("semitones", opts.semitones);
+  if (opts.fromBpm !== undefined) requireBpm("fromBpm", opts.fromBpm);
+  if (opts.toBpm !== undefined) requireBpm("toBpm", opts.toBpm);
+  if (opts.sampleRate !== undefined
+    && (!Number.isFinite(opts.sampleRate) || opts.sampleRate <= 0)) {
+    throw new Error(`sampleRate must be a positive finite number, got ${opts.sampleRate}`);
+  }
   if (opts.semitones) {
+    if (Math.abs(opts.semitones) > 48) {
+      throw new Error(`semitones must be within ±48, got ${opts.semitones}`);
+    }
     const f = Math.pow(2, opts.semitones / 12);
     if (opts.rubberband) return { filter: `rubberband=pitch=${f.toFixed(6)}:formant=preserved`, notes: ["Rubber Band is GPL-2.0+; check distribution licence."] };
     const sr = opts.sampleRate ?? 44100;
@@ -123,8 +130,10 @@ export function ffmpegStretchPlan(opts: {
   // atempo degrades beyond 2x per stage; chain stages for extreme ratios.
   const stages: string[] = [];
   let r = ratio;
-  while (r > 2) { stages.push("atempo=2.0"); r /= 2; }
-  while (r < 0.5) { stages.push("atempo=0.5"); r /= 0.5; }
+  // Bounded chain: ratio is finite/positive (bpm-validated above), and the
+  // stage cap guarantees termination even if that ever changes.
+  while (r > 2 && stages.length < 32) { stages.push("atempo=2.0"); r /= 2; }
+  while (r < 0.5 && stages.length < 32) { stages.push("atempo=0.5"); r /= 0.5; }
   stages.push(`atempo=${r.toFixed(6)}`);
   notes.push("atempo (WSOLA): fine for drums/speech, phasier on pads; rubberband preferred for full mixes.");
   return { filter: stages.join(","), notes };
@@ -143,6 +152,10 @@ export const MASTERING_PRESETS = {
 export function sidechainSettings(bpm: number, intent: "transparent" | "pump"): {
   attackMs: number; ratio: number; releaseMs: number; gainReductionDb: [number, number];
 } {
+  requireBpm("bpm", bpm);
+  if (intent !== "transparent" && intent !== "pump") {
+    throw new Error(`intent must be transparent|pump, got ${String(intent)}`);
+  }
   const beatMs = 60000 / bpm;
   return intent === "transparent"
     ? { attackMs: 1, ratio: 3, releaseMs: Math.round(beatMs * 0.3), gainReductionDb: [2, 4] }

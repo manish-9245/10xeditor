@@ -15,7 +15,7 @@
 import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { validateAndResolve, validatePublicHttpsUrl } from "./url-security.ts";
+import { validateAndResolve, validatePublicHttpsUrl, type LookupFn } from "./url-security.ts";
 import { assertRightsAssertion, IngestError, type Provenance, type RightsAssertion } from "./types.ts";
 
 export const YTDLP = process.env.TENX_YTDLP ?? "yt-dlp";
@@ -75,6 +75,8 @@ export interface YtDlpOptions {
   /** 0 = single item only (default). Hard cap 25. */
   playlistCap?: number;
   rights: RightsAssertion;
+  /** Injectable DNS lookup for tests; defaults to the system resolver. */
+  lookupFn?: LookupFn;
 }
 
 const AUDIO_FORMATS = new Set(["mp3", "m4a", "wav"]);
@@ -118,10 +120,11 @@ export interface YtDlpMetadata {
 }
 
 /** Metadata-only probe (`-J`); does not download media. */
-export async function ytDlpMetadata(url: string, bin: string = YTDLP): Promise<YtDlpMetadata> {
-  // DNS-checked validation, not just lexical: a public-looking hostname
-  // resolving to loopback/private must never reach the yt-dlp binary.
-  const parsed = await validateAndResolve(url);
+export async function ytDlpMetadata(url: string, bin: string = YTDLP, lookupFn?: LookupFn): Promise<YtDlpMetadata> {
+  // DNS-checked before yt-dlp is invoked: a public name resolving to a
+  // private/metadata address must never reach the extractor, which
+  // would happily fetch it (and follow its redirects) itself.
+  const parsed = await validateAndResolve(url, lookupFn);
   const { stdout } = await runArgv(bin, ["--no-warnings", "--no-playlist", "-J", "--", parsed.toString()], 60_000);
   let data: Record<string, unknown>;
   try { data = JSON.parse(stdout); } catch {
@@ -156,8 +159,8 @@ export interface YtDlpDownloadResult {
 export async function ytDlpDownload(
   url: string, destDir: string, opts: YtDlpOptions, bin: string = YTDLP,
 ): Promise<YtDlpDownloadResult> {
-  const parsed = await validateAndResolve(url);
   assertRightsAssertion(opts.rights);
+  const parsed = await validateAndResolve(url, opts.lookupFn);
   const status = await detectYtDlp(bin);
   if (!status.available) throw new IngestError("ytdlp_missing", YTDLP_INSTALL_HINT);
   const dest = resolve(destDir);

@@ -74,19 +74,32 @@ export function assertRightsAssertion(r: RightsAssertion | undefined): RightsAss
  * provenance shows a usable rights basis. Personal-reference and unknown
  * media can be studied and matched against, never exported.
  */
+const EXPORTABLE_BASES: ReadonlySet<string> = new Set(["own-content", "licensed", "creative-commons"]);
+const KNOWN_FETCHERS: ReadonlySet<string> = new Set(["direct-https", "yt-dlp", "local-file", "stock"]);
+
 export function assertExportable(p: Provenance | undefined): void {
-  if (!p) throw new IngestError("provenance_missing", "Asset has no provenance record; refusing export.");
-  // Strict identity, not truthiness: malformed runtime provenance (e.g.
-  // rightsConfirmed: "yes" from untrusted JSON) must never pass the gate.
-  if (p.rightsConfirmed !== true) throw new IngestError("rights_not_confirmed", "Rights were never confirmed for this asset; refusing export.");
-  if (!["own-content", "licensed", "creative-commons"].includes(p.rightsBasis)) {
+  if (!p || typeof p !== "object") throw new IngestError("provenance_missing", "Asset has no provenance record; refusing export.");
+  // Strict whitelist, not a denylist: provenance arrives as JSON, so an
+  // unrecognised basis ("whatever", a typo, a future value) must fail
+  // closed instead of sailing through because it is not on the block list.
+  if (p.rightsBasis === "personal-reference" || p.rightsBasis === "unknown") {
     throw new IngestError(
       "not_exportable",
       `Asset fetched as "${p.rightsBasis}" is for reference only and cannot be used in an export. Re-ingest with a licence/own-content/CC basis, or replace it with your own media.`,
     );
   }
-  if (p.rightsBasis === "licensed" && !p.licenceNote?.trim()) {
-    throw new IngestError("licence_note_required", "Licensed asset has no licence note; refusing export.");
+  if (!EXPORTABLE_BASES.has(p.rightsBasis)) {
+    throw new IngestError("not_exportable", `Unrecognised rights basis "${String(p.rightsBasis)}"; refusing export.`);
+  }
+  // Exactly true: a truthy string/number from JSON is not a confirmation.
+  if (p.rightsConfirmed !== true) throw new IngestError("rights_not_confirmed", "Rights were never confirmed for this asset; refusing export.");
+  if (typeof p.sourceUrl !== "string" || !p.sourceUrl.trim()
+    || typeof p.fetchedAt !== "string" || Number.isNaN(Date.parse(p.fetchedAt))
+    || !KNOWN_FETCHERS.has(p.fetcher)) {
+    throw new IngestError("provenance_missing", "Provenance record is incomplete (source, fetch time or fetcher); refusing export.");
+  }
+  if ((p.rightsBasis === "licensed" || p.rightsBasis === "creative-commons") && !p.licenceNote?.trim()) {
+    throw new IngestError("licence_note_required", `${p.rightsBasis} asset has no licence note; refusing export.`);
   }
 }
 

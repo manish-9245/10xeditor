@@ -110,17 +110,22 @@ export function isPrivateIp(ip: string): boolean {
     }
     if ((g0 & 0xfe00) === 0xfc00) return true;  // fc00::/7 unique-local
     if ((g0 & 0xffc0) === 0xfe80) return true;  // fe80::/10 link-local
+    if ((g0 & 0xffc0) === 0xfec0) return true;  // fec0::/10 site-local (deprecated)
     if ((g0 & 0xff00) === 0xff00) return true;  // ff00::/8 multicast
+    if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true; // 100::/64 discard-only
     if (g0 === 0x2001 && g1 === 0x0db8) return true; // documentation
+    // 2001::/23 IETF special-purpose block (Teredo 2001::/32, benchmarking
+    // 2001:2::/48, ORCHID 2001:10::/28 + 2001:20::/28, AMT, AS112, ...):
+    // none of it is ordinary public unicast a download should target.
+    if (g0 === 0x2001 && (g1 & 0xfe00) === 0) return true;
+    if (g0 === 0x2002) return true; // 2002::/16 6to4 (embeds an IPv4 host)
+    if (g0 === 0x5f00) return true; // 5f00::/16 SRv6 SIDs
     if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
       return true; // NAT64 well-known prefix 64:ff9b::/96
     }
     if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) {
-      return true; // NAT64 local-use prefix 64:ff9b:1::/48 (translator can reach private IPv4)
+      return true; // NAT64 local-use prefix 64:ff9b:1::/48
     }
-    if (g0 === 0x2001 && g1 === 0x0000) return true; // Teredo 2001::/32 (embeds IPv4)
-    if (g0 === 0x2002) return true; // 6to4 2002::/16 (embeds IPv4)
-    if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true; // discard prefix 100::/64
     return false;
   }
   return true; // not an IP at all -> treat as unsafe in IP contexts
@@ -152,12 +157,18 @@ export function validatePublicHttpsUrl(raw: unknown): URL {
   if (url.port && url.port !== "443") {
     throw new IngestError("invalid_url", `non-standard port ${url.port} is refused`);
   }
-  // Strip one trailing root dot ("localhost." / "example.com."): DNS treats
-  // it as the same host, so lexical block checks must too — otherwise
-  // lexical-only callers can be handed a local name in dotted form.
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  // A trailing dot is the same host to DNS ("localhost." == "localhost",
+  // "box.local." is still .local) but defeats naive suffix/equality
+  // checks, so judge the dot-stripped form.
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (!host) throw new IngestError("invalid_url", "URL has no host");
-  if (host === "localhost" || BLOCKED_HOST_SUFFIXES.some((s) => host.endsWith(s))) {
+  if (host.includes("%")) {
+    // IPv6 zone ids (fe80::1%25eth0) name a local interface, never a
+    // public download source.
+    throw new IngestError("private_host", `refusing host with zone id "${host}"`);
+  }
+  if (host === "localhost" || host.endsWith(".localhost")
+    || BLOCKED_HOST_SUFFIXES.some((s) => host.endsWith(s))) {
     throw new IngestError("private_host", `refusing local/internal host "${host}"`);
   }
   if (isIP(host)) {
@@ -166,6 +177,8 @@ export function validatePublicHttpsUrl(raw: unknown): URL {
     }
   } else if (!host.includes(".")) {
     throw new IngestError("private_host", `refusing single-label host "${host}"`);
+  } else if (host.split(".").some((label) => label === "")) {
+    throw new IngestError("invalid_url", `host "${host}" has an empty label`);
   }
   return url;
 }
@@ -177,7 +190,7 @@ const defaultLookup: LookupFn = async (host) => lookup(host, { all: true, verbat
 /** Lexical validation + DNS: every resolved address must be public. */
 export async function validateAndResolve(raw: unknown, lookupFn: LookupFn = defaultLookup): Promise<URL> {
   const url = validatePublicHttpsUrl(raw);
-  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (isIP(host)) return url; // literal already checked
   let answers: { address: string }[];
   try { answers = await lookupFn(host); } catch {

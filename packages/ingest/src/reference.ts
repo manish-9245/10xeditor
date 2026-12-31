@@ -45,11 +45,11 @@ export function median(xs: number[]): number {
 
 /** Scene-cut timestamps via ffmpeg scene detection (threshold 0.4). */
 export async function detectCuts(path: string): Promise<number[]> {
-  // Local readable file only: never hand ffmpeg a URL or unvalidated path
-  // (ffmpeg would happily open remote inputs from exported helpers too).
-  const mediaPath = await assertReadableFile(path);
+  // Validate before ffmpeg sees it: an unvalidated "-i" argument can be a
+  // URL or lavfi/device spec, turning analysis into a network fetch.
+  const src = await assertReadableFile(path);
   const { stderr } = await run(FFMPEG, [
-    "-hide_banner", "-i", mediaPath,
+    "-hide_banner", "-i", src,
     "-filter:v", "select='gt(scene,0.4)',metadata=print",
     "-f", "null", "-",
   ], { timeoutMs: 10 * 60_000 }).catch((e: Error & { stderr?: string }) => ({ stdout: "", stderr: e.message }));
@@ -79,11 +79,10 @@ async function loudness(path: string): Promise<ReferenceProfile["loudness"]> {
 
 /** Mean colour / saturation / contrast from sampled frames (signalstats). */
 export async function colourStats(path: string): Promise<ReferenceProfile["colour"]> {
-  const mediaPath = await assertReadableFile(path);
   const fallback = { meanRgb: [128, 128, 128] as [number, number, number], saturation: 0.3, warmth: 0, contrast: 0.5 };
   try {
     const { stderr } = await run(FFMPEG, [
-      "-hide_banner", "-i", mediaPath, "-vf", "fps=1,signalstats,metadata=print",
+      "-hide_banner", "-i", path, "-vf", "fps=1,signalstats,metadata=print",
       "-f", "null", "-",
     ], { timeoutMs: 10 * 60_000 });
     const pick = (key: string): number[] =>
@@ -186,15 +185,15 @@ export async function analyseReference(
   if (!(await hasFfmpeg())) {
     throw new IngestError("ffmpeg_missing", "ffmpeg is required for reference analysis (install ffmpeg or set TENX_FFMPEG)");
   }
-  // Validate even when the caller supplies a probeResult: downstream helpers
-  // hand this path to ffmpeg, which must never receive a URL/unvalidated path.
-  const mediaPath = await assertReadableFile(path);
-  const p = opts.probeResult ?? (await probe(mediaPath));
+  // Validate even when a probe result is supplied: the path still reaches
+  // ffmpeg argv below, so it must be a readable local file, never a URL.
+  const src = await assertReadableFile(path);
+  const p = opts.probeResult ?? (await probe(src));
   const [cuts, loud, colour, tmp, caps] = await Promise.all([
-    p.hasVideo ? detectCuts(mediaPath) : Promise.resolve([] as number[]),
-    p.hasAudio ? loudness(mediaPath) : Promise.resolve({} as ReferenceProfile["loudness"]),
-    p.hasVideo ? colourStats(mediaPath) : Promise.resolve({ meanRgb: [128, 128, 128] as [number, number, number], saturation: 0.3, warmth: 0, contrast: 0.5 }),
-    p.hasAudio ? tempo(mediaPath) : Promise.resolve({ confidence: 0, energy: "medium" } as ReferenceProfile["tempo"]),
+    p.hasVideo ? detectCuts(src) : Promise.resolve([] as number[]),
+    p.hasAudio ? loudness(src) : Promise.resolve({} as ReferenceProfile["loudness"]),
+    p.hasVideo ? colourStats(src) : Promise.resolve({ meanRgb: [128, 128, 128] as [number, number, number], saturation: 0.3, warmth: 0, contrast: 0.5 }),
+    p.hasAudio ? tempo(src) : Promise.resolve({ confidence: 0, energy: "medium" } as ReferenceProfile["tempo"]),
     captionStyle(opts.subtitlesPath),
   ]);
   const boundaries = [0, ...cuts, p.durationMs];
@@ -249,7 +248,9 @@ export interface ReferenceMatchPlan {
  */
 export function profileToMatchPlan(
   profile: ReferenceProfile,
-  opts: { hasMusic?: boolean } = {},
+  opts: { /** Emit music.setTempo only when the project already has music;
+            * the op throws `no_music` otherwise and would fail the batch. */
+          hasMusic?: boolean } = {},
 ): ReferenceMatchPlan {
   const notes: string[] = [];
   const warnings = [...profile.warnings];
@@ -267,13 +268,11 @@ export function profileToMatchPlan(
   };
   const ops: Op[] = [{ type: "colour.upsertGrade", grade }];
   notes.push(`Grade toward reference colour at partial strength (saturation ${grade.cdl.saturation.toFixed(2)}, warmth ${grade.temperature}K); protect skin tones, check scopes.`);
-// Note only, never an op: music.setTempo throws no_music on projects
-  // without a music track, which would abort the whole atomic batch.
-  if (profile.tempo.bpm && profile.tempo.confidence >= 0.15) {
-    const bpm = `~${profile.tempo.bpm} BPM, ${profile.tempo.energy} energy`;
-    notes.push(opts.hasMusic
-      ? `Music track present (${bpm}); match tempo and duck narration/ambience under it rather than generating a new bed.`
-      : `Generate/licence music at ${bpm}, ducked under speech.`)
+  const bpm = profile.tempo.bpm;
+  if (bpm !== undefined && Number.isFinite(bpm) && bpm >= 30 && bpm <= 300
+    && profile.tempo.confidence >= 0.15) {
+    if (opts.hasMusic) ops.push({ type: "music.setTempo", bpm: Math.round(bpm) });
+    notes.push(`Generate/licence music at ~${Math.round(bpm)} BPM, ${profile.tempo.energy} energy, ducked under speech.${opts.hasMusic ? "" : " (No music in the project yet, so no tempo op was emitted; set it when music is added.)"}`);
   }
   const cpm = Math.min(profile.cuts.cutsPerMinute, 30); // restraint cap
   notes.push(`Pacing target ~${cpm} cuts/min (median shot ${(profile.cuts.medianShotMs / 1000).toFixed(1)}s), hook inside ${(profile.structure.hookMs / 1000).toFixed(1)}s; keep residual pauses (never zero silence), vary shot lengths.`);

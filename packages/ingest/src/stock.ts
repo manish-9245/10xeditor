@@ -4,7 +4,7 @@
  * every result MUST carry licence + provenance before it can be ingested.
  * The builtin stub returns no results rather than inventing media.
  */
-import { assertRightsAssertion, IngestError, type Provenance, type RightsAssertion } from "./types.ts";
+import { IngestError, type Provenance } from "./types.ts";
 import { validatePublicHttpsUrl } from "./url-security.ts";
 
 export interface StockResult {
@@ -30,28 +30,41 @@ export const builtinStockProvider: StockProvider = {
   async search() { return []; },
 };
 
-const EXPORTABLE_LICENCES = [/^cc0/i, /^cc by(?!-nc|-nd)/i, /public domain/i, /pexels/i, /pixabay/i, /unsplash/i];
+// Licence families that permit use in an export. CC BY-NC / BY-ND (and
+// combinations) are deliberately absent: non-commercial / no-derivatives
+// terms do not clear a general export. Proprietary stock licences
+// (Pexels/Pixabay/Unsplash-style) are a licence, not Creative Commons,
+// and are recorded as such.
+const CC_LICENCE = /^(cc0\b|cc by(-sa)?(?=$|[\s(])|public domain\b)/i;
+const STOCK_LICENCE = /\b(pexels|pixabay|unsplash)\b/i;
 
 /**
- * Validate a stock result and build its provenance record. A provider's
- * licence metadata alone is NOT a user rights assertion: without an
- * explicit `rights` assertion the record is marked unconfirmed (usable
- * for reference, refused by the export gate) even for CC0 results.
+ * Validate a stock result and build its provenance record. The licence
+ * string alone never confirms rights: `rightsConfirmed` stays false
+ * until the user confirms (pass `{ rightsConfirmed: true }` from the
+ * confirmation UI), so the export gate holds until then.
  */
-export function provenanceFromStock(result: StockResult, rights?: RightsAssertion): Provenance {
-  validatePublicHttpsUrl(result.downloadUrl);
+export function provenanceFromStock(
+  result: StockResult,
+  opts: { rightsConfirmed?: boolean } = {},
+): Provenance {
+  const parsed = validatePublicHttpsUrl(result.downloadUrl);
   if (!result.licence?.trim()) {
     throw new IngestError("licence_note_required", "Stock result has no licence; refusing ingest.");
   }
-  const usable = EXPORTABLE_LICENCES.some((re) => re.test(result.licence));
-  const asserted = rights ? assertRightsAssertion(rights) : undefined;
+  const licence = result.licence.trim();
+  const rightsBasis = CC_LICENCE.test(licence)
+    ? "creative-commons" as const
+    : STOCK_LICENCE.test(licence)
+      ? "licensed" as const
+      : "unknown" as const;
   return {
-    sourceUrl: result.downloadUrl,
+    sourceUrl: parsed.toString(),
     fetchedAt: new Date().toISOString(),
     fetcher: "stock",
-    rightsBasis: asserted ? asserted.rightsBasis : usable ? "creative-commons" : "unknown",
-    licenceNote: asserted?.licenceNote ?? (result.attribution ? `${result.licence} — ${result.attribution}` : result.licence),
-    rightsConfirmed: asserted !== undefined,
+    rightsBasis,
+    licenceNote: result.attribution ? `${licence} — ${result.attribution}` : licence,
+    rightsConfirmed: opts.rightsConfirmed === true && rightsBasis !== "unknown",
     title: result.title,
     uploader: result.provider,
   };

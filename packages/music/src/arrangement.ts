@@ -5,6 +5,7 @@
 import type { MusicIR } from "../../core-ir/src/types.ts";
 import type { Genre } from "./theory.ts";
 import { fractionToVelocityLike, velocityToFraction } from "./velocity.ts";
+import { requireBars, requireBpm, requireFinite } from "./validate.ts";
 
 export type EnergyCurve = "flat" | "rise" | "fall" | "riseExp" | "dropImpact" | "staircase";
 export interface Section {
@@ -79,53 +80,32 @@ export function formForGenre(genre: Genre): ArrangementForm {
 
 /** Build sections; optionally scale proportionally to a target bar count (multiples of 2). */
 export function buildArrangement(form: ArrangementForm, targetBars?: number): Section[] {
-  const raw = FORMS[form];
-  if (targetBars !== undefined && (!Number.isFinite(targetBars) || targetBars < 1)) {
-    throw new Error(`targetBars must be a finite number >= 1, got ${String(targetBars)}`);
+  if (!Object.hasOwn(FORMS, form)) {
+    throw new Error(`unknown arrangement form "${String(form)}" (expected ${Object.keys(FORMS).join("|")})`);
   }
+  if (targetBars !== undefined) {
+    requireBars("targetBars", targetBars);
+    if (targetBars < 2) throw new Error(`targetBars must be at least 2, got ${targetBars}`);
+  }
+  const raw = FORMS[form];
   const total = raw.reduce((s, r) => s + r[1], 0);
-  let formRaw: Raw[] = raw;
   let barsList = raw.map((r) => r[1]);
   if (targetBars && targetBars !== total) {
-    const target = Math.round(targetBars);
-    // A target shorter than the section count cannot give every section
-    // even 1 bar: drop the least essential sections (repeats, outro,
-    // pre-chorus, bridge) so the returned arrangement honours the target
-    // instead of silently returning a far longer one.
-    if (target < formRaw.length) {
-      const keepRank = (name: string): number =>
-        name === "intro" ? 0 : name === "verse" ? 1 : name === "chorus" ? 2 : name === "final-chorus" ? 3 : 10;
-      const kept = formRaw
-        .map((r, i) => ({ r, i, rank: keepRank(r[0]) }))
-        .sort((a, b) => a.rank - b.rank || a.i - b.i)
-        .slice(0, target)
-        .sort((a, b) => a.i - b.i)
-        .map((x) => x.r);
-      formRaw = kept;
-    }
-    const formTotal = formRaw.reduce((s, r) => s + r[1], 0);
-    // Sections are 2-bar blocks normally; collapse to 1-bar sections when
-    // the target is shorter than 2 bars per remaining section.
-    const minBar = target >= formRaw.length * 2 ? 2 : 1;
-    barsList = minBar === 2
-      ? formRaw.map((r) => Math.max(2, Math.round((r[1] / formTotal) * target / 2) * 2))
-      : formRaw.map((r) => Math.max(1, Math.round((r[1] / formTotal) * target)));
-    // Fix rounding drift (2-bar steps normally, 1-bar when collapsed),
-    // largest sections first, never below the minimum.
-    let drift = target - barsList.reduce((a, b) => a + b, 0);
+    barsList = raw.map((r) => Math.max(2, Math.round((r[1] / total) * targetBars / 2) * 2));
+    // Fix rounding drift in 2-bar steps on the largest sections first.
+    let drift = targetBars - barsList.reduce((a, b) => a + b, 0);
     const order = barsList.map((b, i) => i).sort((a, b) => barsList[b] - barsList[a]);
-    const unit = minBar === 2 ? 2 : 1;
     let guard = 0;
-    while (drift !== 0 && guard++ < 1000) {
+    while (drift !== 0 && guard++ < 200) {
       for (const i of order) {
         if (drift === 0) break;
-        const step = drift > 0 ? Math.min(unit, drift) : Math.max(-unit, drift);
-        if (barsList[i] + step >= minBar) { barsList[i] += step; drift -= step; }
+        const step = drift > 0 ? Math.min(2, drift) : Math.max(-2, drift);
+        if (barsList[i] + step >= 2) { barsList[i] += step; drift -= step; }
       }
     }
   }
   let start = 0;
-  return formRaw.map((r, i) => {
+  return raw.map((r, i) => {
     const s: Section = { name: r[0], bars: barsList[i], startBar: start, energy: [r[2], r[3]], curve: r[4], layers: r[5] };
     start += barsList[i];
     return s;
@@ -133,6 +113,10 @@ export function buildArrangement(form: ArrangementForm, targetBars?: number): Se
 }
 
 export function energyAtBar(sections: Section[], bar: number): number {
+  if (!Array.isArray(sections) || sections.length === 0) {
+    throw new Error("sections must be a non-empty array");
+  }
+  requireFinite("bar", bar);
   const s = sections.find((x) => bar >= x.startBar && bar < x.startBar + x.bars) ?? sections[sections.length - 1];
   const t = Math.min(1, Math.max(0, (bar - s.startBar) / Math.max(1, s.bars - 1)));
   const [a, b] = s.energy;
@@ -146,13 +130,12 @@ export function energyAtBar(sections: Section[], bar: number): number {
 
 /** Arrangement fitted to a video duration at a given bpm (whole bars). */
 export function arrangementForDuration(form: ArrangementForm, durationMs: number, bpm: number): { sections: Section[]; bars: number } {
-  if (!Number.isFinite(durationMs) || durationMs <= 0) throw new Error(`durationMs must be finite and > 0, got ${String(durationMs)}`);
-  if (!Number.isFinite(bpm) || bpm <= 0) throw new Error(`bpm must be finite and > 0, got ${String(bpm)}`);
+  requireFinite("durationMs", durationMs);
+  if (durationMs <= 0) throw new Error(`durationMs must be positive, got ${durationMs}`);
+  requireBpm("bpm", bpm);
   const bars = Math.max(4, Math.round(durationMs / (240000 / bpm) / 2) * 2);
-  const sections = buildArrangement(form, bars);
-  // Report the arrangement's ACTUAL bar count (short targets collapse
-  // sections to 1 bar; the requested figure can differ after rounding).
-  return { sections, bars: sections.reduce((a, s) => a + s.bars, 0) };
+  requireBars("bars", bars); // absurd durations fail fast, not as a huge arrangement
+  return { sections: buildArrangement(form, bars), bars };
 }
 
 /**

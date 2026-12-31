@@ -8,6 +8,7 @@ import { voiceLeadProgression } from "./voicing.ts";
 import { humaniseNotes } from "./groove.ts";
 import { fractionToMidiVelocity } from "./velocity.ts";
 import { applyArrangement, buildArrangement, formForGenre, type ArrangementForm } from "./arrangement.ts";
+import { requireBpm, requireFinite } from "./validate.ts";
 
 export interface GenerateOptions {
   genre?: Genre; mood?: Mood; seed?: number | string;
@@ -155,13 +156,19 @@ function melodyTrack(key: KeyInfo, genre: Genre, degrees: number[], bars: number
 /** Generate a complete, deterministic score. Same seed+options => identical MusicIR. */
 export function generateMusic(opts: GenerateOptions = {}): MusicIR {
   const genre = opts.genre ?? "lofi";
+  if (!Object.hasOwn(GENRE_DEFAULTS, genre)) {
+    throw new Error(`unknown genre "${String(genre)}" (expected ${Object.keys(GENRE_DEFAULTS).join("|")})`);
+  }
   const defaults = GENRE_DEFAULTS[genre];
   const key = parseKey(opts.key ?? defaults.key);
   if (opts.bars !== undefined && !Number.isFinite(opts.bars)) {
     throw new Error(`bars must be a finite number, got ${opts.bars}`);
   }
+  if (opts.bpm !== undefined) requireBpm("bpm", opts.bpm);
+  if (opts.swing !== undefined) requireFinite("swing", opts.swing);
   const bars = Math.max(1, Math.round(opts.bars ?? 8));
-  const swing = opts.swing ?? defaults.swing;
+  if (bars > 1024) throw new Error(`bars must be at most 1024, got ${bars}`);
+  const swing = Math.max(0, Math.min(0.4, opts.swing ?? defaults.swing));
   const prog = progressionFor(genre, opts.mood);
   const rng = seededRng(opts.seed ?? 1);
   const inst = defaults.instruments;
