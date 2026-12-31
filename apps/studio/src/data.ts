@@ -70,3 +70,32 @@ export const SUGGESTIONS: Record<StudioMode, string[]> = {
   colour: ['Teal shadows, warm skin', 'Match this still to my reference', 'Add 35mm grain + halation'],
   music: ['Lo-fi loop in A minor, 92 BPM', 'Remix this into a trailer pulse', 'Chop the vocal on the beat'],
 }
+
+import type { TranscriptWord } from './types'
+/** Demo transcript: fillers + silences are first-class so they can be cut. */
+const w = (id: string, text: string, start: number, end: number, kind: TranscriptWord['kind'] = 'word'): TranscriptWord =>
+  ({ id, text, start, end, kind })
+export const TRANSCRIPT: TranscriptWord[] = [
+  w('w1', 'This', 0.2, 0.6), w('w2', 'edits', 0.6, 1.1), w('w3', 'itself', 1.1, 1.7), w('w4', 'um,', 1.7, 2.1, 'filler'),
+  w('w5', 'watch', 2.1, 2.7), w('s1', '[silence 1.3s]', 2.7, 4.0, 'silence'),
+  w('w6', 'Shot', 4.0, 4.4), w('w7', 'on', 4.4, 4.7), w('w8', 'my', 4.7, 5.0), w('w9', 'desk,', 5.0, 5.6),
+  w('w10', 'uh,', 5.6, 6.0, 'filler'), w('w11', 'cut', 6.0, 6.4), w('w12', 'by', 6.4, 6.7), w('w13', 'an', 6.7, 7.0),
+  w('w14', 'agent.', 7.0, 7.8), w('s2', '[silence 0.9s]', 7.8, 8.7, 'silence'),
+  w('w15', 'No', 8.7, 9.1), w('w16', 'API', 9.1, 9.7), w('w17', 'key', 9.7, 10.2), w('w18', 'required.', 10.2, 11.1),
+  w('w19', 'like,', 11.1, 11.5, 'filler'), w('w20', 'ever.', 11.5, 12.2), w('s3', '[silence 1.6s]', 12.2, 13.8, 'silence'),
+  w('w21', 'Your', 13.8, 14.2), w('w22', 'coding', 14.2, 14.9), w('w23', 'tool', 14.9, 15.4), w('w24', 'is', 15.4, 15.7),
+  w('w25', 'the', 15.7, 16.0), w('w26', 'brain,', 16.0, 16.7), w('w27', 'you', 16.7, 17.0), w('w28', 'know?', 17.0, 17.6, 'filler'),
+  w('w29', 'Or', 18.2, 18.5), w('w30', 'run', 18.5, 18.9), w('w31', 'a', 18.9, 19.1), w('w32', 'local', 19.1, 19.7),
+  w('w33', 'model,', 19.7, 20.4), w('w34', 'fully', 20.4, 21.0), w('w35', 'offline.', 21.0, 22.0),
+  w('s4', '[silence 1.1s]', 22.0, 23.1, 'silence'),
+  w('w36', '10xeditor.', 23.1, 24.2), w('w37', 'Open', 24.2, 24.8), w('w38', 'source.', 24.8, 25.6),
+  w('w39', 'Yours.', 25.6, 26.4),
+]
+export const LUTS = [
+  { id: 'none', name: 'None · Rec.709', blurb: 'Clean technical base' },
+  { id: 'teal-ember', name: 'Teal & Ember', blurb: 'Split-tone blockbuster' },
+  { id: 'kodak-sunday', name: 'Kodak Sunday', blurb: 'Warm film, lifted blacks' },
+  { id: 'noir', name: 'Noir Mono', blurb: 'Silver-gelatin B&W' },
+  { id: 'pastel-pop', name: 'Pastel Pop', blurb: 'Soft social colour' },
+  { id: 'golden', name: 'Golden Hour', blurb: 'Sunset glow + halation feel' },
+]

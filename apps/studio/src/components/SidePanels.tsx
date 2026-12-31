@@ -1,10 +1,10 @@
-import { PACKS, TRACKS } from '../data'
-import { useStudio, type Grade } from '../store'
+import { PACKS } from '../data'
+import { DEFAULT_GRADE, useStudio } from '../store'
 import Dex, { type DexPose } from './Dex'
 
 const PACK_POSE: Record<string, DexPose> = { video: 'director', photo: 'photo', colour: 'colour', music: 'music' }
 
-const SLIDERS: { key: keyof Grade; label: string; min: number; max: number }[] = [
+const SLIDERS: { key: 'exposure' | 'contrast' | 'saturation' | 'temperature' | 'vignette'; label: string; min: number; max: number }[] = [
   { key: 'exposure', label: 'Exposure', min: -60, max: 60 },
   { key: 'contrast', label: 'Contrast', min: -60, max: 60 },
   { key: 'saturation', label: 'Saturation', min: -80, max: 80 },
@@ -13,8 +13,8 @@ const SLIDERS: { key: keyof Grade; label: string; min: number; max: number }[] =
 ]
 
 export function Inspector() {
-  const { mode, grade, setGrade, selectedClip, showToast } = useStudio()
-  const clip = TRACKS[mode].flatMap((t) => t.clips).find((c) => c.id === selectedClip)
+  const { mode, grade, setGrade, selectedClip, showToast, tracks } = useStudio()
+  const clip = tracks[mode].flatMap((t) => t.clips).find((c) => c.id === selectedClip)
 
   return (
     <section className="side-card" aria-label="Inspector">
@@ -32,15 +32,15 @@ export function Inspector() {
         </label>
       ))}
       <div className="inspector-actions">
-        <button onClick={() => setGrade({ exposure: 8, contrast: 14, saturation: 22, temperature: 10, vignette: 28 })}>Reset grade</button>
+        <button onClick={() => setGrade(DEFAULT_GRADE)}>Reset grade</button>
         <button onClick={() => showToast('Saved as a reusable Grade pack (demo)')}>Save as pack</button>
       </div>
       <div className="scopes" aria-hidden>
         {Array.from({ length: 36 }, (_, i) => (
-          <i key={i} style={{ height: `${18 + Math.abs(Math.sin(i / 3.1)) * 74}%`, background: `hsl(${190 + i * 3} 80% 60%)` }} />
+          <i key={i} style={{ height: `${14 + Math.abs(Math.sin(i / 3.1 + grade.saturation / 30)) * (44 + Math.max(0, grade.saturation))}%`, background: `hsl(${190 + i * 3} 80% 60%)` }} />
         ))}
       </div>
-      <small className="muted">Scopes are illustrative in demo mode.</small>
+      <small className="muted">Full scopes live in the Colour studio; this strip follows saturation.</small>
     </section>
   )
 }

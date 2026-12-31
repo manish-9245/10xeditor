@@ -1,11 +1,11 @@
 import { useRef } from 'react'
-import { DURATION, TRACKS } from '../data'
+import { DURATION } from '../data'
 import { useStudio } from '../store'
 
 export default function Timeline() {
-  const { mode, playhead, seek, zoom, set, selectedClip, showToast } = useStudio()
+  const { mode, playhead, seek, zoom, set, selectedClip, showToast, tracks: allTracks } = useStudio()
   const laneRef = useRef<HTMLDivElement>(null)
-  const tracks = TRACKS[mode]
+  const tracks = allTracks[mode]
 
   const seekFromPointer = (clientX: number) => {
     const el = laneRef.current; if (!el) return

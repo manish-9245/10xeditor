@@ -58,7 +58,7 @@ export default function TopBar() {
         </div>
 
         <button className="ghost-btn" onClick={() => set({ paletteOpen: true })}>⌘K</button>
-        <button className="export-btn" onClick={() => showToast('Export queued locally (demo) — renders on your machine')}>Export ⤒</button>
+        <button className="export-btn" onClick={() => { setMode('video'); showToast('Render panel below the timeline — daemon first, demo fallback') }}>Export ⤒</button>
       </div>
     </header>
   )
