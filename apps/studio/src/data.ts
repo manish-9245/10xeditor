@@ -9,13 +9,16 @@ export const MODES: { id: StudioMode; label: string; icon: string; hint: string 
   { id: 'music', label: 'Music', icon: '♫', hint: 'Create & remix' },
 ]
 
-/** Mock detection results — replaced by daemon /providers when it is reachable. */
+/** Demo provider placeholders — replaced by daemon /providers when it is
+ *  reachable. The mock: ids are never sent to the daemon as a brain. */
 export const MOCK_PROVIDERS: ProviderInfo[] = [
   { id: 'mock:coding-tool', kind: 'coding-tool', label: 'Coding tool', detail: 'Claude Code / Codex / Cursor CLI on this machine', status: 'detected', statusLabel: 'Detected · demo data' },
   { id: 'mock:api-key', kind: 'api-key', label: 'API key', detail: 'OpenAI / Anthropic / Gemini — optional, bring your own', status: 'not-configured', statusLabel: 'Not set · optional' },
   { id: 'mock:local-model', kind: 'local-model', label: 'Local model', detail: 'Ollama / LM Studio — fully offline, private', status: 'ready', statusLabel: 'Ready · demo data' },
 ]
 
+/** Synthetic demo timeline: shown (labelled) only until real media is
+ *  imported, at which point the imported clip replaces it wholesale. */
 const c = (id: string, label: string, start: number, duration: number, hue: number, kind: Track['clips'][number]['kind']) =>
   ({ id, label, start, duration, hue, kind })
 

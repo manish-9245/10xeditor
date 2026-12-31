@@ -4,6 +4,9 @@ import type {
   ProviderInfo, RenderJob, StudioMode, Track, TranscriptWord,
 } from './types'
 import { CAPTIONS, DURATION, MOCK_PROVIDERS, TRACKS, TRANSCRIPT } from './data'
+import { registerClipAsset, registerImportedAsset, type DaemonProject, type ImportedAsset } from './api'
+
+export type { ImportedAsset }
 
 export type { Grade }
 export const DEFAULT_GRADE: Grade = {
@@ -69,6 +72,11 @@ interface StudioState {
   photo: PhotoGrade; photoPreset: string; photoSplit: number; batch: BatchItem[]; selectedPhoto: string
   notes: MusicNote[]; bpm: number; musicKey: string; genre: string; musicStep: number; musicPlaying: boolean
   renderJobs: RenderJob[]; qc: Record<string, boolean>
+  /** Real imported media (daemon asset store or local-only object URL).
+   *  Empty = synthetic demo scene, labelled as such in Preview. */
+  mediaAssets: ImportedAsset[]
+  activeAssetId: string | null
+  daemonProjectId: string | null
   set: (p: Partial<StudioState>) => void
   setMode: (m: StudioMode) => void; togglePlay: () => void
   seek: (t: number) => void; tick: (dt: number) => void
@@ -79,6 +87,13 @@ interface StudioState {
   showToast: (t: string) => void
   applyOps: (ops: AgentOp[]) => void
   removeTranscript: (kind: 'filler' | 'silence' | 'all') => number
+  importMediaAsset: (asset: ImportedAsset) => void
+  setMediaDuration: (assetId: string, durationSec: number) => void
+  setTranscriptFromWhisper: (
+    cues: { startMs: number; endMs: number; text: string }[],
+    words: { text: string; startMs: number; endMs: number }[],
+  ) => void
+  applyDaemonProject: (project: DaemonProject) => void
   toggleNote: (pitch: number, step: number) => void
   generateMusic: () => void
   upsertJob: (job: RenderJob) => void
@@ -174,6 +189,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   selectedPhoto: 'b1',
   notes: lofiNotes(), bpm: 92, musicKey: 'A minor', genre: 'Lo-fi', musicStep: -1, musicPlaying: false,
   renderJobs: [],
+  mediaAssets: [], activeAssetId: null, daemonProjectId: null,
   qc: { captions: true, safe: true, loudness: false, colour: false, spelling: false, thumbnail: false },
   set: (p) => set(p),
   setMode: (mode) => set({ mode, selectedClip: null }),
@@ -272,6 +288,116 @@ export const useStudio = create<StudioState>((set, get) => ({
       transcript: cut.transcript.map((w) => (ids.has(w.id) ? { ...w, removed: true } : w)),
     })
     return targets.length
+  },
+  importMediaAsset: (asset) => {
+    registerImportedAsset(asset)
+    const s = get()
+    const durationSec = asset.durationMs ? Math.max(0.1, asset.durationMs / 1000) : s.duration
+    const tracks = JSON.parse(JSON.stringify(s.tracks)) as Record<StudioMode, Track[]>
+    const clipId = `clip-${asset.id}`
+    registerClipAsset(clipId, asset.id, 0)
+    const patch: Partial<StudioState> = {
+      mediaAssets: [...s.mediaAssets.filter((a) => a.id !== asset.id), asset],
+      activeAssetId: asset.id,
+      playhead: 0, playing: false, selectedClip: clipId,
+    }
+    if (asset.kind === 'video') {
+      // Real picture replaces the synthetic demo timeline wholesale:
+      // demo titles/captions/music must not ride along on real footage.
+      const setClips = (trackId: string, clips: Track['clips']) => {
+        const track = tracks.video.find((tr) => tr.id === trackId)
+        if (track) track.clips = clips
+      }
+      setClips('v1', [{ id: clipId, label: asset.name, start: 0, duration: durationSec, hue: 222, kind: 'video' }])
+      setClips('v2', [])
+      setClips('cc', [])
+      setClips('a1', [])
+      patch.tracks = tracks
+      patch.duration = durationSec
+      patch.captions = []
+      patch.transcript = []
+    } else if (asset.kind === 'audio') {
+      const track = tracks.video.find((tr) => tr.id === 'a1')
+      if (track) track.clips = [{ id: clipId, label: asset.name, start: 0, duration: durationSec, hue: 330, kind: 'audio' }]
+      patch.tracks = tracks
+      patch.duration = durationSec
+    } else {
+      const track = tracks.photo.find((tr) => tr.id === 'img')
+      if (track) track.clips = [{ id: clipId, label: asset.name, start: 0, duration: DURATION, hue: 210, kind: 'photo' }]
+      patch.tracks = tracks
+    }
+    set(patch)
+  },
+  setMediaDuration: (assetId, durationSec) => {
+    // Browser metadata for local-only imports (daemon probe normally
+    // supplies durationMs at upload). Only ever refines the active clip.
+    if (!Number.isFinite(durationSec) || durationSec <= 0) return
+    const s = get()
+    const asset = s.mediaAssets.find((a) => a.id === assetId)
+    if (!asset || (asset.durationMs && Math.abs(asset.durationMs / 1000 - durationSec) < 0.05)) return
+    const updated = { ...asset, durationMs: Math.round(durationSec * 1000) }
+    registerImportedAsset(updated)
+    const tracks = JSON.parse(JSON.stringify(s.tracks)) as Record<StudioMode, Track[]>
+    for (const track of tracks.video) {
+      for (const clip of track.clips) {
+        if (clip.id === `clip-${assetId}`) clip.duration = durationSec
+      }
+    }
+    set({
+      mediaAssets: s.mediaAssets.map((a) => (a.id === assetId ? updated : a)),
+      tracks,
+      duration: s.activeAssetId === assetId && asset.kind !== 'image' ? durationSec : s.duration,
+    })
+  },
+  setTranscriptFromWhisper: (cues, words) => set({
+    captions: cues.map((c) => [c.startMs / 1000, c.endMs / 1000, c.text] as [number, number, string]),
+    transcript: words.map((w, i) => ({
+      id: `whisper-${i}`, text: w.text, start: w.startMs / 1000, end: w.endMs / 1000, kind: 'word' as const,
+    })),
+    captionsOn: true,
+  }),
+  applyDaemonProject: (project) => {
+    // Mirror an approved daemon plan back into the studio timeline.
+    const s = get()
+    const tracks = JSON.parse(JSON.stringify(s.tracks)) as Record<StudioMode, Track[]>
+    const trackMap: Record<string, string> = {
+      track_v1: 'v1', track_a1: 'a1', track_captions: 'cc',
+      v1: 'v1', a1: 'a1', cc: 'cc', v2: 'v2',
+    }
+    const kindMap: Record<string, Track['clips'][number]['kind']> = {
+      video: 'video', audio: 'audio', caption: 'caption', effect: 'title',
+    }
+    let endSec = 0
+    for (const daemonTrack of project.timeline.tracks) {
+      const studioId = trackMap[daemonTrack.id]
+      if (!studioId) continue
+      const track = tracks.video.find((tr) => tr.id === studioId)
+      if (!track) continue
+      track.clips = daemonTrack.clips.map((clip) => {
+        if (clip.assetId) registerClipAsset(clip.id, clip.assetId, (clip.inMs ?? 0) / 1000)
+        endSec = Math.max(endSec, (clip.startMs + clip.durationMs) / 1000)
+        return {
+          id: clip.id,
+          label: clip.caption?.text ?? clip.label ?? clip.id,
+          start: clip.startMs / 1000,
+          duration: Math.max(0.01, clip.durationMs / 1000),
+          hue: daemonTrack.kind === 'caption' ? 45 : daemonTrack.kind === 'audio' ? 330 : 222,
+          kind: kindMap[daemonTrack.kind] ?? 'video',
+        }
+      })
+    }
+    const captionTrack = project.timeline.tracks.find((tr) => tr.kind === 'caption')
+    set({
+      tracks,
+      daemonProjectId: project.id,
+      duration: endSec > 0 ? endSec : s.duration,
+      playhead: Math.min(s.playhead, endSec > 0 ? endSec : s.duration),
+      ...(captionTrack ? {
+        captions: captionTrack.clips
+          .filter((c) => c.caption?.text)
+          .map((c) => [c.startMs / 1000, (c.startMs + c.durationMs) / 1000, c.caption!.text] as [number, number, string]),
+      } : {}),
+    })
   },
   toggleNote: (pitch, step) => set((s) => ({
     notes: s.notes.some((n) => n.pitch === pitch && n.step === step)
