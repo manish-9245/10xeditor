@@ -2,7 +2,8 @@
 
 Colour grading for 10xeditor. Pure logic, zero dependencies, erasable
 TypeScript. Pixels are `[r, g, b]` floats, nominally 0..1; buffers are
-8-bit RGB/RGBA `Uint8ClampedArray` (alpha preserved).
+8-bit RGB/RGBA `Uint8ClampedArray` (alpha preserved; pass `channels`
+when a buffer length is divisible by both 3 and 4).
 
 ## Conventions (fixed here, ColourIR leaves them open)
 
@@ -32,7 +33,10 @@ TypeScript. Pixels are `[r, g, b]` floats, nominally 0..1; buffers are
 - **Grade match** (`src/match.ts`) — `imageStats(pixels | buffer)`,
   `matchGrade(source, reference)` → `ColourIR` whose CDL slope/offset move
   source mean/std onto the reference (Reinhard transfer as CDL; saturation
-  left at 1 so the stat guarantee holds), `statsError`, `statsAfterGrade`.
+  left at 1), subject to the slope clamp (`slopeRange`, default 0.25..4)
+  and to output clamping when the grade is applied normally — exact
+  mean/std is not guaranteed for out-of-range inputs. `statsError`,
+  `statsAfterGrade`.
 - **Scopes** (`src/scopes.ts`) — `histogram`, `waveform(buffer, w, h)`,
   `vectorscope` (BT.601 Cb/Cr grid), `scopeSum`. Plain `Uint32Array` counts;
   every channel sums to the pixel count.

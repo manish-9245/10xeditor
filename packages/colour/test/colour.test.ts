@@ -113,10 +113,14 @@ test(".cube round-trip, identity apply, trilinear midpoint, domain, errors", () 
   }
   assert.ok(rgbClose(applyCubeToPixel([1, 0.5, 0], swap), [0, 0.5, 1], 1e-6));
   assert.ok(rgbClose(applyCubeToPixel([0.5, 0.5, 0.5], swap), [0.5, 0.5, 0.5], 1e-6));
-  const domained = parseCube("LUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 2 2 2\n"
-    + Array(8).fill("0.25 0.5 0.75").join("\n"));
+  // Non-uniform (identity) lattice: with DOMAIN_MAX 2, input 1 is the
+  // lattice midpoint; ignoring the domain would return [1,1,1] instead.
+  const lattice: string[] = [];
+  for (const b of [0, 1]) for (const g of [0, 1]) for (const r of [0, 1]) lattice.push(`${r} ${g} ${b}`);
+  const domained = parseCube("LUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 2 2 2\n" + lattice.join("\n"));
   assert.deepEqual(domained.domainMax, [2, 2, 2]);
-  assert.ok(rgbClose(applyCubeToPixel([1, 1, 1], domained), [0.25, 0.5, 0.75]));
+  assert.ok(rgbClose(applyCubeToPixel([1, 1, 1], domained), [0.5, 0.5, 0.5], 1e-6));
+  assert.ok(rgbClose(applyCubeToPixel([2, 0, 1], domained), [1, 0, 0.5], 1e-6));
   assert.throws(() => parseCube("LUT_1D_SIZE 4\n0 0 0"), /1D/);
   assert.throws(() => parseCube("LUT_3D_SIZE 2\n0 0 0"), /expected 8/);
   const buffer = new Uint8ClampedArray([255, 0, 0, 200]);

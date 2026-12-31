@@ -3,8 +3,11 @@
  * expressed as ASC CDL): slope = targetStd/sourceStd per channel and
  * offset = targetMean - slope*sourceMean, so applying the grade to the
  * source moves its mean/std onto the reference's (before clamping).
- * Saturation is left at 1 by default precisely so that guarantee holds;
- * per-channel slope already carries most of the colour cast.
+ * Saturation is left at 1 by default; per-channel slope already carries
+ * most of the colour cast. The transfer is exact only before clamping:
+ * slope is bounded by `slopeRange` and normal application clamps
+ * out-of-range pixels, so exact reference mean/std is not guaranteed
+ * for all inputs.
  */
 import type { ColourIR, Rgb } from "../../core-ir/src/index.ts";
 import { applyGradeToPixel, type GradeNode } from "./grade.ts";
