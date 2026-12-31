@@ -25,7 +25,15 @@ export interface KeyInfo { tonic: number; tonicName: string; mode: Mode; name: s
 
 /** Parse "F major", "A minor", "C# dorian", "Bb", "Am" (bare letter = major). */
 export function parseKey(key = "C major"): KeyInfo {
-  const m = key.trim().match(/^([A-G](?:#|b)?)(m|min|minor|maj|major|dorian|mixolydian|lydian|phrygian|locrian)?(?:\s+(major|minor|dorian|mixolydian|lydian|phrygian|locrian|harmonic-minor|melodic-minor|major-pentatonic|minor-pentatonic))?$/i);
+  if (typeof key !== "string") throw new Error(`Unrecognised key: ${String(key)}`);
+  // Normalise spaced compound modes ("A minor pentatonic",
+  // "A harmonic minor") to the hyphenated spellings, and bare
+  // "pentatonic" to major-pentatonic, before matching.
+  const normalised = key.trim().replace(/\s+/g, " ")
+    .replace(/\b(major|minor) pentatonic\b/i, "$1-pentatonic")
+    .replace(/\b(harmonic|melodic) minor\b/i, "$1-minor")
+    .replace(/(?<![-\w])pentatonic\b/i, "major-pentatonic");
+  const m = normalised.match(/^([A-G](?:#|b)?)(m|min|minor|maj|major|dorian|mixolydian|lydian|phrygian|locrian)?(?:\s+(major|minor|dorian|mixolydian|lydian|phrygian|locrian|harmonic-minor|melodic-minor|major-pentatonic|minor-pentatonic))?$/i);
   if (!m) throw new Error(`Unrecognised key: ${key}`);
   const raw = m[1][0].toUpperCase() + (m[1][1] ?? "");
   const tonic = FLATS[raw] ?? NOTE_NAMES.indexOf(raw as typeof NOTE_NAMES[number]);
@@ -33,6 +41,7 @@ export function parseKey(key = "C major"): KeyInfo {
   let mode: Mode = "major";
   const word = (m[3] ?? m[2] ?? "").toLowerCase();
   if (word === "m" || word === "min" || word === "minor") mode = "minor";
+  else if (word === "maj") mode = "major";
   else if (word) mode = word as Mode;
   const tonicName = NOTE_NAMES[tonic];
   return { tonic, tonicName, mode, name: `${tonicName} ${mode}`, scale: SCALES[mode].map((s) => (tonic + s) % 12) };
@@ -49,6 +58,10 @@ export function isInKey(pitch: number, key: string | KeyInfo): boolean {
 
 /** Pitch for a (possibly out-of-range / negative) scale degree above a root pitch. */
 export function scaleDegreePitch(rootPitch: number, degree: number, mode: Mode): number {
+  if (!Number.isFinite(rootPitch)) throw new Error(`rootPitch must be finite, got ${rootPitch}`);
+  if (!Number.isInteger(degree)) throw new Error(`scale degree must be an integer, got ${degree}`);
+  // Own-property: SCALES["toString"] is an inherited function, not a scale.
+  if (!Object.hasOwn(SCALES, mode)) throw new Error(`unknown mode "${String(mode)}"`);
   const steps = SCALES[mode];
   const oct = Math.floor(degree / steps.length);
   return rootPitch + oct * 12 + steps[degree - oct * steps.length];
@@ -58,7 +71,7 @@ export interface ChordSpec { degree: number; /** scale-degree offsets from root,
 
 /** Diatonic chord on a scale degree. Seventh chords stay inside the key. */
 export function diatonicChord(key: KeyInfo, degree: number, seventh = true): ChordSpec {
-  if (!Number.isFinite(degree)) throw new Error(`chord degree must be finite, got ${degree}`);
+  if (!Number.isInteger(degree)) throw new Error(`chord degree must be an integer, got ${degree}`);
   const romans = ["minor","dorian","phrygian","locrian","harmonic-minor","melodic-minor","minor-pentatonic"].includes(key.mode)
     ? ["i", "ii°", "III", "iv", "v", "VI", "VII"] : ["I", "ii", "iii", "IV", "V", "vi", "vii°"];
   // Roman numerals follow the 7-note degree system; pentatonic keys wrap
@@ -74,7 +87,15 @@ export function scaleIndex(key: KeyInfo, degree: number): number {
 
 /** Chord pitches voiced around `centre`, root position, ascending. */
 export function chordPitches(key: KeyInfo, chord: ChordSpec, centre = 57): number[] {
-  if (!Number.isFinite(chord.degree)) throw new Error(`chord degree must be finite, got ${chord.degree}`);
+  if (!Number.isInteger(chord.degree)) throw new Error(`chord degree must be an integer, got ${chord.degree}`);
+  // A NaN centre (or an empty/invalid scale) makes the root search below
+  // loop forever: NaN never equals the target pitch class.
+  if (!Number.isFinite(centre)) throw new Error(`centre must be finite, got ${centre}`);
+  if (!Array.isArray(key.scale) || key.scale.length === 0
+    || key.scale.some((pc) => !Number.isInteger(pc) || pc < 0 || pc > 11)
+    || !Object.hasOwn(SCALES, key.mode)) {
+    throw new Error("key must carry a valid scale (pitch classes 0-11) and mode; use parseKey");
+  }
   // Use the key's own scale (5 notes for pentatonic modes): progression
   // degrees 5/6 wrap into the scale instead of indexing past it (which
   // hung the root search) or forcing major (which left the key).
@@ -151,6 +172,9 @@ export const PROGRESSIONS: Record<Genre, Partial<Record<Mood | "default", Progre
 };
 
 export function progressionFor(genre: Genre, mood?: Mood): Progression {
+  if (!Object.hasOwn(PROGRESSIONS, genre)) {
+    throw new Error(`unknown genre "${String(genre)}" (expected ${Object.keys(PROGRESSIONS).join("|")})`);
+  }
   const table = PROGRESSIONS[genre];
   return (mood && table[mood]) || table.default!;
 }

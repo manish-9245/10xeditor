@@ -5,6 +5,7 @@
 import { pick, scaleDegreePitch, seededRng, type Genre, type KeyInfo } from "./theory.ts";
 import type { MidiNote } from "../../core-ir/src/types.ts";
 import { fractionToMidiVelocity } from "./velocity.ts";
+import { requireBars, requireDegrees, requireFinite } from "./validate.ts";
 
 export interface MotifNote { degree: number; offsetBeats: number; durationBeats: number; accent?: number }
 export type Motif = MotifNote[];
@@ -16,12 +17,12 @@ const STEP_PROB: Record<string, number> = { folk: 0.75, lofi: 0.7, pop: 0.65, ho
 export function generateMotif(opts: {
   genre?: Genre; seed?: number | string; chordDegrees: number[]; contour?: Contour; density?: number;
 }): Motif {
-  if (!opts.chordDegrees?.length || opts.chordDegrees.some((d) => !Number.isFinite(d))) {
-    throw new Error("generateMotif needs a non-empty chordDegrees list of finite degrees");
-  }
   const genre = opts.genre ?? "pop";
+  requireDegrees("chordDegrees", opts.chordDegrees);
+  if (opts.density !== undefined) requireFinite("density", opts.density);
   const rng = seededRng(opts.seed ?? 1);
-  const density = opts.density ?? (genre === "trap" ? 0.5 : genre === "lofi" ? 0.55 : 0.7);
+  const density = Math.max(0, Math.min(1,
+    opts.density ?? (genre === "trap" ? 0.5 : genre === "lofi" ? 0.55 : 0.7)));
   const stepP = STEP_PROB[genre] ?? 0.65;
   const contour = opts.contour ?? "arch";
   const motif: Motif = [];
@@ -73,6 +74,8 @@ export const motifTransforms = {
  * fragmentation to a climax, return with cadential ending (degree 0 or 2).
  */
 export function developMotif(motif: Motif, bars: number, seed: number | string = 1): { motif: Motif; bar: number; technique: string }[] {
+  if (!Array.isArray(motif)) throw new Error("motif must be an array of motif notes");
+  requireBars("bars", bars);
   const rng = seededRng(seed);
   const plan: { technique: string; make: () => Motif }[] = [
     { technique: "statement", make: () => motifTransforms.repeat(motif) },
@@ -95,6 +98,11 @@ export function developMotif(motif: Motif, bars: number, seed: number | string =
 /** Render a developed motif to notes in a key. */
 export function motifToNotes(key: KeyInfo, developed: { motif: Motif; bar: number }[], baseVelocity = 0.72): MidiNote[] {
   const mode = key.mode;
+  // An out-of-range tonic would make the search below loop forever.
+  if (!Number.isInteger(key.tonic) || key.tonic < 0 || key.tonic > 11) {
+    throw new Error(`key.tonic must be a pitch class 0-11, got ${String(key.tonic)}`);
+  }
+  requireFinite("baseVelocity", baseVelocity);
   let tonic = 60; while (tonic % 12 !== key.tonic) tonic++;
   const notes: MidiNote[] = [];
   for (const { motif, bar } of developed) for (const n of motif) {

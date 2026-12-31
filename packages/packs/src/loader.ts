@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Issue } from "../../core-ir/src/index.ts";
@@ -30,6 +30,10 @@ export async function loadPacksFromDir(dir: string): Promise<PackLoadResult> {
     return { packs, errors: [{ file: dir, issues: [{ severity: "error", code: "pack_dir_missing", path: dir, message: "pack directory not found" }] }] };
   }
   for (const file of files) {
+    if ((await lstat(join(dir, file)).catch(() => null))?.isSymbolicLink()) {
+      errors.push({ file, issues: [{ severity: "error", code: "symlink_not_allowed", path: file, message: "pack manifest must not be a symlink" }] });
+      continue;
+    }
     let parsed: unknown;
     try {
       parsed = JSON.parse(await readFile(join(dir, file), "utf8"));

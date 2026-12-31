@@ -4,7 +4,16 @@
   "private": true,
   "description": "Shareable pack manifests: editing recipes, colour grades, caption styles, music genres.",
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "scripts": { "test": "node --test test/*.test.ts" },
-  "dependencies": { "@10xeditor/core-ir": "*" }
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@10xeditor/core-ir": "*"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
 }

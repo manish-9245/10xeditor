@@ -5,6 +5,14 @@ export type PackKind = (typeof PACK_KINDS)[number];
 /** Pack ids (and only ids) must be kebab-case. Shared by validator + SDK. */
 export const PACK_ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
+/** Shared pack layout constants (validator, SDK, CLI and loader agree). */
+export const PACK_MANIFEST_FILENAME = "pack.json";
+export const PACK_EVAL_FILENAME = "eval.json";
+export const PACK_README_FILENAME = "README.md";
+export const PACK_MAX_FILES = 500;
+export const PACK_MAX_BYTES = 100 * 1024 * 1024;
+export const PACK_SKIP_DIRS: ReadonlySet<string> = new Set([".git", "node_modules"]);
+
 export interface RecipeStep {
   id: string;
   title: string;

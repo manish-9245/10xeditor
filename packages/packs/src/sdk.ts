@@ -6,10 +6,14 @@
  */
 import { copyFile, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Issue } from "../../core-ir/src/index.ts";
-import { PACK_ID_PATTERN, PACK_KINDS, type Pack, type PackKind } from "./types.ts";
+import {
+  PACK_EVAL_FILENAME, PACK_ID_PATTERN, PACK_KINDS, PACK_MANIFEST_FILENAME,
+  PACK_MAX_BYTES, PACK_MAX_FILES, PACK_README_FILENAME, PACK_SKIP_DIRS,
+  type Pack, type PackKind,
+} from "./types.ts";
 
 export { PACK_KINDS };
 import { validatePack } from "./validate.ts";
@@ -25,9 +29,6 @@ export class PackSdkError extends Error {
   }
 }
 
-const MAX_FILES = 500;
-const MAX_BYTES = 100 * 1024 * 1024;
-const SKIP_DIRS = new Set([".git", "node_modules"]);
 
 export function defaultInstallDir(env: Record<string, string | undefined> = process.env): string {
   return env.TENX_PACKS_DIR ? resolve(env.TENX_PACKS_DIR) : join(homedir(), ".10xeditor", "packs");
@@ -39,6 +40,31 @@ export function resolveInside(base: string, ...parts: string[]): string {
   const target = resolve(root, ...parts);
   if (target !== root && !target.startsWith(root + sep)) {
     throw new PackSdkError("path_traversal", `refusing path outside ${root}: ${parts.join("/")}`);
+  }
+  return target;
+}
+
+/**
+ * Like resolveInside, but also refuses when any existing component of
+ * the target below `base` is a symlink. resolveInside alone is lexical:
+ * a planted `<installDir>/<kind>` symlink would redirect installs (and
+ * the force-reinstall `rm -rf`) outside the install directory. `base`
+ * itself may be a symlink (the user chose it); components below it may not.
+ */
+export async function resolveInsideNoSymlinks(base: string, ...parts: string[]): Promise<string> {
+  const root = resolve(base);
+  const target = resolveInside(root, ...parts);
+  const rel = relative(root, target);
+  if (rel) {
+    let current = root;
+    for (const part of rel.split(sep)) {
+      current = join(current, part);
+      const info = await lstat(current).catch(() => null);
+      if (!info) break; // deeper components cannot exist yet
+      if (info.isSymbolicLink()) {
+        throw new PackSdkError("symlink_not_allowed", `refusing symlinked path component: ${current}`);
+      }
+    }
   }
   return target;
 }
@@ -59,9 +85,9 @@ async function findManifest(source: string): Promise<{ manifestPath: string; roo
     if (!abs.endsWith(".json")) throw new PackSdkError("invalid_pack_path", `pack file must be a .json manifest: ${source}`);
     return { manifestPath: abs, rootDir: dirname(abs) };
   }
-  const packJson = join(abs, "pack.json");
+  const packJson = join(abs, PACK_MANIFEST_FILENAME);
   if (await stat(packJson).catch(() => null)) return { manifestPath: packJson, rootDir: abs };
-  const jsons = (await readdir(abs)).filter((f) => f.endsWith(".json") && f !== "eval.json").sort();
+  const jsons = (await readdir(abs)).filter((f) => f.endsWith(".json") && f !== PACK_EVAL_FILENAME).sort();
   if (jsons.length === 1) return { manifestPath: join(abs, jsons[0]), rootDir: abs };
   throw new PackSdkError(
     "manifest_not_found",
@@ -73,7 +99,7 @@ async function findManifest(source: string): Promise<{ manifestPath: string; roo
 
 async function walk(dir: string, out: { files: string[]; symlinks: string[]; bytes: number }): Promise<void> {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (SKIP_DIRS.has(entry.name)) continue;
+    if (PACK_SKIP_DIRS.has(entry.name)) continue;
     const path = join(dir, entry.name);
     if (entry.isSymbolicLink()) out.symlinks.push(path);
     else if (entry.isDirectory()) await walk(path, out);
@@ -98,6 +124,10 @@ export async function validatePackPath(source: string): Promise<PackValidation> 
     throw e;
   }
   const issues: Issue[] = [];
+  if ((await lstat(manifestPath).catch(() => null))?.isSymbolicLink()) {
+    issues.push({ severity: "error", code: "symlink_not_allowed", path: manifestPath, message: "pack manifest must not be a symlink" });
+    return { ok: false, issues, manifestPath, rootDir };
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(await readFile(manifestPath, "utf8"));
@@ -117,16 +147,16 @@ export async function validatePackPath(source: string): Promise<PackValidation> 
     for (const link of scan.symlinks) {
       issues.push({ severity: "error", code: "symlink_not_allowed", path: link, message: "packs must not contain symlinks" });
     }
-    if (scan.files.length > MAX_FILES) {
-      issues.push({ severity: "error", code: "pack_too_large", path: rootDir, message: `pack has ${scan.files.length} files (max ${MAX_FILES})` });
+    if (scan.files.length > PACK_MAX_FILES) {
+      issues.push({ severity: "error", code: "pack_too_large", path: rootDir, message: `pack has ${scan.files.length} files (max ${PACK_MAX_FILES})` });
     }
-    if (scan.bytes > MAX_BYTES) {
-      issues.push({ severity: "error", code: "pack_too_large", path: rootDir, message: `pack is ${scan.bytes} bytes (max ${MAX_BYTES})` });
+    if (scan.bytes > PACK_MAX_BYTES) {
+      issues.push({ severity: "error", code: "pack_too_large", path: rootDir, message: `pack is ${scan.bytes} bytes (max ${PACK_MAX_BYTES})` });
     }
-    if (!scan.files.some((f) => basename(f).toLowerCase() === "readme.md")) {
+    if (!scan.files.some((f) => basename(f).toLowerCase() === PACK_README_FILENAME.toLowerCase())) {
       issues.push({ severity: "warning", code: "missing_readme", path: rootDir, message: "pack should ship a README.md (usage, before/after, rights declaration)" });
     }
-    const evalPath = join(rootDir, "eval.json");
+    const evalPath = join(rootDir, PACK_EVAL_FILENAME);
     if (await stat(evalPath).catch(() => null)) {
       try {
         JSON.parse(await readFile(evalPath, "utf8"));
@@ -164,32 +194,30 @@ export async function installPack(source: string, opts: InstallOptions = {}): Pr
   // pack.id is kebab-case (validatePack), and resolveInside double-checks.
   // Namespace by kind: ids are only unique per kind, so a grade and a genre
   // may share an id without colliding or force-replacing each other.
-  const dest = resolveInside(installDir, pack.kind, pack.id);
+  const dest = await resolveInsideNoSymlinks(installDir, pack.kind, pack.id);
   if (dest === installDir) throw new PackSdkError("path_traversal", "pack id resolves to the install directory itself");
-  // Lexical containment is not enough: an existing symlinked component
-  // (e.g. <installDir>/<kind> -> elsewhere) would redirect mkdir/copy
-  // outside the install dir. Refuse any symlink on the path to dest.
-  {
-    const rel = dest.slice(installDir.length + 1).split(sep);
-    let cur = installDir;
-    for (const part of rel) {
-      cur = join(cur, part);
-      const st = await lstat(cur).catch(() => null);
-      if (st?.isSymbolicLink()) {
-        throw new PackSdkError("path_traversal", `refusing symlinked install path component: ${cur}`);
-      }
-    }
-  }
+  // Legacy flat layout (<installDir>/<id>/, still listed by
+  // listInstalledPacks): reinstalling must not leave a duplicate behind.
+  // An id equal to a kind name is ambiguous with the kind namespace
+  // directory, so legacy handling is skipped for those.
+  const legacyDest = (PACK_KINDS as readonly string[]).includes(pack.id)
+    ? null
+    : await resolveInsideNoSymlinks(installDir, pack.id);
+  const legacyExisting = legacyDest
+    ? await stat(join(legacyDest, PACK_MANIFEST_FILENAME)).catch(() => null)
+    : null;
   const existing = await stat(dest).catch(() => null);
-  if (existing && !opts.force) {
-    throw new PackSdkError("already_installed", `pack "${pack.id}" is already installed at ${dest} (use --force to replace)`);
+  if ((existing || legacyExisting) && !opts.force) {
+    throw new PackSdkError("already_installed",
+      `pack "${pack.id}" is already installed at ${existing ? dest : legacyDest} (use --force to replace)`);
   }
+  if (legacyExisting && legacyDest) await rm(legacyDest, { recursive: true, force: true });
   if (existing) await rm(dest, { recursive: true, force: true });
   await mkdir(dest, { recursive: true });
 
   const sourceIsFile = (await stat(resolve(source)).catch(() => null))?.isFile() ?? false;
   if (sourceIsFile) {
-    await copyFile(validation.manifestPath, join(dest, "pack.json"));
+    await copyFile(validation.manifestPath, join(dest, PACK_MANIFEST_FILENAME));
   } else {
     const scan = { files: [] as string[], symlinks: [] as string[], bytes: 0 };
     await walk(validation.rootDir, scan);
@@ -202,7 +230,7 @@ export async function installPack(source: string, opts: InstallOptions = {}): Pr
       const target = resolveInside(dest, rel);
       await mkdir(dirname(target), { recursive: true });
       // The manifest always lands as pack.json, whatever it was called.
-      await copyFile(file, file === validation.manifestPath ? join(dest, "pack.json") : target);
+      await copyFile(file, file === validation.manifestPath ? join(dest, PACK_MANIFEST_FILENAME) : target);
     }
   }
   return { pack, path: dest, installDir };
@@ -231,17 +259,25 @@ export async function listInstalledPacks(installDir: string = defaultInstallDir(
   };
   for (const entry of entries) {
     const path = join(root, entry);
+    if ((await lstat(path).catch(() => null))?.isSymbolicLink()) {
+      errors.push({ file: path, issues: [{ severity: "error", code: "symlink_not_allowed", path, message: "installed pack path is a symlink; refusing to follow it" }] });
+      continue;
+    }
     const info = await stat(path).catch(() => null);
     if (!info) continue;
     if (info.isDirectory()) {
-      if (await stat(join(path, "pack.json")).catch(() => null)) {
+      if (await stat(join(path, PACK_MANIFEST_FILENAME)).catch(() => null)) {
         await consider(path); // legacy flat layout: <installDir>/<id>/
       } else {
         // Current layout: <installDir>/<kind>/<id>/
         for (const child of (await readdir(path).catch(() => [])).sort()) {
           const childPath = join(path, child);
+          if ((await lstat(childPath).catch(() => null))?.isSymbolicLink()) {
+            errors.push({ file: childPath, issues: [{ severity: "error", code: "symlink_not_allowed", path: childPath, message: "installed pack path is a symlink; refusing to follow it" }] });
+            continue;
+          }
           const childInfo = await stat(childPath).catch(() => null);
-          if (childInfo?.isDirectory() && (await stat(join(childPath, "pack.json")).catch(() => null))) {
+          if (childInfo?.isDirectory() && (await stat(join(childPath, PACK_MANIFEST_FILENAME)).catch(() => null))) {
             await consider(childPath);
           }
         }
@@ -285,6 +321,9 @@ export async function createPack(destDir: string, opts: CreatePackOptions): Prom
     throw new PackSdkError("invalid_id", `id must be kebab-case, got "${opts.id}"`);
   }
   const dest = resolve(destDir);
+  if ((await lstat(dest).catch(() => null))?.isSymbolicLink()) {
+    throw new PackSdkError("symlink_not_allowed", `refusing to scaffold into symlinked directory: ${dest}`);
+  }
   const existing = await stat(dest).catch(() => null);
   if (existing && !opts.force) {
     const contents = existing.isDirectory() ? await readdir(dest) : ["<file>"];
@@ -301,7 +340,7 @@ export async function createPack(destDir: string, opts: CreatePackOptions): Prom
   await mkdir(dest, { recursive: true });
   for (const entry of (await readdir(templateRoot)).sort()) {
     const text = await readFile(join(templateRoot, entry), "utf8");
-    const target = resolveInside(dest, entry);
+    const target = await resolveInsideNoSymlinks(dest, entry);
     await writeFile(target, fillTemplate(text, vars, entry.endsWith(".json")), "utf8");
     files.push(target);
   }

@@ -6,7 +6,8 @@ A 10xeditor **grade** pack by {{author}}.
 Describe the before/after in two sentences. Link a demo GIF if you have one.
 
 ## Usage
-Validate and install locally with the pack CLI (run from anywhere; use the
+Validate and install locally with the pack CLI (requires Node >= 22.18,
+which runs the TypeScript CLI directly; run from anywhere and use the
 real paths to your 10xeditor checkout and to this pack directory):
 
 ```sh

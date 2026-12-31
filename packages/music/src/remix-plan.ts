@@ -5,6 +5,7 @@
  */
 import { buildArrangement, type Section } from "./arrangement.ts";
 import { bpmCompatibility, camelotCode, keyCompatibility } from "./harmonic.ts";
+import { requireBars, requireBpm } from "./validate.ts";
 
 export type StemRole = "vocals" | "drums" | "bass" | "other" | "guitar" | "piano";
 export const STEM_NOTES: Record<StemRole, string> = {
@@ -36,9 +37,15 @@ export interface ChopPoint { bar: number; beat: number; atSec: number; kind: "ba
 
 /** Grid chop points with click-prevention fades (snap to zero crossing in audio). */
 export function chopPoints(bpm: number, bars: number, division: "bar" | "half-bar" | "beat" | "sixteenth" = "beat"): ChopPoint[] {
-  if (!Number.isFinite(bpm) || bpm <= 0) throw new Error(`bpm must be finite and > 0, got ${String(bpm)}`);
-  if (!Number.isFinite(bars) || bars < 0) throw new Error(`bars must be finite and >= 0, got ${String(bars)}`);
+  requireBpm("bpm", bpm);
+  requireBars("bars", bars, 100_000);
+  if (!["bar", "half-bar", "beat", "sixteenth"].includes(division)) {
+    throw new Error(`division must be bar|half-bar|beat|sixteenth, got ${String(division)}`);
+  }
   const beatsPer = division === "bar" ? 4 : division === "half-bar" ? 2 : division === "beat" ? 1 : 0.25;
+  if ((bars * 4) / beatsPer > 200_000) {
+    throw new Error(`chopPoints would produce over 200000 points (${bars} bars at ${division}); reduce bars or use a coarser division`);
+  }
   const out: ChopPoint[] = [];
   for (let beat = 0; beat < bars * 4; beat += beatsPer) {
     out.push({
@@ -51,7 +58,13 @@ export function chopPoints(bpm: number, bars: number, division: "bar" | "half-ba
 }
 
 export function planRemix(opts: RemixPlanOptions): RemixPlan {
+  requireBpm("bpm", opts.bpm);
+  if (opts.targetBpm !== undefined) requireBpm("targetBpm", opts.targetBpm);
+  if (opts.sourceBars !== undefined) requireBars("sourceBars", opts.sourceBars, 100_000);
   const style = opts.style ?? "club";
+  if (!["club", "radio", "mashup"].includes(style)) {
+    throw new Error(`style must be club|radio|mashup, got ${String(style)}`);
+  }
   const sections = buildArrangement(style === "club" ? "club" : "radio-edit");
   const totalBars = sections.reduce((s, x) => s + x.bars, 0);
   const warnings = [

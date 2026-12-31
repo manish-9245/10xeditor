@@ -1,12 +1,14 @@
 /** Remix helpers: transpose, tempo change, reharmonisation. All pure. */
 import type { MusicIR } from "../../core-ir/src/types.ts";
 import { NOTE_NAMES, chordPitches, diatonicChord, parseKey, progressionFor, scaleIndex, seededRng, type Genre, type Mood } from "./theory.ts";
+import { requireBpm, requireFinite } from "./validate.ts";
 
 const clone = (m: MusicIR): MusicIR => JSON.parse(JSON.stringify(m)) as MusicIR;
 const isDrumTrack = (t: MusicIR["tracks"][number]) => t.id === "drums" || /drum|perc/.test(`${t.instrument ?? ""} ${t.name}`.toLowerCase());
 
 /** Shift pitched tracks by semitones (drums untouched unless asked). Updates key. */
 export function transposeMusic(music: MusicIR, semitones: number, opts: { transposeDrums?: boolean } = {}): MusicIR {
+  requireFinite("semitones", semitones);
   const out = clone(music);
   for (const track of out.tracks) {
     if (isDrumTrack(track) && !opts.transposeDrums) continue;
@@ -21,9 +23,11 @@ export function transposeMusic(music: MusicIR, semitones: number, opts: { transp
 
 /** Set a new bpm (notes are in beats, so only the tempo field changes). */
 export function changeTempo(music: MusicIR, bpmOrFactor: number, opts: { factor?: boolean } = {}): MusicIR {
+  requireFinite(opts.factor ? "tempo factor" : "bpm", bpmOrFactor);
+  if (opts.factor) requireBpm("music.bpm", music.bpm);
   const out = clone(music);
   out.bpm = opts.factor ? Math.round(out.bpm * bpmOrFactor * 100) / 100 : bpmOrFactor;
-  if (!(out.bpm > 0)) throw new Error("bpm must be positive");
+  requireBpm("bpm", out.bpm);
   return out;
 }
 
@@ -72,6 +76,8 @@ export function reharmonise(music: MusicIR, opts: { genre?: Genre; mood?: Mood; 
   // Fold by octaves into MIDI range, preserving pitch class (a hard clamp
   // would change the note, e.g. a low G root becoming C).
   const clampPitch = (pitch: number) => {
+    // Infinity would fold by octaves forever; NaN would slip through.
+    if (!Number.isFinite(pitch)) throw new Error(`note pitch must be finite, got ${pitch}`);
     let p = pitch;
     while (p < 0) p += 12;
     while (p > 127) p -= 12;
