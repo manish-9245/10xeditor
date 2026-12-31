@@ -9,6 +9,8 @@ import {
 } from "../../../packages/providers/src/index.ts";
 import { builtinPacks, type Pack } from "../../../packages/packs/src/index.ts";
 import { MemoryStore, type ProjectStore } from "./store.ts";
+import { createEngineContext, handleEngineRoute } from "./engine-routes.ts";
+import { Director, type DirectorPlan } from "../../../packages/director/src/index.ts";
 
 export const DAEMON_VERSION = "0.1.0";
 const MAX_BODY_BYTES = 1_000_000;
@@ -54,6 +56,9 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
   const jobTickMs = opts.jobTickMs ?? 400;
   const startedAt = Date.now();
   const jobs = new Map<string, Job>();
+  const engineCtx = createEngineContext({ getProject: (id: string) => store.get(id) });
+  const director = new Director();
+  const plans = new Map<string, DirectorPlan>();
   let jobCounter = 0;
   let providerCache: { at: number; providers: Provider[] } | null = null;
 
@@ -192,7 +197,9 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
             "GET /health", "GET /providers?capability=director&refresh=1",
             "GET /projects", "POST /projects", "GET /projects/:id",
             "POST /projects/:id/ops", "POST /projects/:id/undo",
-            "GET /packs", "POST /jobs", "GET /jobs/:id",
+            "GET /packs", "POST /render", "GET /jobs", "GET /jobs/:id",
+            "POST /jobs/:id/cancel", "POST /jobs/:id/resume", "POST /probe", "POST /qc", "POST /variants",
+            "POST /director/plan", "POST /director/approve", "POST /director/qc",
           ],
         });
         return;
@@ -275,6 +282,25 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
         const packs = opts.listPacks ? await opts.listPacks() : (await builtinPacks()).packs;
         send(req, res, 200, { packs });
         return;
+      }
+
+      if (await handleEngineRoute(req, res, engineCtx)) return;
+
+      if (method === "POST" && (path === "/director/plan" || path === "/director/approve" || path === "/director/qc")) {
+        const body = (await readJson(req)) as Record<string, unknown>;
+        const project = typeof body.projectId === "string" ? store.get(body.projectId) : undefined;
+        if (!project) { fail(req, res, 404, "project_not_found", "director needs a valid projectId"); return; }
+        if (path === "/director/qc") { send(req, res, 200, { qc: director.qc(project) }); return; }
+        if (path === "/director/plan") {
+          const plan = await director.plan(String(body.prompt ?? ""), project);
+          plans.set(project.id, plan);
+          send(req, res, 200, { plan }); return;
+        }
+        const plan = plans.get(project.id);
+        if (!plan) { fail(req, res, 404, "plan_not_found", "no stored plan; call /director/plan first"); return; }
+        const result = director.approve(plan, project, { acknowledgeFlagged: body.acknowledgeFlagged === true });
+        await store.put(result.project);
+        send(req, res, 200, { project: result.project, qc: result.qc, diff: result.diff }); return;
       }
 
       if (method === "POST" && path === "/jobs") {

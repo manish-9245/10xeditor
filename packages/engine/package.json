@@ -1,0 +1,1 @@
+{"description":"FFmpeg-backed media engine for 10xeditor: probe, proxy, render, jobs, QC and reframe. Zero dependencies.","exports":{".":"./src/index.ts"},"name":"@10xeditor/engine","private":true,"scripts":{"test":"node --test test/*.test.ts"},"type":"module","version":"0.1.0"}
