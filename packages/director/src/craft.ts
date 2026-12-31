@@ -66,5 +66,10 @@ export const TASTE_PRESETS: Record<TastePreset, ResolvedCraft> = {
 
 export function resolveCraft(opts: CraftOptions = {}): ResolvedCraft {
   const base = TASTE_PRESETS[opts.preset ?? "natural"] ?? TASTE_PRESETS.natural;
-  return { ...base, ...opts, preset: opts.preset ?? base.preset };
+  // An explicitly-undefined override must not erase a preset default:
+  // the result is Required<CraftOptions>, so every field stays defined.
+  const overrides = Object.fromEntries(
+    Object.entries(opts).filter(([, v]) => v !== undefined),
+  ) as CraftOptions;
+  return { ...base, ...overrides, preset: opts.preset ?? base.preset };
 }

@@ -65,5 +65,7 @@ export async function discoverBrains(opts: DiscoverBrainsOptions = {}): Promise<
 
 /** The first brain that can actually plan right now (builtin, today). */
 export function firstInvocableBrain(brains: Brain[]): Brain {
-  return brains.find((b) => b.status?.invoked) ?? new BuiltinBrain();
+  // `status` is optional: a custom brain that omits it is invocable.
+  // Only an explicit `invoked: false` (detected, not wired) is skipped.
+  return brains.find((b) => b.status?.invoked !== false) ?? new BuiltinBrain();
 }
