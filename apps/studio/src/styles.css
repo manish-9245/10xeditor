@@ -867,3 +867,126 @@ input::placeholder,textarea::placeholder{color:var(--muted-strong);opacity:1}
   .dex-tip{transition:opacity 120ms linear}
   .job-dex{transition:none}
 }
+
+/* =====================================================================
+   Professional polish layer — "100k designer, minimal, don't overkill"
+   Impeccable audit/polish/layout/typeset, brief wins (Liquid Glass + Dex).
+   Principles: one semantic hue per studio & clip kind (muted, pro-editor
+   saturation), glass ONLY on the control layer, matte preview/timeline,
+   hierarchy from spacing + weight (not decoration), Dex as punctuation.
+   ===================================================================== */
+:root{
+  /* semantic colour coding — consistent everywhere, never rainbow */
+  --studio-video:#8b7cf6;   /* violet  */
+  --studio-photo:#4cc3d9;   /* cyan    */
+  --studio-colour:#e0a458;  /* amber   */
+  --studio-music:#e06c9f;   /* rose    */
+  --accent:var(--studio-video);
+  --clip-video:#4a5f9e; --clip-title:#6d5aa8; --clip-caption:#8a6d3b;
+  --clip-audio:#9e4a72; --clip-midi:#7a4a9e; --clip-grade:#3f7d6b; --clip-photo:#3f6d8a;
+  --ink-1:var(--text); --ink-2:#c6c3e2; --ink-3:#9895b8;
+  --hairline:rgba(255,255,255,.09);
+  --panel-pad:18px; --stack-gap:14px;
+  --type-panel:13px; --type-body:13.5px; --type-meta:11.5px;
+}
+.app[data-mode="video"]{--accent:var(--studio-video)}
+.app[data-mode="photo"]{--accent:var(--studio-photo)}
+.app[data-mode="colour"]{--accent:var(--studio-colour)}
+.app[data-mode="music"]{--accent:var(--studio-music)}
+
+/* calmer atmosphere: aurora is a whisper behind glass, not a light show */
+.aurora{opacity:.28;filter:blur(90px)}
+body{background:radial-gradient(1000px 560px at 12% -8%,rgba(124,58,237,.12),transparent 62%),var(--bg)}
+
+/* type hierarchy: small caps panel labels, quiet metadata, tabular numbers */
+.panel-head{margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--hairline)}
+.panel-head strong,.timeline-head>strong{font-size:var(--type-panel);font-weight:700;
+  letter-spacing:.09em;text-transform:uppercase;color:var(--ink-1)}
+.sub-head{margin:18px 0 10px}
+.sub-head strong{font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-2)}
+.muted,.chat-note,.timeline-hint,.pack p{color:var(--ink-3);font-size:var(--type-meta);line-height:1.5}
+body{font-size:var(--type-body);line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+
+/* panels: one radius, one padding, hairline edge — no nested-card noise */
+.preview-card,.timeline-card,.chat-card,.side-card,.packs-card,.studio-panel{padding:var(--panel-pad)}
+.layout{gap:var(--stack-gap);padding:16px}
+.center-col,.right-col{gap:var(--stack-gap)}
+.msg,.clip-meta,.job-list li,.qc-list li,.batch-list li{box-shadow:none}
+
+/* studio switcher: active tab carries its semantic hue, rest stays neutral */
+.mode-tabs button.active{background:color-mix(in srgb,var(--accent) 82%,#000);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 6px 18px color-mix(in srgb,var(--accent) 38%,transparent)}
+.mode-tabs button:not(.active) .dex{opacity:.75;filter:saturate(.85)}
+.export-btn{background:color-mix(in srgb,var(--accent) 85%,#000);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 8px 22px color-mix(in srgb,var(--accent) 35%,transparent)}
+.badge{background:color-mix(in srgb,var(--accent) 55%,transparent)}
+.suggestions button:hover{background:color-mix(in srgb,var(--accent) 30%,transparent)}
+.chat-input input:focus{border-color:color-mix(in srgb,var(--accent) 70%,transparent);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
+::selection{background:color-mix(in srgb,var(--accent) 42%,transparent)}
+
+/* timeline: matte, semantic clip colours, selected = white keyline only */
+.timeline-card,.preview-card{background:var(--matte)}
+.lane{background:repeating-linear-gradient(90deg,rgba(255,255,255,.022) 0 1px,transparent 1px 10%)}
+.clip{border:1px solid rgba(255,255,255,.16);box-shadow:inset 0 1px 0 rgba(255,255,255,.22);
+  border-radius:7px;transition:filter 140ms var(--ease-out)}
+.clip.video{background:linear-gradient(180deg,color-mix(in srgb,var(--clip-video) 88%,#fff),var(--clip-video))}
+.clip.title{background:linear-gradient(180deg,color-mix(in srgb,var(--clip-title) 88%,#fff),var(--clip-title))}
+.clip.caption{background:linear-gradient(180deg,color-mix(in srgb,var(--clip-caption) 88%,#fff),var(--clip-caption))}
+.clip.audio{background:linear-gradient(180deg,color-mix(in srgb,var(--clip-audio) 88%,#fff),var(--clip-audio))}
+.clip.midi{background:linear-gradient(180deg,color-mix(in srgb,var(--clip-midi) 88%,#fff),var(--clip-midi))}
+.clip.grade{background:linear-gradient(180deg,color-mix(in srgb,var(--clip-grade) 88%,#fff),var(--clip-grade))}
+.clip.photo{background:linear-gradient(180deg,color-mix(in srgb,var(--clip-photo) 88%,#fff),var(--clip-photo))}
+.clip:hover{filter:brightness(1.12)}
+.clip.selected{outline:2px solid #fff;outline-offset:-2px;filter:brightness(1.08)}
+.clip:focus-visible{outline:2px solid var(--dex-lime);outline-offset:1px}
+.track-label span{background:rgba(255,255,255,.07);color:var(--ink-2);border:1px solid var(--hairline)}
+.track-label[data-kind="video"] span{color:#a9bcf0}.track-label[data-kind="title"] span{color:#c4b5fd}
+.track-label[data-kind="caption"] span{color:#e8c98a}.track-label[data-kind="audio"] span{color:#f0a9c6}
+.track-label[data-kind="midi"] span{color:#d3aef0}.track-label[data-kind="grade"] span{color:#93d3bd}
+.track-label[data-kind="photo"] span{color:#9fd0e8}
+
+/* transport: quiet glass pill, lime only on play (the one authored accent) */
+.transport button{width:36px;height:36px}
+.transport input{accent-color:var(--dex-lime)}
+
+/* inspector grouping: sliders read as one instrument, values tabular */
+.slider-row{grid-template-columns:104px 1fr 44px;margin:7px 0;font-size:12.5px}
+.slider-row input{accent-color:var(--accent)}
+.inspector-actions button:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.clip-meta{border:1px solid var(--hairline);background:rgba(255,255,255,.03)}
+
+/* packs: calmer art, Dex smaller — punctuation, not wallpaper */
+.pack-art{height:64px;filter:saturate(.82)}
+.pack:hover{transform:translateY(-2px)}
+.pack button{background:rgba(255,255,255,.09)}
+.pack button:hover{background:color-mix(in srgb,var(--accent) 70%,#000)}
+.pack.relevant{border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+
+/* empty states + chat: centred, generous, one Dex, one line, one action */
+.chat-empty{padding:26px 16px;gap:10px}
+.msg{font-size:var(--type-body)}
+.msg.user{background:color-mix(in srgb,var(--accent) 62%,#14102a)}
+
+/* focus/hover/selected consistency */
+button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-visible{
+  outline:2px solid var(--dex-lime);outline-offset:2px}
+.mini-btn.on{background:var(--dex-lime);color:#0a1405}
+.lut-list button.selected,.preset-gallery button.selected,.aspect-row button.selected,
+.caption-styles button.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+
+/* light appearance: same semantics, ink flips, matte islands stay dark */
+@media (prefers-color-scheme:light){
+  :root{--ink-2:#3d3866;--ink-3:#5a5680;--hairline:rgba(60,45,140,.14)}
+  .aurora{opacity:.18}
+  .panel-head strong,.timeline-head>strong{color:#17142b}
+  .sub-head strong{color:#3d3866}
+  .preview-card .panel-head strong,.timeline-card .panel-head strong,
+  .timeline-head>strong{color:#f4f2ff}
+  .clip-meta{background:rgba(90,70,180,.05)}
+}
+/* Dex restraint: brand + empty + success keep full motion; chrome Dex is quiet */
+.daemon .dex,.pack-dex{opacity:.92}
+@media (prefers-reduced-motion:reduce){
+  .pack:hover,.clip:hover{transform:none;filter:none}
+}
