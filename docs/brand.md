@@ -1,7 +1,7 @@
 # Brand — Dex, the 10xeditor mascot
 
 <!-- dex-doc-header -->
-<p><img src="../assets/dex-animated-wave.svg" alt="Dex waving hello" width="72" /></p>
+<p><img src="../assets/dex-animated-wave.svg" width="48" height="43" style="max-width:100%;height:auto" alt="Dex waving hello" /></p>
 
 > **Purpose:** Dex, the mascot: poses, palette, gradients, typography, voice, do/don't and artwork provenance.
 >
@@ -150,7 +150,7 @@ asset in the repo (see [licensing.md](licensing.md)).
 ## Showcase — banner, social card, animated Dex
 
 <p align="center">
-  <img src="../assets/dex-hero.svg" alt="10xeditor hero banner: Dex waves beside the 10xeditor wordmark on a dark canvas" width="100%" />
+  <img src="../assets/dex-hero.svg" alt="10xeditor hero banner: Dex waves beside the 10xeditor wordmark on a dark canvas" width="720" height="203" style="max-width:100%;height:auto" />
 </p>
 
 | Asset | Size | Use |
@@ -163,8 +163,8 @@ asset in the repo (see [licensing.md](licensing.md)).
 | `assets/dex-character-sheet.webp` | 1408×1760 | Character sheet, source of the pose crops |
 
 <p align="center">
-  <img src="../assets/dex-social.svg" alt="10xeditor social card: Dex beside the wordmark and tagline on a dark canvas" width="640" />
-  <img src="../assets/dex-animated.svg" alt="Animated Dex bobbing, blinking and waving" width="220" />
+  <img src="../assets/dex-social.svg" alt="10xeditor social card: Dex beside the wordmark and tagline on a dark canvas" width="640" height="320" style="max-width:100%;height:auto" />
+  <img src="../assets/dex-animated.svg" alt="Animated Dex bobbing, blinking and waving" width="220" height="220" style="max-width:100%;height:auto" />
 </p>
 
 The SVG assets are self-contained (no external fonts or images; Geist is
@@ -276,7 +276,7 @@ tool/source, upstream licence), per [licensing.md](licensing.md).
 ---
 
 <!-- dex-doc-footer -->
-<p><img src="../assets/dex-animated-celebrate.svg" alt="Dex celebrating" width="48" /></p>
+<p><img src="../assets/dex-animated-celebrate.svg" width="48" height="48" style="max-width:100%;height:auto" alt="Dex celebrating" /></p>
 
 10xeditor is open source under [Apache-2.0](../LICENSE) — preserve copyright/licence notices and any `NOTICE` file contents on redistribution; third-party media and components keep their own terms ([licensing](licensing.md)). Contributions welcome: [CONTRIBUTING](../CONTRIBUTING.md) · [Docs index](README.md) · [Project README](../README.md). Your agent does the edit — you approve every diff.
 
