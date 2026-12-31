@@ -122,3 +122,34 @@ test("ffmpeg LUT path escapes filtergraph metacharacters", () => {
     "lut3d=file='/tmp/a\\,b\\;c\\[d\\].cube':interp=trilinear",
   );
 });
+
+import { gradeFromReference } from "../src/index.ts";
+
+test("reference-grade LUT bake includes qualifier/vibrance/temperature", () => {
+  // Strongly warm, saturated reference so temperature + vibrance +
+  // skin-protect all engage.
+  const warm = new Uint8ClampedArray(64 * 64 * 3);
+  const neutral = new Uint8ClampedArray(64 * 64 * 3);
+  for (let i = 0; i < 64 * 64; i++) {
+    warm.set([235, 140, 60], i * 3);
+    neutral.set([128, 128, 128], i * 3);
+  }
+  const result = gradeFromReference(warm, neutral, { channels: 3 });
+  assert.ok(result.cubeText);
+  assert.ok((result.node.temperature ?? 0) !== 0);
+  assert.ok(result.node.hslQualifiers?.length);
+  const lut = parseCube(result.cubeText);
+  // The baked LUT must agree with the full-node preview (trilinear
+  // interpolation error only), including the skin swatch the qualifier
+  // protects. Baking the bare matched CDL failed this by a wide margin.
+  for (const { before, after } of result.preview) {
+    const viaLut = applyCubeToPixel(before, lut);
+    assert.ok(rgbClose(viaLut, after, 0.02),
+      `LUT ${viaLut} vs preview ${after} for ${before}`);
+  }
+  // Grade carries temperature; node-only adjustments are in the LUT.
+  assert.equal(result.grade.temperature, result.node.temperature);
+  const noLut = gradeFromReference(warm, neutral, { channels: 3, bakeLut: false });
+  assert.equal(noLut.cubeText, undefined);
+  assert.ok(noLut.warnings.some((w) => /LUT baking is off/.test(w)));
+});

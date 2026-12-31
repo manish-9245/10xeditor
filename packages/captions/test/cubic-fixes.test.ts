@@ -162,3 +162,42 @@ test("parseVtt accepts header metadata lines", () => {
     /blank line after WEBVTT header/,
   );
 });
+
+import { segmentWordsIntoCues, validateCaptionCues } from "../src/index.ts";
+
+test("segmentWordsIntoCues never emits overlapping cues", () => {
+  // Overlapping ASR timings: the first sentence's last word runs well
+  // past the next sentence's first word.
+  const words = [
+    { text: "Hello", startMs: 0, endMs: 400 },
+    { text: "world.", startMs: 400, endMs: 3000 },
+    { text: "Next", startMs: 1000, endMs: 1400 },
+    { text: "sentence", startMs: 1400, endMs: 2000 },
+    { text: "here.", startMs: 2000, endMs: 2400 },
+  ];
+  const cues = segmentWordsIntoCues(words, { profile: "broadcast" });
+  assert.ok(cues.length >= 2);
+  for (let i = 0; i + 1 < cues.length; i++) {
+    assert.ok(cues[i].endMs <= cues[i + 1].startMs,
+      `cue ${i} ends ${cues[i].endMs} after cue ${i + 1} starts ${cues[i + 1].startMs}`);
+    assert.ok(cues[i].endMs > cues[i].startMs);
+  }
+  const report = validateCaptionCues(cues, { profile: "broadcast" });
+  assert.ok(!report.issues.some((issue) => issue.code === "cue_overlap"),
+    JSON.stringify(report.issues));
+});
+
+test("segmentWordsIntoCues: same-start groups merge; bad timings dropped", () => {
+  const cues = segmentWordsIntoCues([
+    { text: "Wait.", startMs: 500, endMs: 900 },
+    { text: "Go", startMs: 500, endMs: 800 },
+    { text: "now.", startMs: 800, endMs: 1200 },
+    { text: "bad", startMs: Number.NaN, endMs: 10 },
+    { text: "", startMs: 2000, endMs: 2100 },
+  ]);
+  for (let i = 0; i + 1 < cues.length; i++) {
+    assert.ok(cues[i].endMs <= cues[i + 1].startMs);
+  }
+  assert.ok(cues.every((c) => c.endMs > c.startMs));
+  assert.ok(!cues.some((c) => c.text.includes("bad")));
+});

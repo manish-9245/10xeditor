@@ -14,16 +14,21 @@ import { assertRightsAssertion, IngestError, type Provenance, type RightsAsserti
 
 export type LinkReferenceKind = "video" | "image" | "audio" | "lut" | "pack" | "unknown";
 
+const VIDEO_HOSTS = ["youtube.com", "youtu.be", "vimeo.com", "tiktok.com", "instagram.com"];
+
 export function classifyLinkReference(url: string): LinkReferenceKind {
-  let path = url;
-  try { path = new URL(url).pathname; } catch { /* keep raw */ }
-  const ext = extname(path).toLowerCase();
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return "unknown"; }
+  const ext = extname(parsed.pathname).toLowerCase();
   if ([".mp4", ".mov", ".webm", ".mkv"].includes(ext)) return "video";
   if ([".jpg", ".jpeg", ".png", ".webp", ".avif", ".tif", ".tiff"].includes(ext)) return "image";
   if ([".mp3", ".m4a", ".wav", ".flac", ".ogg"].includes(ext)) return "audio";
   if (ext === ".cube") return "lut";
   if ([".zip", ".json"].includes(ext)) return "pack";
-  if (/youtube\.com|youtu\.be|vimeo\.com|tiktok\.com|instagram\.com/.test(url)) return "video";
+  // Hostname match, not a substring search over the whole URL: a query
+  // string or lookalike host ("youtube.com.evil.example") is not a video.
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  if (VIDEO_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return "video";
   return "unknown";
 }
 
@@ -41,12 +46,15 @@ const STUDIO_FOR: Record<LinkReferenceKind, LinkReference["studio"]> = {
 /** Record a link reference (no download yet) with rights + provenance. */
 export function linkReference(url: string, rights: RightsAssertion, kind?: LinkReferenceKind): LinkReference {
   assertRightsAssertion(rights);
-  validatePublicHttpsUrl(url); // record-only links still must be public https
-  const k = kind ?? classifyLinkReference(url);
+  const parsed = validatePublicHttpsUrl(url); // record-only links still must be public https
+  if (kind !== undefined && !Object.hasOwn(STUDIO_FOR, kind)) {
+    throw new IngestError("invalid_option", `unknown link reference kind "${String(kind)}"`);
+  }
+  const k = kind ?? classifyLinkReference(parsed.toString());
   return {
-    url, kind: k, studio: STUDIO_FOR[k],
+    url: parsed.toString(), kind: k, studio: STUDIO_FOR[k],
     provenance: {
-      sourceUrl: url, fetchedAt: new Date().toISOString(), fetcher: "direct-https",
+      sourceUrl: parsed.toString(), fetchedAt: new Date().toISOString(), fetcher: "direct-https",
       rightsBasis: rights.rightsBasis, licenceNote: rights.licenceNote, rightsConfirmed: true,
     },
   };
@@ -109,15 +117,19 @@ export async function gradeFromReferenceUrl(
   opts: { sourcePath?: string; intensity?: number; maxBytes?: number } = {},
 ): Promise<GradeFromReferenceMediaResult & { downloadedPath: string }> {
   assertRightsAssertion(rights);
-  const kind = classifyLinkReference(url);
+  // Validate before classifying/parsing for the extension: a
+  // malformed/private URL is a coded IngestError (400), never a bare
+  // TypeError from `new URL`.
+  const parsed = validatePublicHttpsUrl(url);
+  const kind = classifyLinkReference(parsed.toString());
   if (kind !== "image" && kind !== "video" && kind !== "unknown") {
     throw new IngestError("invalid_option", `grade reference must be an image or video link (got ${kind})`);
   }
-  // Validate before parsing for the extension: a malformed/private URL is
-  // a coded IngestError (400), never a bare TypeError from `new URL`.
-  const parsed = validatePublicHttpsUrl(url);
   await mkdir(resolve(destDir), { recursive: true });
-  const ext = extname(parsed.pathname) || ".img";
+  // Whitelist the extension that lands in the destination filename.
+  const rawExt = extname(parsed.pathname).toLowerCase();
+  const ext = [".jpg", ".jpeg", ".png", ".webp", ".avif", ".tif", ".tiff",
+    ".mp4", ".mov", ".webm", ".mkv"].includes(rawExt) ? rawExt : ".img";
   const dest = join(resolve(destDir), `reference-grade${ext}`);
   const dl = await downloadUrl(url, dest, {
     maxBytes: opts.maxBytes ?? 200 * 1024 * 1024,

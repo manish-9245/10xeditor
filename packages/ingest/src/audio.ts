@@ -6,10 +6,13 @@ import { FFMPEG, assertReadableFile, ensureParentDir, hasFfmpeg, probe, run } fr
 import { IngestError, type Provenance } from "./types.ts";
 import type { AudioFormat } from "./ytdlp.ts";
 
+// Explicit muxer per format: ffmpeg otherwise guesses the container from
+// the output filename, so "out.bin" (or a mismatched extension) fails or
+// silently writes a different container than the caller asked for.
 const CODECS: Record<AudioFormat, string[]> = {
-  mp3: ["-codec:a", "libmp3lame", "-q:a", "2"],
-  m4a: ["-codec:a", "aac", "-b:a", "192k"],
-  wav: ["-codec:a", "pcm_s16le"],
+  mp3: ["-codec:a", "libmp3lame", "-q:a", "2", "-f", "mp3"],
+  m4a: ["-codec:a", "aac", "-b:a", "192k", "-f", "ipod"],
+  wav: ["-codec:a", "pcm_s16le", "-f", "wav"],
 };
 
 export interface ExtractAudioResult {
@@ -27,7 +30,9 @@ export async function extractAudio(
   format: AudioFormat = "wav",
   provenance?: Provenance,
 ): Promise<ExtractAudioResult> {
-  if (!(format in CODECS)) throw new IngestError("invalid_option", "audio format must be mp3|m4a|wav");
+  // Own-property check: `in` also matches inherited names ("toString",
+  // "constructor"), which would spread a function into ffmpeg argv.
+  if (!Object.hasOwn(CODECS, format)) throw new IngestError("invalid_option", "audio format must be mp3|m4a|wav");
   if (!(await hasFfmpeg())) throw new IngestError("ffmpeg_missing", "ffmpeg is required for audio extraction");
   const src = await assertReadableFile(inputPath);
   const srcProbe = await probe(src);

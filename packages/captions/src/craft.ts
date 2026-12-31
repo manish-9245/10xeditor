@@ -286,7 +286,14 @@ export interface SegmentOptions {
  */
 export function segmentWordsIntoCues(words: readonly CaptionWord[], options: SegmentOptions = {}): Cue[] {
   const profile = getCaptionProfile(options.profile ?? "broadcast");
-  const sorted = [...words].sort((a, b) => a.startMs - b.startMs);
+  // Drop unusable timings (non-finite, negative, empty text) and clamp
+  // inverted word spans; ASR output with one bad word must not poison
+  // every cue boundary after it.
+  const sorted = words
+    .filter((w) => w && typeof w.text === "string" && w.text.trim() !== ""
+      && Number.isFinite(w.startMs) && Number.isFinite(w.endMs) && w.startMs >= 0)
+    .map((w) => ({ ...w, endMs: Math.max(w.endMs, w.startMs) }))
+    .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
   const groups: CaptionWord[][] = [];
   let group: CaptionWord[] = [];
   const charsOf = (ws: CaptionWord[]) => ws.map((w) => w.text).join(" ").length;
@@ -329,28 +336,61 @@ export function segmentWordsIntoCues(words: readonly CaptionWord[], options: Seg
     }
   }
 
-  return groups.map((ws, i) => {
+  const cues = groups.map((ws, i) => {
     const rawText = ws.map((w) => w.text).join(" ");
     const text = options.speaker
       ? formatSpeakerCue(options.speaker, rawText, { label: options.labelSpeaker })
       : rawText;
     const broken = breakCaptionLines(text, { profile: profile.id });
     const startMs = ws[0].startMs;
-    const speechEnd = ws[ws.length - 1].endMs;
+    // Speech can run past the next group's first word (overlapping ASR
+    // timings, a long final word); the cue must still end before the
+    // next cue starts, or validateCaptionCues flags cue_overlap and
+    // players render both at once.
+    const speechEnd = Math.max(...ws.map((w) => w.endMs));
     const needMs = Math.max(profile.minDurationMs, Math.ceil((broken.text.length / profile.targetCps) * 1000));
     const nextStart = groups[i + 1]?.[0].startMs ?? Infinity;
-    // Duration needs never override the next cue: the old startMs+200 floor
-    // could push this cue past nextStart when the gap is tight, creating
-    // overlapping cues. The gap/next-start cap is a hard ceiling; the
-    // 200ms floor only applies within it.
-    const hardCap = Number.isFinite(nextStart) ? nextStart - profile.minGapMs : Infinity;
-    const wanted = Math.max(speechEnd, Math.min(startMs + needMs, startMs + profile.maxDurationMs));
-    const endMs = Math.min(Math.max(wanted, Math.min(startMs + 200, hardCap)), Number.isFinite(nextStart) ? nextStart : Infinity);
+    const desired = Math.max(
+      speechEnd,
+      Math.min(startMs + needMs, startMs + profile.maxDurationMs),
+    );
+    // Cap at the next cue (minus the profile gap when there is room for
+    // it); a very short available slot yields a short cue, never overlap.
+    const cap = nextStart === Infinity
+      ? Infinity
+      : Math.max(nextStart - profile.minGapMs, Math.min(startMs + 200, nextStart));
+    const endMs = Math.min(Math.max(desired, startMs + 200), cap);
     return {
-      startMs, endMs: Math.max(endMs, startMs + 1),
+      startMs, endMs: Math.max(endMs, Math.min(startMs + 200, cap)),
       text: broken.text, words: ws.map((w) => ({ ...w })),
     };
   });
+  // Groups starting at (or before) the previous cue's start cannot be
+  // sequenced without overlap; merge them into the previous cue.
+  const merged: Cue[] = [];
+  for (const cue of cues) {
+    const prev = merged[merged.length - 1];
+    if (prev && cue.startMs <= prev.startMs) {
+      prev.text = breakCaptionLines(
+        `${prev.text.replace(/\n/g, " ")} ${cue.text.replace(/\n/g, " ")}`,
+        { profile: profile.id },
+      ).text;
+      prev.words = [...(prev.words ?? []), ...(cue.words ?? [])];
+      prev.endMs = Math.max(prev.endMs, cue.endMs);
+    } else if (prev && cue.startMs < prev.endMs) {
+      prev.endMs = Math.max(prev.startMs + 1, cue.startMs);
+      merged.push(cue);
+    } else {
+      merged.push(cue);
+    }
+  }
+  // Merging may have extended a cue into its successor; re-cap.
+  for (let i = 0; i + 1 < merged.length; i++) {
+    if (merged[i].endMs > merged[i + 1].startMs) {
+      merged[i].endMs = Math.max(merged[i].startMs + 1, merged[i + 1].startMs);
+    }
+  }
+  return merged;
 }
 
 /* ---------------- hook captions ---------------- */

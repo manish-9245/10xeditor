@@ -7,7 +7,7 @@
  */
 import type { ColourIR, Rgb } from "../../core-ir/src/index.ts";
 import { cubeFromGrade, serializeCube } from "./cube.ts";
-import { applyGradeToPixel, createGradeNode, rgbToHsl, type GradeNode } from "./grade.ts";
+import { applyGradeToPixel, createGradeNode, rgbToHsl, toColourIR, type GradeNode } from "./grade.ts";
 import { imageStats, matchGrade, statsError, type ImageStats, type PixelInput } from "./match.ts";
 
 export interface ReferenceColourProfile {
@@ -120,15 +120,16 @@ export function gradeFromReference(
   });
   const previewSource: Rgb[] = [[0.72, 0.52, 0.42], [0.45, 0.45, 0.45], [0.2, 0.35, 0.6], [0.3, 0.55, 0.3], [0.85, 0.8, 0.7]];
   const preview = previewSource.map((before) => ({ before, after: applyGradeToPixel(before, node) }));
-  // Bake the LUT from the full node (temperature, vibrance, skin
-  // qualifier), not from `matched`: ColourIR cannot carry node-only
-  // fields, so baking `matched` would silently drop them from the LUT.
+  // Bake the FULL node (skin-protect qualifier, vibrance, temperature),
+  // not just the matched CDL: baking `matched` silently dropped those
+  // adjustments, so the exported LUT disagreed with the preview.
   const cubeText = opts.bakeLut === false ? undefined
     : serializeCube(cubeFromGrade(node, opts.lutSize ?? 33));
+  if (opts.bakeLut === false) {
+    warnings.push("LUT baking is off: the returned grade carries CDL/temperature only; the skin-protect qualifier and vibrance live in the node/LUT and are not in the grade.");
+  }
   return {
-    // ColourIR projection for ops/storage; node-only controls (vibrance,
-    // hslQualifiers) ride in `node` and in the baked LUT above.
-    grade: { ...matched, temperature: node.temperature },
+    grade: toColourIR(node),
     node, profile, intensity,
     confidence: Math.max(0.1, Math.min(0.95, confidence)),
     warnings, cubeText, preview,
