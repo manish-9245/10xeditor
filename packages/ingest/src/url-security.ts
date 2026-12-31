@@ -43,6 +43,31 @@ function inV4(ip: number, base: string, bits: number): boolean {
   return (ip & mask) === (b & mask);
 }
 
+/** Expand an IPv6 literal to its 8 16-bit groups (dotted tail allowed). */
+function expandIpv6(ip: string): number[] | null {
+  let rest = ip.toLowerCase();
+  const dotted = rest.match(/(\d+\.\d+\.\d+\.\d+)$/);
+  if (dotted) {
+    const v4 = ipv4ToInt(dotted[1]);
+    if (v4 === null) return null;
+    rest = `${rest.slice(0, -dotted[1].length)}${(v4 >>> 16).toString(16)}:${(v4 & 0xffff).toString(16)}`;
+  }
+  const halves = rest.split("::");
+  if (halves.length > 2) return null;
+  const parse = (part: string): number[] | null => {
+    if (part === "") return [];
+    const groups = part.split(":").map((g) => (/^[0-9a-f]{1,4}$/.test(g) ? parseInt(g, 16) : NaN));
+    return groups.some((g) => Number.isNaN(g)) ? null : groups;
+  };
+  const head = parse(halves[0]);
+  const tail = halves.length === 2 ? parse(halves[1]) : [];
+  if (!head || !tail) return null;
+  if (halves.length === 1) return head.length === 8 ? head : null;
+  const missing = 8 - head.length - tail.length;
+  if (missing < 1) return null;
+  return [...head, ...Array.from({ length: missing }, () => 0), ...tail];
+}
+
 /** True for any non-public IPv4/IPv6 address (incl. v4-mapped v6). */
 export function isPrivateIp(ip: string): boolean {
   const kind = isIP(ip);
@@ -68,17 +93,28 @@ export function isPrivateIp(ip: string): boolean {
     );
   }
   if (kind === 6) {
-    const lower = ip.toLowerCase();
-    const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateIp(mapped[1]);
-    if (lower === "::" || lower === "::1") return true; // unspecified / loopback
-    const head = lower.split(":")[0];
-    const first = parseInt(head || "0", 16);
-    if ((first & 0xfe00) === 0xfc00) return true;  // fc00::/7 unique-local
-    if ((first & 0xffc0) === 0xfe80) return true;  // fe80::/10 link-local
-    if ((first & 0xff00) === 0xff00) return true;  // ff00::/8 multicast
-    if (lower.startsWith("2001:db8")) return true; // documentation
-    if (lower.startsWith("64:ff9b")) return true;  // NAT64 well-known prefix
+    const groups = expandIpv6(ip);
+    if (!groups) return true; // unparseable -> unsafe
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+    // Embedded IPv4: v4-mapped (::ffff:a.b.c.d) and the deprecated
+    // v4-compatible form (::a.b.c.d, incl. :: and ::1). The URL parser
+    // canonicalises both to hex groups (::ffff:7f00:1), so a dotted-quad
+    // regex alone misses them — judge the embedded address instead.
+    const embeddedV4 = (): string =>
+      `${g6 >> 8}.${g6 & 0xff}.${g7 >> 8}.${g7 & 0xff}`;
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+      return isPrivateIp(embeddedV4());
+    }
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+      return isPrivateIp(embeddedV4());
+    }
+    if ((g0 & 0xfe00) === 0xfc00) return true;  // fc00::/7 unique-local
+    if ((g0 & 0xffc0) === 0xfe80) return true;  // fe80::/10 link-local
+    if ((g0 & 0xff00) === 0xff00) return true;  // ff00::/8 multicast
+    if (g0 === 0x2001 && g1 === 0x0db8) return true; // documentation
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+      return true; // NAT64 well-known prefix 64:ff9b::/96
+    }
     return false;
   }
   return true; // not an IP at all -> treat as unsafe in IP contexts
@@ -216,20 +252,32 @@ export async function downloadUrl(rawUrl: string, destPath: string, opts: Downlo
       const hash = createHash("sha256");
       let size = 0;
       const out = createWriteStream(part, { flags: "w" });
+      // A write stream with no error listener turns a destroy-with-pending-
+      // write into an uncaught ERR_STREAM_DESTROYED. Capture instead.
+      let streamError: Error | undefined;
+      out.on("error", (e) => { streamError ??= e; });
       try {
         for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
           size += chunk.byteLength;
           if (size > maxBytes) {
-            out.destroy();
             throw new IngestError("too_large", `download exceeds cap ${maxBytes} bytes`);
           }
           hash.update(chunk);
-          if (!out.write(chunk)) await new Promise<void>((r) => out.once("drain", r));
+          // Write-callback await: backpressure + per-chunk error surface.
+          await new Promise<void>((resolvePromise, reject) => {
+            out.write(chunk, (e) => (e ? reject(e) : resolvePromise()));
+          });
+          if (streamError) throw streamError;
           opts.onProgress?.(size, Number.isFinite(declared) ? declared : undefined);
         }
         await new Promise<void>((r, rej) => out.end((e?: Error | null) => (e ? rej(e) : r())));
+        if (streamError) throw streamError;
       } catch (e) {
         out.destroy();
+        // Wait for the stream to fully close before the outer catch
+        // removes the .part file: destroy() is async, and a stream whose
+        // open() lands after the rm would recreate the partial file.
+        if (!out.closed) await new Promise<void>((r) => out.once("close", () => r()));
         throw e;
       }
       if (size === 0) throw new IngestError("download_failed", "downloaded file is empty");

@@ -4,12 +4,12 @@
  * video, audio, LUT, pack): links go through the same secure ingest
  * validation + rights assertion + provenance as every other download.
  */
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { access, mkdir, readFile, rm } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
 import { FFMPEG, hasFfmpeg, probe, run } from "../../engine/src/index.ts";
 import { gradeFromReference, type GradeFromReferenceResult } from "../../colour/src/index.ts";
 import type { Op } from "../../core-ir/src/index.ts";
-import { downloadUrl } from "./url-security.ts";
+import { downloadUrl, validatePublicHttpsUrl } from "./url-security.ts";
 import { assertRightsAssertion, IngestError, type Provenance, type RightsAssertion } from "./types.ts";
 
 export type LinkReferenceKind = "video" | "image" | "audio" | "lut" | "pack" | "unknown";
@@ -41,6 +41,7 @@ const STUDIO_FOR: Record<LinkReferenceKind, LinkReference["studio"]> = {
 /** Record a link reference (no download yet) with rights + provenance. */
 export function linkReference(url: string, rights: RightsAssertion, kind?: LinkReferenceKind): LinkReference {
   assertRightsAssertion(rights);
+  validatePublicHttpsUrl(url); // record-only links still must be public https
   const k = kind ?? classifyLinkReference(url);
   return {
     url, kind: k, studio: STUDIO_FOR[k],
@@ -56,6 +57,16 @@ export async function pixelsFromMedia(
   path: string, opts: { atMs?: number; width?: number } = {},
 ): Promise<{ pixels: Uint8ClampedArray; width: number; height: number }> {
   if (!(await hasFfmpeg())) throw new IngestError("ffmpeg_missing", "ffmpeg is required to read reference media");
+  // Missing/empty path is a client error with a clean code, not a raw
+  // ffmpeg failure (which the daemon would surface as a 500 with stderr).
+  if (!path || typeof path !== "string") {
+    throw new IngestError("invalid_option", "reference media path is required");
+  }
+  try {
+    await access(resolve(path));
+  } catch {
+    throw new IngestError("file_not_found", `cannot read reference media "${basename(path)}"`);
+  }
   const width = opts.width ?? 128;
   const args = ["-hide_banner", "-v", "error"];
   if (opts.atMs) args.push("-ss", String(opts.atMs / 1000));
@@ -102,8 +113,11 @@ export async function gradeFromReferenceUrl(
   if (kind !== "image" && kind !== "video" && kind !== "unknown") {
     throw new IngestError("invalid_option", `grade reference must be an image or video link (got ${kind})`);
   }
+  // Validate before parsing for the extension: a malformed/private URL is
+  // a coded IngestError (400), never a bare TypeError from `new URL`.
+  const parsed = validatePublicHttpsUrl(url);
   await mkdir(resolve(destDir), { recursive: true });
-  const ext = extname(new URL(url).pathname) || ".img";
+  const ext = extname(parsed.pathname) || ".img";
   const dest = join(resolve(destDir), `reference-grade${ext}`);
   const dl = await downloadUrl(url, dest, {
     maxBytes: opts.maxBytes ?? 200 * 1024 * 1024,
