@@ -10,6 +10,29 @@ import {
 } from "./presets.ts";
 import type { Rgb } from "../../core-ir/src/index.ts";
 
+/**
+ * Non-finite probe values must fail the gate, never slip past threshold
+ * comparisons (every comparison with NaN is false). Each invalid
+ * measurement is a hard violation; its threshold check is then skipped.
+ */
+function flagNonFinite(
+  violations: Violation[],
+  fields: Array<[string, number | undefined]>,
+  index?: number,
+): void {
+  for (const [field, value] of fields) {
+    if (value !== undefined && !Number.isFinite(value)) {
+      violations.push({
+        code: "qc.invalid-measurement", severity: "hard", index,
+        message: `Measurement ${field} is ${value}; a failed probe must not pass QC — re-measure before export.`,
+        value,
+      });
+    }
+  }
+}
+const isFiniteNum = (v: number | undefined): v is number =>
+  v !== undefined && Number.isFinite(v);
+
 /* ------------------------------ captions ------------------------------ */
 
 export interface CaptionCue {
@@ -30,6 +53,7 @@ export interface CaptionQcResult {
 }
 
 export function captionCps(cue: CaptionCue): number {
+  if (!Number.isFinite(cue.startMs) || !Number.isFinite(cue.endMs)) return NaN;
   const seconds = (cue.endMs - cue.startMs) / 1000;
   const chars = cue.text.replace(/\n/g, "").length;
   return seconds > 0 ? chars / seconds : Infinity;
@@ -55,14 +79,26 @@ export function checkCaptions(
     ? budget.maxLinesVertical : budget.maxLinesLandscape;
   const safeY = budget.safeZoneYPct[orientation];
   const violations: Violation[] = [];
-  let maxSeenCps = 0, sumCps = 0, maxChars = 0;
+  let maxSeenCps = 0, sumCps = 0, cpsCount = 0, maxChars = 0;
 
-  cues.forEach((cue, index) => {
+  // Chronological order for overlap/gap checks; violation indices refer
+  // to this sorted order. Unsorted-but-valid cues must not false-block.
+  const sorted = [...cues].sort((a, b) => a.startMs - b.startMs);
+  sorted.forEach((cue, index) => {
+    flagNonFinite(violations, [
+      ["caption.startMs", cue.startMs], ["caption.endMs", cue.endMs],
+      ["caption.xPct", cue.xPct], ["caption.yPct", cue.yPct],
+      ["caption.emphasisWords", cue.emphasisWords],
+    ], index);
     const durationMs = cue.endMs - cue.startMs;
     const cps = captionCps(cue);
-    if (Number.isFinite(cps)) { maxSeenCps = Math.max(maxSeenCps, cps); sumCps += cps; }
+    // Invalid-duration cues have infinite CPS: keep aggregate metrics
+    // consistent with the hard violation instead of reporting maxCps 0.
+    if (!Number.isNaN(cps)) {
+      maxSeenCps = Math.max(maxSeenCps, cps); sumCps += cps; cpsCount++;
+    }
     if (cps > maxCps) violations.push({ code: "caption.cps", severity: "hard", index, atMs: cue.startMs,
-      message: `Cue ${index} reads at ${cps.toFixed(1)} CPS (hard limit ${maxCps}); split or extend it.`, value: cps, limit: maxCps });
+      message: `Cue ${index} reads at ${Number.isFinite(cps) ? cps.toFixed(1) : "infinite"} CPS (hard limit ${maxCps}); split or extend it.`, value: cps, limit: maxCps });
     else if (cps > targetCps) violations.push({ code: "caption.cps-target", severity: "warn", index, atMs: cue.startMs,
       message: `Cue ${index} reads at ${cps.toFixed(1)} CPS (target ≤${targetCps}).`, value: cps, limit: targetCps });
     if (durationMs < budget.minCueMs) violations.push({ code: "caption.too-short", severity: "hard", index, atMs: cue.startMs,
@@ -91,7 +127,7 @@ export function checkCaptions(
       code: "caption.emphasis-budget", severity: "warn", index, atMs: cue.startMs,
       message: `Cue ${index} emphasises ${cue.emphasisWords} words (budget ${preset.emphasisWordsPerCue}/cue); bouncing every word is an AI tell.`,
       value: cue.emphasisWords, limit: preset.emphasisWordsPerCue });
-    const next = cues[index + 1];
+    const next = sorted[index + 1];
     if (next) {
       const gap = next.startMs - cue.endMs;
       if (gap < 0) violations.push({ code: "caption.overlap", severity: "hard", index, atMs: cue.startMs,
@@ -102,7 +138,7 @@ export function checkCaptions(
   });
   return { violations, metrics: {
     cueCount: cues.length, maxCps: maxSeenCps,
-    meanCps: cues.length ? sumCps / cues.length : 0, maxCharsPerLine: maxChars } };
+    meanCps: cpsCount ? sumCps / cpsCount : 0, maxCharsPerLine: maxChars } };
 }
 
 /* ------------------------------- colour ------------------------------- */
@@ -169,8 +205,22 @@ export function checkColour(
   const splitCap = Math.min(budget.splitToneCap, preset.splitToneCap);
   const violations: Violation[] = [];
   let skinDeviationDeg: number | null = null;
+  flagNonFinite(violations, [
+    ["colour.lutIntensity", input.lutIntensity],
+    ["colour.saturation", input.saturation],
+    ["colour.contrast", input.contrast],
+    ["colour.splitToneStrength", input.splitToneStrength],
+    ["colour.saturatedPixelPct", input.saturatedPixelPct],
+    ["colour.clippedPixelPct", input.clippedPixelPct],
+    ["colour.shotMatchDeltaL", input.shotMatchDeltaL],
+  ]);
 
   (input.skinSamples ?? []).forEach((sample, index) => {
+    const sampleValues = Array.isArray(sample) ? sample : [sample.hueDeg];
+    if (sampleValues.some((v) => !Number.isFinite(v))) {
+      flagNonFinite(violations, [["colour.skinSample", NaN]], index);
+      return;
+    }
     const { deviationDeg, hueDeg } = skinToneDeviation(sample);
     skinDeviationDeg = Math.max(skinDeviationDeg ?? 0, deviationDeg);
     if (deviationDeg > budget.skinDeviationHardDeg) violations.push({
@@ -182,7 +232,7 @@ export function checkColour(
       message: `Skin sample ${index} is ${deviationDeg.toFixed(1)}° off the skin-tone line (warn >${budget.skinDeviationWarnDeg}°).`,
       value: deviationDeg, limit: budget.skinDeviationWarnDeg });
   });
-  if (input.lutIntensity !== undefined) {
+  if (isFiniteNum(input.lutIntensity)) {
     if (input.lutIntensity >= 0.95) violations.push({ code: "colour.lut-full-strength", severity: "hard",
       message: `LUT at ${(input.lutIntensity * 100).toFixed(0)}% strength; full-strength LUTs are the preset tell — default ~60%, re-balance exposure after.`,
       value: input.lutIntensity, limit: lutCap });
@@ -190,7 +240,7 @@ export function checkColour(
       message: `LUT at ${(input.lutIntensity * 100).toFixed(0)}% exceeds the ${(lutCap * 100).toFixed(0)}% cap; needs diff approval.`,
       value: input.lutIntensity, limit: lutCap });
   }
-  if (input.saturation !== undefined) {
+  if (isFiniteNum(input.saturation)) {
     if (input.saturation > satCap * 1.15) violations.push({ code: "colour.oversaturated", severity: "hard",
       message: `Saturation ×${input.saturation.toFixed(2)} far over the ×${satCap.toFixed(2)} cap; global boosts push skin orange.`,
       value: input.saturation, limit: satCap });
@@ -198,23 +248,23 @@ export function checkColour(
       message: `Saturation ×${input.saturation.toFixed(2)} over the ×${satCap.toFixed(2)} cap.`,
       value: input.saturation, limit: satCap });
   }
-  if (input.contrast !== undefined && input.contrast > contrastCap) violations.push({
+  if (isFiniteNum(input.contrast) && input.contrast > contrastCap) violations.push({
     code: "colour.contrast-over-cap", severity: input.contrast > contrastCap * 1.2 ? "hard" : "warn",
     message: `Contrast ×${input.contrast.toFixed(2)} over the ×${contrastCap.toFixed(2)} cap; shape contrast with a gentle S-curve instead.`,
     value: input.contrast, limit: contrastCap });
-  if (input.splitToneStrength !== undefined && input.splitToneStrength > splitCap) violations.push({
+  if (isFiniteNum(input.splitToneStrength) && input.splitToneStrength > splitCap) violations.push({
     code: "colour.split-tone-cliche", severity: "warn",
     message: `Split-tone strength ${input.splitToneStrength.toFixed(2)} over the ${splitCap.toFixed(2)} cap (teal-orange cliché risk); protect skin from the palette.`,
     value: input.splitToneStrength, limit: splitCap });
-  if (input.saturatedPixelPct !== undefined && input.saturatedPixelPct > 5) violations.push({
+  if (isFiniteNum(input.saturatedPixelPct) && input.saturatedPixelPct > 5) violations.push({
     code: "colour.saturation-clipping", severity: input.saturatedPixelPct > 15 ? "hard" : "warn",
     message: `${input.saturatedPixelPct.toFixed(1)}% of pixels beyond 90% vectorscope radius (warn >5%).`,
     value: input.saturatedPixelPct, limit: 5 });
-  if (input.clippedPixelPct !== undefined && input.clippedPixelPct > 1) violations.push({
+  if (isFiniteNum(input.clippedPixelPct) && input.clippedPixelPct > 1) violations.push({
     code: "colour.clipping", severity: input.clippedPixelPct > 5 ? "hard" : "warn",
     message: `${input.clippedPixelPct.toFixed(1)}% of pixels clipped at 0/100 IRE (warn >1%, excl. speculars/sky).`,
     value: input.clippedPixelPct, limit: 1 });
-  if (input.shotMatchDeltaL !== undefined && input.shotMatchDeltaL > 4) violations.push({
+  if (isFiniteNum(input.shotMatchDeltaL) && input.shotMatchDeltaL > 4) violations.push({
     code: "colour.shot-mismatch", severity: "warn",
     message: `Adjacent-shot skin ΔL ${input.shotMatchDeltaL.toFixed(1)}% IRE; match shots to the hero before applying a look.`,
     value: input.shotMatchDeltaL, limit: 4 });
@@ -245,6 +295,9 @@ export function clampGradeRestraint<T extends GradeRestraintInput>(
   const adjustments: GradeAdjustment[] = [];
   (Object.keys(caps) as Array<keyof GradeRestraintInput>).forEach((field) => {
     const v = grade[field];
+    if (v !== undefined && !Number.isFinite(v)) {
+      throw new RangeError(`clampGradeRestraint: ${field} must be finite, got ${v}`);
+    }
     if (v !== undefined && v > caps[field]) {
       out[field] = caps[field];
       adjustments.push({ field, from: v, to: caps[field],
@@ -305,7 +358,10 @@ export interface PhotoQcInput {
 }
 export interface PhotoQcResult {
   violations: Violation[];
-  metrics: { textureRetention: number; haloProxy: number | null; skinHueShiftDeg: number | null };
+  metrics: {
+    textureRetention: number; haloProxy: number | null;
+    skinHueShiftDeg: number | null; skinDeviationDeg: number | null;
+  };
 }
 
 /** Photo QC (§4): keep the permanent (pores, lines, identity), remove only
@@ -316,7 +372,17 @@ export function checkPhoto(
 ): PhotoQcResult {
   const budget = getBudget(opts.format ?? "photo").photo;
   const violations: Violation[] = [];
+  flagNonFinite(violations, [
+    ["photo.haloProxy", input.haloProxy],
+    ["photo.skinHueBeforeDeg", input.skinHueBeforeDeg],
+    ["photo.skinHueAfterDeg", input.skinHueAfterDeg],
+    ["photo.saturation", input.saturation],
+    ["photo.lutIntensity", input.lutIntensity],
+  ]);
   const retention = textureRetention(input.before, input.after);
+  if (!Number.isFinite(retention)) {
+    flagNonFinite(violations, [["photo.textureRetention", retention]]);
+  }
   if (retention < budget.textureRetentionHard) violations.push({
     code: "photo.over-smoothed", severity: "hard",
     message: `Texture retention ${retention.toFixed(2)} (hard floor ${budget.textureRetentionHard}); skin reads plastic/waxy — blend back the original or lower strength.`,
@@ -338,13 +404,15 @@ export function checkPhoto(
   if (halo === null && input.beforeSamples && input.afterSamples) {
     halo = haloProxy(input.beforeSamples, input.afterSamples);
   }
-  if (halo !== null && halo > budget.haloProxyWarn) violations.push({
+  if (halo !== null && !Number.isFinite(halo)) {
+    flagNonFinite(violations, [["photo.haloProxy", halo]]);
+  } else if (halo !== null && halo > budget.haloProxyWarn) violations.push({
     code: "photo.halo", severity: halo > budget.haloProxyHard ? "hard" : "warn",
     message: `Halo/oversharpen proxy ${halo.toFixed(2)} (warn >${budget.haloProxyWarn}); reduce clarity/sharpening on skin.`,
     value: halo, limit: budget.haloProxyWarn });
 
   let shift: number | null = null;
-  if (input.skinHueBeforeDeg !== undefined && input.skinHueAfterDeg !== undefined) {
+  if (isFiniteNum(input.skinHueBeforeDeg) && isFiniteNum(input.skinHueAfterDeg)) {
     shift = angularDeviation(input.skinHueAfterDeg, input.skinHueBeforeDeg);
     if (shift > budget.skinHueShiftWarnDeg) violations.push({
       code: "photo.skin-hue-shift", severity: shift > budget.skinHueShiftHardDeg ? "hard" : "warn",
@@ -356,7 +424,9 @@ export function checkPhoto(
     { skinSamples: input.skinSamples, saturation: input.saturation, lutIntensity: input.lutIntensity },
     { format: opts.format ?? "photo", preset: opts.preset });
   violations.push(...colour.violations);
-  return { violations, metrics: { textureRetention: retention, haloProxy: halo, skinHueShiftDeg: shift } };
+  return { violations, metrics: {
+    textureRetention: retention, haloProxy: halo, skinHueShiftDeg: shift,
+    skinDeviationDeg: colour.metrics.skinDeviationDeg } };
 }
 
 /* ------------------------------ loudness ------------------------------ */
@@ -404,6 +474,11 @@ export function checkLoudness(input: LoudnessInput): LoudnessResult {
   const target = LUFS_TARGETS[input.platform ?? "social"];
   const deviation = input.integratedLufs - target.integratedLufs;
   const violations: Violation[] = [];
+  flagNonFinite(violations, [
+    ["loudness.integratedLufs", input.integratedLufs],
+    ["loudness.truePeakDbtp", input.truePeakDbtp],
+    ["loudness.lraLu", input.lraLu],
+  ]);
   if (Math.abs(deviation) > 1) violations.push({
     code: "loudness.off-target", severity: "hard",
     message: `Integrated ${input.integratedLufs.toFixed(1)} LUFS is ${Math.abs(deviation).toFixed(1)} LU ${deviation > 0 ? "hotter" : "quieter"} than the ${target.integratedLufs} LUFS target; normalise instead of limiting harder.`,
@@ -412,7 +487,7 @@ export function checkLoudness(input: LoudnessInput): LoudnessResult {
     code: "loudness.true-peak", severity: "hard",
     message: `True peak ${input.truePeakDbtp.toFixed(1)} dBTP exceeds ${target.truePeakMaxDbtp} dBTP; intersample peaks will clip on encode.`,
     value: input.truePeakDbtp, limit: target.truePeakMaxDbtp });
-  if (input.isMusic && input.lraLu !== undefined && input.lraLu < 4) violations.push({
+  if (input.isMusic && isFiniteNum(input.lraLu) && input.lraLu < 4) violations.push({
     code: "loudness.squashed", severity: "warn",
     message: `Loudness range ${input.lraLu.toFixed(1)} LU (<4); dynamics come from arrangement before compression.`,
     value: input.lraLu, limit: 4 });

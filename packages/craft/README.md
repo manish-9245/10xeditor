@@ -6,8 +6,8 @@ caption/colour/photo/music QC, systematic MIDI humanisation, loudness targets,
 confidence routing, and the `evaluateCraft` export QC gate.
 
 Pure functions, zero dependencies, erasable TypeScript (runs under Node type
-stripping). Source research: `HUMAN_CRAFT_RESEARCH.md`; summary and Director
-enforcement guidance: `docs/human-craft.md`.
+stripping). Summary and Director enforcement guidance:
+[`docs/human-craft.md`](../../docs/human-craft.md).
 
 ```ts
 import { evaluateCraft, humaniseNotes, scoreCut, routeDecision } from "@10xeditor/craft";
