@@ -1,0 +1,29 @@
+{
+  "id": "teal-orange-grade",
+  "name": "Teal & Orange",
+  "version": "1.0.0",
+  "kind": "grade",
+  "description": "Blockbuster teal shadows and warm skin: cooled lift, warmed gain, gentle saturation lift.",
+  "author": "10xeditor",
+  "license": "MIT",
+  "tags": ["cinematic", "blockbuster"],
+  "payload": {
+    "grade": {
+      "id": "grade_teal_orange",
+      "name": "Teal & Orange",
+      "cdl": {
+        "slope": [1.08, 1.0, 0.92],
+        "offset": [-0.01, 0.0, 0.02],
+        "power": [0.98, 1.0, 1.04],
+        "saturation": 1.18
+      },
+      "wheels": {
+        "lift": [0.0, 0.02, 0.05],
+        "gamma": [1.0, 1.0, 1.0],
+        "gain": [1.06, 1.0, 0.94]
+      },
+      "temperature": 250,
+      "tint": 0
+    }
+  }
+}

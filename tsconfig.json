@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base.json",
+  "include": [
+    "packages/core-ir/src", "packages/core-ir/test",
+    "packages/providers/src", "packages/providers/test",
+    "packages/packs/src", "packages/packs/test",
+    "packages/mcp-server/src", "packages/mcp-server/test",
+    "apps/daemon/src", "apps/daemon/test"
+  ]
+}
