@@ -158,7 +158,7 @@ Plus, across every studio:
 | Brain | What you need | Best for |
 |---|---|---|
 | **Your coding tool** | Your existing coding agent, connected over MCP | Directing with the agent you already use |
-| **API key (optional)** | Your own key; detection/routing today, invocation planned | Frontier-model judgment + vision QC (planned) |
+| **API key (optional)** | Your own key; detection/routing today, invocation via daemon | Frontier-model judgment + vision QC (planned) |
 | **Local / builtin** | Nothing — rule-based Director; local transcription adapter when installed | Privacy, zero cost, aeroplane mode |
 
 Honest status: the **builtin rule-based brain is the only brain the Director
@@ -201,7 +201,7 @@ flowchart LR
     studio <--> daemon
     builtin --> director
     coding -->|MCP tools| director
-    apikey -.->|invocation planned| director
+    apikey -.->|invocation via daemon| director
     director -->|ops| ir
     daemon --- ir
     ir --> engine
@@ -258,11 +258,24 @@ local-first workflow as it lands.
   **Daemon** projects/ops/undo/providers/packs + render/jobs/probe/QC/
   variants/Director/ingest endpoints on `127.0.0.1` only.
 
+- **Gap-closure pass (2026-12-31):** real-media studio wiring (daemon
+  asset upload/Range serve, import → real preview → render by assetId,
+  AgentChat via daemon Director), multi-track compositor (PiP/blend/
+  adjustment layers) + 5 transitions, titles/lower-thirds (ASS burn-in),
+  shape masks + chroma/luma key with QC warnings, tracking + vidstab
+  stabilisation (graceful absence), 10-effect pack + speed ramps +
+  keyframe editor, audio repair (denoise/dehum/declick/EQ/comp/loudnorm)
+  + stems (model tools graceful, centre-channel fallback), provider +
+  whisper invocation (sandboxed, fake-binary tested), photo
+  select-subject/background-replace/remove-inpaint, multicam sync
+  (cross-correlation) + speaker auto-cut. Panels mounted in studio;
+  some are props/sample-driven until store wiring lands — see roadmap.
+
 **Planned, not shipped yet:** the polished M1 hero MVP end to end (real
-face/speaker tracking, provider invocation, sample project), published
+real face/object detector model, sample project), published
 `npx 10xeditor`, real-media WebGPU/WebCodecs preview compositor with
 golden-frame export parity, timeline interchange (OTIO/FCPXML/EDL),
-title/transition packs (the validator rejects them today), pack registry/
+pack registry/
 gallery, HDR/colour-managed pipeline, desktop packaging, and the CI
 workflow landing in `.github/workflows/` (paste-ready in
 [docs/ci/](docs/ci/README.md) — it needs the maintainer's own account).
@@ -305,7 +318,7 @@ Be kind: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 **Do I need an API key or an account?**
 No. The builtin/local path needs neither. A coding tool over MCP or your own
-API key are optional upgrades (API-key invocation is planned; detection ships
+API key are optional upgrades (invocation ships; detection too
 today).
 
 **Does my footage leave my machine?**

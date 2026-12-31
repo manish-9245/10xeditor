@@ -10,8 +10,11 @@ import {
 import { builtinPacks, type Pack } from "../../../packages/packs/src/index.ts";
 import { MemoryStore, type ProjectStore } from "./store.ts";
 import { createEngineContext, handleEngineRoute } from "./engine-routes.ts";
-import { Director, type DirectorPlan } from "../../../packages/director/src/index.ts";
+import { Director, DirectorError, type DirectorPlan } from "../../../packages/director/src/index.ts";
 import { handleIngestRoute } from "./ingest-routes.ts";
+import { AssetStore, handleAssetRoute, type AssetMetadata } from "./assets.ts";
+import { handleBrainRoute, type BrainContext } from "./brain-routes.ts";
+import type { WhisperAdapter } from "../../../packages/captions/src/whisper.ts";
 import { MAX_BODY_BYTES, isLocalOrigin, readJsonObject, readJsonValue, sendJson } from "./http.ts";
 
 export const DAEMON_VERSION = "0.1.0";
@@ -31,6 +34,18 @@ export interface DaemonOptions {
   jobsDir?: string;
   /** When set, engine input/output paths must resolve under one root. */
   allowedRoots?: string[];
+  /** Directory for the content-addressed asset store (TENX_ASSETS_DIR). */
+  assetsDir?: string;
+  /** Upload size cap in bytes (TENX_MAX_ASSET_BYTES, default 512 MB). */
+  maxAssetBytes?: number;
+  /** Injectable asset probe for tests; defaults to ffprobe. */
+  probeAsset?: (path: string) => Promise<{ durationMs?: number; width?: number; height?: number; fps?: number; hasVideo?: boolean; hasAudio?: boolean; format?: string }>;
+  /** Injectable provider invocation for tests; defaults to real calls. */
+  invokeProviderFn?: BrainContext["invokeFn"];
+  /** Injectable whisper adapter for tests; defaults to whisper.cpp. */
+  whisperAdapter?: WhisperAdapter;
+  /** Timeout for provider invocation (coding tool / local / API). */
+  providerTimeoutMs?: number;
 }
 
 export function createDaemon(opts: DaemonOptions = {}): Server {
@@ -39,12 +54,18 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
   const startedAt = Date.now();
   // One job manager for every job path (POST /render, POST /jobs, GET
   // /jobs, cancel/resume): there is no separate legacy stub job store.
+  const assetStore = new AssetStore({
+    dir: opts.assetsDir,
+    maxBytes: opts.maxAssetBytes,
+    probeFn: opts.probeAsset,
+  });
   const engineCtx = createEngineContext({
     getProject: (id: string) => store.get(id),
     jobsDir: opts.jobsDir,
     allowedRoots: opts.allowedRoots,
     maxBodyBytes: MAX_BODY_BYTES,
     stubJobDelayMs: opts.jobTickMs,
+    resolveAssetPath: (assetId: string) => assetStore.pathFor(assetId),
   });
   const director = new Director();
   // Per-project serialisation of read-modify-write cycles. Without this,
@@ -106,8 +127,9 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
       if (isLocalOrigin(origin)) {
         res.writeHead(204, {
           "access-control-allow-origin": origin,
-          "access-control-allow-methods": "GET, POST, OPTIONS",
-          "access-control-allow-headers": "content-type, authorization, x-tenx-token",
+          "access-control-allow-methods": "GET, POST, HEAD, OPTIONS",
+          "access-control-allow-headers": "content-type, authorization, x-tenx-token, x-file-name, range",
+          "access-control-expose-headers": "content-range, accept-ranges, content-length, etag",
           "access-control-max-age": "600",
           vary: "Origin",
         });
@@ -147,6 +169,10 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
             "GET /packs", "POST /render", "POST /jobs", "GET /jobs", "GET /jobs/:id",
             "POST /jobs/:id/cancel", "POST /jobs/:id/resume", "POST /probe", "POST /qc", "POST /variants",
             "POST /director/plan", "POST /director/approve", "POST /director/qc",
+            "POST /assets?name=clip.mp4&projectId=", "GET /assets", "GET /assets/:id",
+            "GET /assets/:id/content (Range)", "POST /assets/:id/probe",
+            "POST /projects/:id/sync", "POST /providers/invoke",
+            "POST /captions/transcribe", "GET /captions/whisper",
             "GET /ingest/status", "POST /ingest/url", "POST /ingest/youtube", "POST /ingest/metadata",
             "POST /ingest/reference", "POST /ingest/grade-reference", "POST /ingest/extract-audio", "POST /ingest/link",
           ],
@@ -254,6 +280,37 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
         return;
       }
 
+      if (await handleAssetRoute(req, res, {
+        store: assetStore,
+        attachToProject: async (projectId: string, asset: AssetMetadata) => {
+          let attached = false;
+          await withProjectLock(projectId, async () => {
+            const project = store.get(projectId);
+            if (!project) return;
+            attached = true;
+            if (project.assets.some((a) => a.id === asset.id)) return;
+            const result = applyOps(project, [{
+              type: "asset.add",
+              asset: {
+                id: asset.id, kind: asset.kind, name: asset.name, uri: asset.uri,
+                durationMs: asset.durationMs, width: asset.width, height: asset.height,
+                hash: asset.sha256,
+              },
+            }], { actor: "studio-import" });
+            await store.put(result.project);
+          });
+          return attached;
+        },
+      })) return;
+      if (await handleBrainRoute(req, res, {
+        getProject: (id: string) => store.get(id),
+        getProviders,
+        rememberPlan: (projectId: string, plan: DirectorPlan) => { plans.set(projectId, plan); },
+        assetPath: (assetId: string) => assetStore.pathFor(assetId),
+        invokeFn: opts.invokeProviderFn,
+        whisper: opts.whisperAdapter,
+        providerTimeoutMs: opts.providerTimeoutMs,
+      })) return;
       if (await handleIngestRoute(req, res, { getProject: (id) => store.get(id), putProject: (p) => withProjectLock(p.id, async () => {
           const fresh = store.get(p.id);
           // Merge assets added by ingest onto the freshest project so a
@@ -268,16 +325,65 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
         }) })) return;
       if (await handleEngineRoute(req, res, engineCtx)) return;
 
-      if (method === "POST" && (path === "/director/plan" || path === "/director/approve" || path === "/director/qc")) {
+      const syncMatch = path.match(/^\/projects\/([^/]+)\/sync$/);
+      if (method === "POST" && syncMatch) {
+        // Studio -> daemon state sync: the studio timeline (real clips with
+        // assetIds) replaces the daemon project's timeline/assets so
+        // Director planning and project renders operate on what the user
+        // actually sees. Op-log history is preserved; stored plans are
+        // dropped because they were made against the old state.
+        const projectId = decodeURIComponent(syncMatch[1]);
+        const body = await readJson(req);
+        const timeline = body.timeline as Project["timeline"] | undefined;
+        if (!timeline || !Array.isArray(timeline.tracks)) {
+          fail(req, res, 400, "invalid_timeline", "sync needs {timeline:{fps,width,height,tracks}, assets:[...]}");
+          return;
+        }
+        const rawAssets = Array.isArray(body.assets) ? body.assets as Project["assets"] : [];
+        const assets: Project["assets"] = [];
+        for (const asset of rawAssets) {
+          const uri = typeof asset?.uri === "string" ? asset.uri : "";
+          if (uri.startsWith("asset://") || !uri) {
+            const storeId = uri.startsWith("asset://") ? uri.slice("asset://".length) : asset.id;
+            const meta = await assetStore.get(storeId);
+            if (!meta) {
+              fail(req, res, 404, "asset_not_found", `asset "${storeId}" is not in the daemon asset store; upload it first (POST /assets)`);
+              return;
+            }
+            assets.push({
+              id: meta.id, kind: meta.kind, name: meta.name, uri: meta.uri,
+              durationMs: meta.durationMs, width: meta.width, height: meta.height, hash: meta.sha256,
+            });
+          } else {
+            assets.push(asset);
+          }
+        }
+        let synced: Project | undefined;
+        await withProjectLock(projectId, async () => {
+          const project = store.get(projectId);
+          if (!project) return;
+          synced = {
+            ...project,
+            timeline,
+            assets,
+            colourGrades: Array.isArray(body.colourGrades)
+              ? body.colourGrades as Project["colourGrades"] : project.colourGrades,
+            updatedAt: new Date().toISOString(),
+          };
+          plans.delete(projectId);
+          await store.put(synced);
+        });
+        if (!synced) { fail(req, res, 404, "project_not_found", `no project "${projectId}"`); return; }
+        send(req, res, 200, { project: synced });
+        return;
+      }
+
+      if (method === "POST" && (path === "/director/approve" || path === "/director/qc")) {
         const body = await readJson(req);
         const project = typeof body.projectId === "string" ? store.get(body.projectId) : undefined;
         if (!project) { fail(req, res, 404, "project_not_found", "director needs a valid projectId"); return; }
         if (path === "/director/qc") { send(req, res, 200, { qc: director.qc(project) }); return; }
-        if (path === "/director/plan") {
-          const plan = await director.plan(String(body.prompt ?? ""), project);
-          plans.set(project.id, plan);
-          send(req, res, 200, { plan }); return;
-        }
+        // /director/plan is served by brain-routes (provider-aware).
         const plan = plans.get(project.id);
         if (!plan) { fail(req, res, 404, "plan_not_found", "no stored plan; call /director/plan first"); return; }
         await withProjectLock(project.id, async () => {
@@ -291,6 +397,11 @@ export function createDaemon(opts: DaemonOptions = {}): Server {
 
       fail(req, res, 404, "not_found", `no endpoint ${method} ${path}`);
     } catch (e) {
+      if (e instanceof DirectorError) {
+        const status = e.code === "stale_plan" || e.code === "flagged_steps" || e.code === "invalid_state" ? 409 : 400;
+        send(req, res, status, { error: { code: e.code, message: e.message } });
+        return;
+      }
       if (e instanceof OpError) {
         const status = e.code === "body_too_large" ? 413 : 400;
         send(req, res, status, { error: { code: e.code, message: e.message, opIndex: e.opIndex } });

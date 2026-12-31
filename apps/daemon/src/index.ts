@@ -1,9 +1,17 @@
 import { createDaemon } from "./server.ts";
-import { JsonFileStore, MemoryStore } from "./store.ts";
+import { JsonFileStore, MemoryStore, type ProjectStore } from "./store.ts";
+import { parsePort } from "./http.ts";
 
-const port = Number(process.env.PORT ?? 4317);
+let port: number;
+let store: ProjectStore;
 const dataFile = process.env.TENX_DATA_FILE;
-const store = dataFile ? new JsonFileStore(dataFile) : new MemoryStore();
+try {
+  port = parsePort(process.env.PORT);
+  store = dataFile ? new JsonFileStore(dataFile) : new MemoryStore();
+} catch (e) {
+  console.error(`10xeditor daemon: ${e instanceof Error ? e.message : String(e)}`);
+  process.exit(1);
+}
 
 const server = createDaemon({ store, token: process.env.TENX_TOKEN || undefined });
 
@@ -11,6 +19,7 @@ const server = createDaemon({ store, token: process.env.TENX_TOKEN || undefined 
 server.listen(port, "127.0.0.1", () => {
   console.log(`10xeditor daemon listening on http://127.0.0.1:${port}`);
   console.log(`store: ${store.kind}${dataFile ? ` (${dataFile})` : " (set TENX_DATA_FILE to persist projects)"}`);
+  console.log(`assets: ${process.env.TENX_ASSETS_DIR ?? "~/.10xeditor/assets"} (content-addressed uploads, Range-served)`);
   console.log(process.env.TENX_TOKEN ? "auth: TENX_TOKEN required" : "auth: open on localhost (set TENX_TOKEN to require a bearer token)");
 });
 

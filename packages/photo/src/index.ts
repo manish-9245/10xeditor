@@ -5,3 +5,5 @@ export * from "./codec.ts";
 export * from "./batch.ts";
 export * from "./flatten.ts";
 export * from "./ffmpeg.ts";
+export * from "./subject.ts";
+export * from "./inpaint.ts";

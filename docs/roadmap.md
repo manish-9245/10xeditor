@@ -42,6 +42,15 @@ creator framing) → weekly recipe content engine; MCP/skills registries.
 **Gate:** activation (first successful export) measured; no launch claim
 without a shipped, reproducible feature.
 
+## Gap-closure pass (2026-12-31, shipped locally)
+Real-media wiring, multi-track compositor + transitions, titles,
+masking/keying, tracking/stabilisation, effects/speed/keyframes, audio
+repair/stems, provider/whisper invocation, photo select/remove,
+multicam sync/auto-cut — implemented + tested; graceful absence where a
+model/binary is required (face detector, stem model, whisper, vidstab).
+Remaining wiring: store-connect new panels, daemon audio-repair routes,
+token-auth preview URLs, bundled whisper download.
+
 ## Later (explicitly not now)
 Tauri desktop packaging, collaboration (CRDT over op-log), generative
 video/voice cloning (consent + provenance first), hosted sync/render

@@ -1,0 +1,5 @@
+{
+  "app": { "windows": [{ "label": "main", "titleBarStyle": "Visible", "hiddenTitle": false,
+    "windowEffects": { "effects": ["mica", "acrylic"], "state": "active" } }] },
+  "bundle": { "targets": ["nsis"] }
+}

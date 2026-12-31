@@ -20,7 +20,10 @@
     "test:report": "node scripts/test-report.mjs",
     "test:goldens:update": "node scripts/update-goldens.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "start": "node bin/10xeditor.mjs"
+    "start": "node bin/10xeditor.mjs",
+    "desktop:dev": "npm --prefix apps/desktop run dev",
+    "desktop:build": "npm --prefix apps/desktop run build",
+    "studio:build": "npm --prefix apps/studio run build"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

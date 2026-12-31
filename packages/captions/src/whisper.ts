@@ -6,7 +6,11 @@
  * { available: false, ... } so callers can fall back (manual captions,
  * a coding tool, an API key — user's choice, none required). A binary
  * that exists but exits non-zero is likewise reported unavailable;
- * only output read/parse failures reject.
+ * only output read/parse failures reject. Invocation is bounded: argv
+ * only (no shell), sandbox cwd (the temp output dir), a timeout and an
+ * output cap that kill the process group, and validated options — a
+ * hung or spewing binary degrades to { available: false }, never a
+ * wedged daemon.
  */
 import { spawn } from "node:child_process";
 import { access, mkdtemp, readFile, rm } from "node:fs/promises";
@@ -26,12 +30,19 @@ export interface WhisperDetectResult {
 }
 
 export interface WhisperTranscribeOptions {
+  /** BCP-47-ish code ("en", "hi", "auto"); anything else is dropped. */
   language?: string;
-  /** Prompt/context hint passed as --prompt. */
+  /** Prompt/context hint passed as --prompt (single argv element). */
   prompt?: string;
+  /** Clamped to 1..64. */
   threads?: number;
   translate?: boolean;
+  /** Caller-trusted extra argv (never build these from user text). */
   extraArgs?: readonly string[];
+  /** Kill whisper after this long. Default 10 minutes. */
+  timeoutMs?: number;
+  /** Kill whisper if stdout+stderr exceed this. Default 1 MB. */
+  maxOutputBytes?: number;
 }
 
 export type WhisperTranscribeResult =
@@ -39,7 +50,19 @@ export type WhisperTranscribeResult =
   | { available: false; reason: string; text: ""; cues: []; words: [] };
 
 export interface SpawnResult { code: number | null; stdout: string; stderr: string }
-export type SpawnFn = (command: string, args: string[]) => Promise<SpawnResult>;
+export interface SpawnLimits { cwd: string; timeoutMs: number; maxOutputBytes: number }
+export type SpawnFn = (command: string, args: string[], limits?: SpawnLimits) => Promise<SpawnResult>;
+
+/** Thrown by the default spawn on timeout / output cap; transcribe()
+ *  converts it to a graceful { available: false } result. */
+export class WhisperSpawnError extends Error {
+  code: "timeout" | "output_too_large";
+  constructor(code: "timeout" | "output_too_large", message: string) {
+    super(message);
+    this.name = "WhisperSpawnError";
+    this.code = code;
+  }
+}
 
 export interface WhisperAdapterOptions {
   binaryPath?: string;
@@ -71,15 +94,58 @@ async function fileExists(path: string): Promise<boolean> {
   try { await access(path, constants.R_OK); return true; } catch { return false; }
 }
 
-function defaultSpawn(command: string, args: string[]): Promise<SpawnResult> {
+function defaultSpawn(command: string, args: string[], limits?: SpawnLimits): Promise<SpawnResult> {
+  const timeoutMs = limits?.timeoutMs ?? 600_000;
+  const maxOutputBytes = limits?.maxOutputBytes ?? 1_000_000;
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { shell: false });
+    const child = spawn(command, args, {
+      shell: false,
+      cwd: limits?.cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      // Own process group so timeout/cap kills reach any helpers too.
+      detached: process.platform !== "win32",
+    });
+    const killTree = (signal: NodeJS.Signals) => {
+      if (process.platform !== "win32" && child.pid) {
+        try { process.kill(-child.pid, signal); return; } catch { /* group gone */ }
+      }
+      try { child.kill(signal); } catch { /* already gone */ }
+    };
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (d) => { stdout += d; });
-    child.stderr.on("data", (d) => { stderr += d; });
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    let bytes = 0;
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const kill = (code: "timeout" | "output_too_large", message: string) => {
+      killTree("SIGTERM");
+      const hard = setTimeout(() => killTree("SIGKILL"), 2_000);
+      hard.unref?.();
+      finish(() => reject(new WhisperSpawnError(code, message)));
+    };
+    const timer = setTimeout(
+      () => kill("timeout", `whisper-cli timed out after ${timeoutMs}ms and was killed`),
+      timeoutMs,
+    );
+    timer.unref?.();
+    const onData = (sink: "stdout" | "stderr") => (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > maxOutputBytes) {
+        kill("output_too_large", `whisper-cli output exceeded the ${maxOutputBytes}-byte cap and was killed`);
+        return;
+      }
+      if (sink === "stdout") stdout += chunk.toString("utf8");
+      else stderr += chunk.toString("utf8");
+    };
+    child.stdout.on("data", onData("stdout"));
+    child.stderr.on("data", onData("stderr"));
+    child.on("error", (err) => finish(() => reject(err)));
+    child.on("close", (code) => finish(() => resolve({ code, stdout, stderr })));
   });
 }
 
@@ -89,9 +155,15 @@ export function buildWhisperArgs(
   options: WhisperTranscribeOptions = {},
 ): string[] {
   const args = ["-m", modelPath, "-f", audioPath, "-ojf", "-of", outputPrefix, "-np"];
-  if (options.language) args.push("-l", options.language);
-  if (options.prompt) args.push("--prompt", options.prompt);
-  if (options.threads) args.push("-t", String(options.threads));
+  // Validate rather than pass through: a language value must never be
+  // able to smuggle extra flags, and threads stays in a sane range.
+  if (options.language && /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$|^auto$/.test(options.language)) {
+    args.push("-l", options.language);
+  }
+  if (options.prompt) args.push("--prompt", options.prompt.slice(0, 1000));
+  if (options.threads && Number.isFinite(options.threads)) {
+    args.push("-t", String(Math.max(1, Math.min(64, Math.round(options.threads)))));
+  }
   if (options.translate) args.push("--translate");
   if (options.extraArgs) args.push(...options.extraArgs);
   return args;
@@ -218,14 +290,24 @@ export function createWhisperAdapter(options: WhisperAdapterOptions = {}): Whisp
     if (!found.available || !found.binaryPath || !found.modelPath) {
       return { available: false, reason: found.reason ?? "whisper.cpp unavailable", text: "", cues: [], words: [] };
     }
+    if (!(await (options.existsFn ?? fileExists)(audioPath))) {
+      return { available: false, reason: `audio file not found: ${audioPath}`, text: "", cues: [], words: [] };
+    }
     const dir = await mkdtemp(join(tmpdir(), "10xeditor-whisper-"));
     const outputPrefix = join(dir, "transcript");
     try {
       const args = buildWhisperArgs(found.modelPath, audioPath, outputPrefix, transcribeOptions);
       let result: SpawnResult;
       try {
-        result = await spawnFn(found.binaryPath, args);
+        result = await spawnFn(found.binaryPath, args, {
+          cwd: dir,
+          timeoutMs: transcribeOptions.timeoutMs ?? 600_000,
+          maxOutputBytes: transcribeOptions.maxOutputBytes ?? 1_000_000,
+        });
       } catch (err) {
+        if (err instanceof WhisperSpawnError) {
+          return { available: false, reason: err.message, text: "", cues: [], words: [] };
+        }
         const code = (err as NodeJS.ErrnoException)?.code;
         if (code === "ENOENT") {
           return { available: false, reason: `whisper binary vanished: ${found.binaryPath}`, text: "", cues: [], words: [] };
