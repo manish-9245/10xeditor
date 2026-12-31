@@ -1,6 +1,9 @@
 # @10xeditor/music
 
-Deterministic music generation + pure-JS synth. Zero dependencies, erasable TS.
+Deterministic music generation + pure-JS synth. No external runtime
+dependencies (only the workspace `@10xeditor/core-ir` types), erasable TS.
+Note velocities are MIDI velocities (0-127); legacy 0-1 fractional
+velocities are normalised by the synth/MIDI paths.
 
 ```ts
 import { generateMusic, scoreToVideo, renderToWav, renderStems, exportMidi } from "@10xeditor/music";
@@ -24,3 +27,16 @@ Also: `importMidi`, `transposeMusic`, `changeTempo`, `reharmonise`,
 `encodeWav` / `decodeWav`, theory helpers (`parseKey`, `isInKey`, `chordPitches`).
 
 Test: `node --test test/*.test.ts`
+
+## Theory, groove, arrangement, remixing
+
+Genres now also include `hiphop | trap | jazz | folk`; modes include lydian,
+phrygian, locrian, harmonic/melodic minor (`MODE_INFO`, `SCALE_LIBRARY`).
+Opt-in generation upgrades: `generateMusic({ voiceLeading: true, groove: true,
+arrangement: true })` — DP voice-led chords, per-lane swing/humanisation
+(`GROOVE_PROFILES`, `humaniseNotes`), section/energy arrangement
+(`buildArrangement`, `applyArrangement`). Motif melody: `generateMotif` +
+`developMotif`. Harmonic mixing/remix: `camelotCode`, `keyCompatibility`,
+`compatibleKeys`, `bpmCompatibility`, `mashupScore`, `ffmpegStretchPlan`,
+`planRemix`, `chopPoints`, `MASTERING_PRESETS`, `sidechainSettings`.
+Research and caveats: `docs/music-theory.md`.

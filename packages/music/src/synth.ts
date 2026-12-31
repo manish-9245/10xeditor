@@ -8,6 +8,7 @@ import type { MidiNote, MusicIR, MusicTrack } from "../../core-ir/src/types.ts";
 import { musicDurationBeats } from "./generate.ts";
 import { midiToFreq, seededRng } from "./theory.ts";
 import { encodeWav, peakLevel, rmsLevel, type AudioBuffer } from "./wav.ts";
+import { velocityToFraction } from "./velocity.ts";
 
 export interface RenderOptions {
   sampleRate?: number;          // default 44100
@@ -55,7 +56,7 @@ function renderNote(out: Float32Array, sr: number, note: MidiNote, secPerBeat: n
   const dur = note.durationBeats * secPerBeat;
   const total = Math.floor((dur + v.release) * sr);
   const freq = midiToFreq(note.pitch);
-  const vel = note.velocity ?? 0.8;
+  const vel = velocityToFraction(note.velocity);
   const alpha = 1 - Math.exp((-2 * Math.PI * v.cutoff) / sr);
   let lp = 0;
   for (let i = 0; i < total; i++) {
@@ -72,7 +73,7 @@ function renderNote(out: Float32Array, sr: number, note: MidiNote, secPerBeat: n
 
 function renderDrum(out: Float32Array, sr: number, note: MidiNote, secPerBeat: number, gainL: number, gainR: number): void {
   const start = Math.floor(note.startBeat * secPerBeat * sr);
-  const vel = note.velocity ?? 0.8;
+  const vel = velocityToFraction(note.velocity);
   const rng = seededRng(`drum-${note.pitch}-${note.startBeat.toFixed(3)}`); // deterministic noise
   const put = (i: number, s: number) => {
     const idx = (start + i) * 2;
@@ -139,6 +140,18 @@ function delayFx(samples: Float32Array, sr: number, wet: number, secPerBeat: num
   }
 }
 
+/** Gain that loudness-normalisation would apply to this buffer (1 = none). */
+function normalizationGain(audio: AudioBuffer, opts: RenderOptions): number {
+  const rms = rmsLevel(audio), peak = peakLevel(audio);
+  if (!(rms > 0 && peak > 0)) return 1;
+  const target = Math.pow(10, (opts.targetRmsDb ?? -15) / 20);
+  return Math.min(target / rms, 0.92 / peak);
+}
+function applyGain(audio: AudioBuffer, gain: number): void {
+  if (gain === 1) return;
+  for (let i = 0; i < audio.samples.length; i++) audio.samples[i] *= gain;
+}
+
 /** Render a score to a stereo float buffer. */
 export function renderMusic(music: MusicIR, opts: RenderOptions = {}): AudioBuffer {
   const sr = opts.sampleRate ?? 44100;
@@ -164,14 +177,7 @@ export function renderMusic(music: MusicIR, opts: RenderOptions = {}): AudioBuff
   const master = Math.pow(10, (opts.masterGainDb ?? 0) / 20);
   for (let i = 0; i < samples.length; i++) samples[i] = Math.tanh(samples[i] * master * 1.15);
   const audio: AudioBuffer = { sampleRate: sr, channels: 2, samples };
-  if (opts.normalize !== false) {
-    const rms = rmsLevel(audio), peak = peakLevel(audio);
-    if (rms > 0 && peak > 0) {
-      const target = Math.pow(10, (opts.targetRmsDb ?? -15) / 20);
-      const g = Math.min(target / rms, 0.92 / peak);
-      for (let i = 0; i < samples.length; i++) samples[i] *= g;
-    }
-  }
+  if (opts.normalize !== false) applyGain(audio, normalizationGain(audio, opts));
   return audio;
 }
 
@@ -180,11 +186,26 @@ export function renderToWav(music: MusicIR, opts: RenderOptions = {}): Uint8Arra
 }
 
 export interface Stem { trackId: string; name: string; instrument?: string; audio: AudioBuffer; wav: Uint8Array }
-/** Render each track solo (same length/fx settings) for stem export. */
+/**
+ * Render each track solo (same length/fx settings) for stem export.
+ * Stems share ONE master gain (derived from the full mix, peak-capped
+ * across stems) instead of each being normalised independently, so the
+ * score's mix balance survives stem export.
+ */
 export function renderStems(music: MusicIR, opts: RenderOptions = {}): Stem[] {
   const beats = opts.durationBeats ?? musicDurationBeats(music);
-  return music.tracks.map((t) => {
-    const audio = renderMusic(music, { ...opts, trackIds: [t.id], durationBeats: beats });
+  const raw = music.tracks.map((t) =>
+    renderMusic(music, { ...opts, normalize: false, trackIds: [t.id], durationBeats: beats }));
+  let gain = 1;
+  if (opts.normalize !== false) {
+    const mix = renderMusic(music, { ...opts, normalize: false, durationBeats: beats });
+    gain = normalizationGain(mix, opts);
+    const stemPeak = Math.max(0, ...raw.map((a) => peakLevel(a)));
+    if (stemPeak > 0) gain = Math.min(gain, 0.92 / stemPeak);
+  }
+  return music.tracks.map((t, i) => {
+    const audio = raw[i];
+    applyGain(audio, gain);
     return { trackId: t.id, name: t.name, instrument: t.instrument, audio, wav: encodeWav(audio) };
   });
 }
