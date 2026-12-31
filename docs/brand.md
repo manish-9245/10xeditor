@@ -98,6 +98,18 @@ component and the stylesheet.
 Dex and the artwork in `assets/dex-*.webp` are project assets of
 10xeditor, distributed under the project's Apache-2.0 licence like the rest
 of the repository (see `LICENSE`). Forks may keep Dex with attribution;
-please don't use Dex to imply endorsement of a different product. If you
-contribute new Dex art, state its provenance in the PR (tool/source and
-licence) — same rule as every other asset in the repo.
+please don't use Dex to imply endorsement of a different product.
+
+**Provenance record (current artwork).** Creator: the 10xeditor project
+(maintainer-commissioned for this repository, 2026-12-31). Tool/source:
+AI image generation (`image_gen`) — two generated originals, the
+character sheet (`assets/dex-character-sheet.webp`, 1408×1760) and the
+app icon (`assets/dex-icon.webp`, 1600×1600); the six square poses
+(`dex-wave/director/colour/photo/music/celebrate.webp`, 512×512) are
+crops of that sheet, mirrored web-optimised in `apps/studio/public/dex/`.
+Upstream licence: none — no third-party stock, fonts, logos or other
+upstream artwork is incorporated, so there is no upstream licence to
+preserve; the project distributes the artwork under Apache-2.0 as above.
+If you contribute new Dex art, extend this record in the same PR
+(creator, tool/source, upstream licence) — same rule as every other
+asset in the repo (see [licensing.md](licensing.md)).
