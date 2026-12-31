@@ -16,7 +16,9 @@ export default function CommandPalette() {
     { id: 'start', label: 'Go to start', hint: '00:00', run: () => s.seek(0) },
     { id: 'cc', label: `${s.captionsOn ? 'Hide' : 'Show'} captions`, hint: 'CC overlay', run: () => s.set({ captionsOn: !s.captionsOn }) },
     { id: 'safe', label: `${s.safeAreas ? 'Hide' : 'Show'} safe areas`, hint: '9:16 guides', run: () => s.set({ safeAreas: !s.safeAreas }) },
-    { id: 'export', label: 'Export locally', hint: 'Renders on your machine', run: () => s.showToast('Export queued locally (demo)') },
+    { id: 'export', label: 'Export / render panel', hint: 'Daemon first, demo fallback', run: () => { s.setMode('video'); s.showToast('Render panel below the timeline') } },
+    ...(['16:9', '9:16', '1:1', '4:5'] as const).map((a) => ({ id: `aspect-${a}`, label: `Reframe preview to ${a}`, hint: 'Aspect variant', run: () => s.set({ aspect: a }) })),
+    { id: 'clean', label: 'Remove fillers & silences', hint: 'Transcript cleanup', run: () => { const n = s.removeTranscript('all'); s.showToast(n ? `Removed ${n} cuts — timeline ripple-trimmed` : 'Transcript already clean') } },
     ...PACKS.map((p) => ({ id: `pack-${p.id}`, label: `Apply pack · ${p.name}`, hint: p.category, run: () => { s.setMode(p.mode); s.applyPack(p.id, p.name) } })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
   ], [s.playing, s.captionsOn, s.safeAreas])

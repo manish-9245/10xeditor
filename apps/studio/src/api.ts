@@ -53,3 +53,24 @@ export async function probeDaemon(): Promise<DaemonState> {
     return { online: false, label: 'Demo mode · daemon offline (127.0.0.1:4317)', providers: MOCK_PROVIDERS }
   }
 }
+
+export interface RenderRequest { label: string; format: string; aspect: string; captions: boolean; captionStyle: string }
+export interface RenderResult { ok: boolean; via: 'daemon' | 'demo'; detail: string; jobId?: string }
+
+/** POST /render to the daemon; never throws — offline falls back to a
+ *  clearly-labelled local demo simulation in the UI. */
+export async function requestRender(payload: RenderRequest): Promise<RenderResult> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 1400)
+  try {
+    const res = await fetch(`${DAEMON_URL}/render`, {
+      method: 'POST', signal: ctrl.signal,
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+    })
+    if (!res.ok) throw new Error(String(res.status))
+    const data = (await res.json().catch(() => ({}))) as { id?: string; jobId?: string }
+    return { ok: true, via: 'daemon', jobId: data.jobId ?? data.id, detail: 'Queued on daemon · 127.0.0.1:4317' }
+  } catch {
+    return { ok: false, via: 'demo', detail: 'Daemon offline — simulating render locally (demo, no file written)' }
+  } finally { clearTimeout(timer) }
+}

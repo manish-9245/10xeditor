@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react'
+import DexSvg from './DexSvg'
 
 /**
  * Dex — the 10xeditor mascot. A lime (#d4ff3a) + violet aperture/play-button
@@ -13,7 +14,7 @@ import { useEffect, useState, type CSSProperties } from 'react'
  * disabled under prefers-reduced-motion (see styles.css) and when
  * `animated={false}`.
  */
-export type DexPose = 'wave' | 'director' | 'colour' | 'photo' | 'music' | 'celebrate' | 'icon'
+export type DexPose = 'wave' | 'director' | 'colour' | 'photo' | 'music' | 'celebrate' | 'thinking' | 'icon'
 export type DexState = 'idle' | 'loading' | 'success' | 'error' | 'empty'
 
 export interface DexProps {
@@ -34,6 +35,7 @@ const POSE_SRC: Record<DexPose, string> = {
   photo: '/dex/photo.webp',
   music: '/dex/music.webp',
   celebrate: '/dex/celebrate.webp',
+  thinking: '/dex/director.webp',
   icon: '/dex-icon.webp',
 }
 
@@ -44,13 +46,14 @@ const POSE_ALT: Record<DexPose, string> = {
   photo: 'Dex taking a photo with a camera',
   music: 'Dex DJing on turntables',
   celebrate: 'Dex celebrating with confetti',
+  thinking: 'Dex thinking up an edit plan',
   icon: 'Dex, the 10xeditor mascot',
 }
 
 /** Pose implied by a state when the caller doesn't pick one. */
 const STATE_POSE: Record<DexState, DexPose> = {
   idle: 'wave',
-  loading: 'director',
+  loading: 'thinking',
   success: 'celebrate',
   error: 'icon',
   empty: 'wave',
@@ -77,6 +80,7 @@ export default function Dex({ pose, size = 64, state = 'idle', animated = true, 
   const effectivePose = pose ?? STATE_POSE[state]
   const celebrate = effectivePose === 'celebrate' || state === 'success'
   const style = { '--dex-size': `${size}px`, width: size, height: size } as CSSProperties
+  const [imgFailed, setImgFailed] = useState(false)
 
   return (
     <span
@@ -86,16 +90,18 @@ export default function Dex({ pose, size = 64, state = 'idle', animated = true, 
       aria-label={label}
       aria-hidden={label ? undefined : true}
     >
-      <img
-        className="dex-img"
-        src={POSE_SRC[effectivePose]}
-        alt={label ?? ''}
-        width={size}
-        height={size}
-        loading={size > 96 ? 'eager' : 'lazy'}
-        draggable={false}
-        onError={(e) => { const img = e.currentTarget; if (!img.src.endsWith('/dex-icon.webp')) img.src = '/dex-icon.webp' }}
-      />
+      {imgFailed
+        ? <DexSvg pose={effectivePose} size={size} animated={motion} />
+        : <img
+            className="dex-img"
+            src={POSE_SRC[effectivePose]}
+            alt={label ?? ''}
+            width={size}
+            height={size}
+            loading={size > 96 ? 'eager' : 'lazy'}
+            draggable={false}
+            onError={() => setImgFailed(true)}
+          />}
       {motion && effectivePose === 'colour' && <span className="dex-wheel" aria-hidden />}
       {motion && effectivePose === 'music' && (
         <span className="dex-notes" aria-hidden><i>♪</i><i>♫</i><i>♪</i></span>
