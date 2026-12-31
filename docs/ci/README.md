@@ -32,6 +32,8 @@ git push
   (root + `packages/director`), the root test suite plus director/packs-SDK
   tests, and CLI/launcher smoke tests.
 - **studio**: `npm ci && npm run build` in `apps/studio` (its own lockfile).
+- **dco** (pull requests): every commit must carry a `Signed-off-by:` line
+  (`git commit -s`); see `docs/licensing.md`.
 
 Once the workflow is live, this folder can be deleted; keep `docs/ci/` only
 as the staging area for future workflow changes that need the same paste

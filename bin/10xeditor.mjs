@@ -15,7 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const MIN_NODE = [22, 6];
+const MIN_NODE = [22, 18];
 
 const HELP = `10xeditor — local-first AI media studio (no API key required)
 
