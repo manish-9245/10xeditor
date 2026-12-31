@@ -1,0 +1,19 @@
+{
+  "id": "{{id}}",
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "kind": "recipe",
+  "description": "Describe the edit this recipe performs, in one sentence a creator understands.",
+  "author": "{{author}}",
+  "license": "MIT",
+  "tags": ["recipe"],
+  "requires": ["asr", "director"],
+  "payload": {
+    "steps": [
+      { "id": "transcribe", "title": "Transcribe with word timings", "action": "asr.transcribe", "params": { "wordTimings": true } },
+      { "id": "cut-silence", "title": "Remove silences longer than 400ms", "action": "timeline.removeSilence", "params": { "minSilenceMs": 400, "padMs": 90 } },
+      { "id": "captions", "title": "Add word-timed captions", "action": "captions.generate", "params": { "stylePack": "karaoke-captions" } },
+      { "id": "loudness", "title": "Normalise loudness to -14 LUFS", "action": "audio.normalizeLoudness", "params": { "targetLufs": -14 } }
+    ]
+  }
+}

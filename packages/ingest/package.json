@@ -1,0 +1,1 @@
+{"description":"Reference/media ingest for 10xeditor: secure URL download, yt-dlp adapter, clone-a-reel reference analysis, provenance. Zero dependencies.","exports":{".":"./src/index.ts"},"name":"@10xeditor/ingest","private":true,"scripts":{"test":"node --test test/*.test.ts"},"type":"module","version":"0.1.0"}

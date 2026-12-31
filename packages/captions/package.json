@@ -1,0 +1,1 @@
+{"description":"Captions for 10xeditor: SRT/WebVTT, word timing, karaoke presets, transcript cutting, talking-head cleanup and a whisper.cpp adapter.","exports":{".":"./src/index.ts"},"name":"@10xeditor/captions","private":true,"scripts":{"test":"node --test test/*.test.ts"},"type":"module","version":"0.1.0"}

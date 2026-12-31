@@ -1,0 +1,1 @@
+{"dependencies":{"@10xeditor/core-ir":"*"},"description":"Pure pixel pipeline, presets, batch processing and ffmpeg adapter for 10xeditor photo editing. Zero dependencies.","exports":{".":"./src/index.ts"},"name":"@10xeditor/photo","private":true,"scripts":{"test":"node --test test/*.test.ts"},"type":"module","version":"0.1.0"}

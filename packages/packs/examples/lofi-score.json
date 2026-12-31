@@ -1,0 +1,18 @@
+{
+  "id": "lofi-score",
+  "name": "Lo-fi Score",
+  "version": "1.0.0",
+  "kind": "genre",
+  "description": "Dusty lo-fi hip-hop bed for vlogs and study cuts: Rhodes chords, vinyl crackle, swung drums.",
+  "author": "10xeditor",
+  "license": "MIT",
+  "tags": ["lofi", "background-score"],
+  "requires": ["music"],
+  "payload": {
+    "bpm": { "min": 70, "max": 90, "default": 82 },
+    "key": "F major",
+    "mood": ["warm", "nostalgic", "calm"],
+    "instruments": ["rhodes", "vinyl-crackle", "boom-bap-drums", "upright-bass"],
+    "chordProgression": ["Fmaj7", "Em7", "Dm7", "Cmaj7"]
+  }
+}

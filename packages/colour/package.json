@@ -1,0 +1,1 @@
+{"description":"Colour for 10xeditor: grade nodes, curves, HSL qualifiers, .cube LUTs, grade matching, scopes, OCIO-ready config and ffmpeg filter export.","exports":{".":"./src/index.ts"},"name":"@10xeditor/colour","private":true,"scripts":{"test":"node --test test/*.test.ts"},"type":"module","version":"0.1.0"}

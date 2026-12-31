@@ -1,0 +1,7 @@
+{
+  "sample": "sample/input.mp4",
+  "expect": {
+    "qcErrorCodes": [],
+    "notes": "Replace with a consented/licence-clear sample and the QC codes that must NOT appear after running this pack. Pack CI runs QC on the sample output."
+  }
+}

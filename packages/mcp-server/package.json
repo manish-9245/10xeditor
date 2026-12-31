@@ -1,0 +1,13 @@
+{
+  "name": "@10xeditor/mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP stdio server exposing 10xeditor semantic editing tools to coding tools.",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "bin": { "10xeditor-mcp": "./src/server.ts" },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test test/*.test.ts"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "id": "{{id}}",
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "kind": "grade",
+  "description": "Describe this look: what footage it flatters and what mood it creates. Original look only.",
+  "author": "{{author}}",
+  "license": "MIT",
+  "tags": ["grade"],
+  "payload": {
+    "grade": {
+      "id": "grade_{{id}}",
+      "name": "{{name}}",
+      "cdl": { "slope": [1.0, 1.0, 1.0], "offset": [0.0, 0.0, 0.0], "power": [1.0, 1.0, 1.0], "saturation": 1.0 },
+      "wheels": { "lift": [0.0, 0.0, 0.0], "gamma": [1.0, 1.0, 1.0], "gain": [1.0, 1.0, 1.0] },
+      "temperature": 0,
+      "tint": 0
+    }
+  }
+}

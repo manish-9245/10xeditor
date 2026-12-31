@@ -1,0 +1,9 @@
+{
+  "name": "@10xeditor/core-ir",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Typed IRs (timeline, photo, music, colour) and the append-only op-log for 10xeditor.",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "test": "node --test test/*.test.ts" }
+}

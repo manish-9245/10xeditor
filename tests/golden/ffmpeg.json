@@ -1,0 +1,95 @@
+{
+  "meta": {
+    "case": "ffmpeg",
+    "schemaVersion": 1,
+    "inputs": "lavfi color=0x336699 64x48@10 0.5s; testsrc2 64x48@10 0.5s; testsrc2+sine440 encoded mpeg4/aac mp4, ffprobe metadata",
+    "notes": "No byte hash: encoder output varies by ffmpeg build. Pixel statistics and probe metadata with tolerances instead. ffmpeg version is deliberately not recorded (it would churn the golden)."
+  },
+  "tolerances": {
+    "solid.meanRgb.*": 3,
+    "solid.stdRgb.*": 1,
+    "solid.perFrameMeanLuma.*": 3,
+    "testsrc.meanRgb.*": 3,
+    "testsrc.stdRgb.*": 5,
+    "testsrc.perFrameMeanLuma.*": 3,
+    "encoded.durationSec": 0.12,
+    "encoded.streams.*.durationSec": 0.12,
+    "encoded.streams.*.nbFrames": 1,
+    "encoded.sizeKiB": 4
+  },
+  "data": {
+    "solid": {
+      "width": 64,
+      "height": 48,
+      "fps": 10,
+      "frames": 5,
+      "meanRgb": [
+        49,
+        100,
+        151
+      ],
+      "stdRgb": [
+        0,
+        0,
+        0
+      ],
+      "perFrameMeanLuma": [
+        92.84,
+        92.84,
+        92.84,
+        92.84,
+        92.84
+      ]
+    },
+    "testsrc": {
+      "width": 64,
+      "height": 48,
+      "fps": 10,
+      "frames": 5,
+      "meanRgb": [
+        77.813,
+        59.629,
+        54.872
+      ],
+      "stdRgb": [
+        96.145,
+        81.334,
+        81.746
+      ],
+      "perFrameMeanLuma": [
+        63.105,
+        63.132,
+        63.166,
+        63.175,
+        63.181
+      ]
+    },
+    "encoded": {
+      "formatName": "mov,mp4,m4a,3gp,3g2,mj2",
+      "durationSec": 0.5,
+      "sizeKiB": 7.6,
+      "streams": [
+        {
+          "codecType": "video",
+          "codecName": "mpeg4",
+          "width": 64,
+          "height": 48,
+          "sampleRate": null,
+          "channels": null,
+          "nbFrames": 5,
+          "durationSec": 0.5
+        },
+        {
+          "codecType": "audio",
+          "codecName": "aac",
+          "width": null,
+          "height": null,
+          "sampleRate": 22050,
+          "channels": 1,
+          "nbFrames": 12,
+          "durationSec": 0.5
+        }
+      ]
+    }
+  }
+}

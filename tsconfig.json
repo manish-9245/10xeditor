@@ -1,0 +1,32 @@
+{
+  "extends": "./tsconfig.base.json",
+  "include": [
+    "packages/core-ir/src",
+    "packages/core-ir/test",
+    "packages/providers/src",
+    "packages/providers/test",
+    "packages/packs/src",
+    "packages/packs/test",
+    "packages/mcp-server/src",
+    "packages/mcp-server/test",
+    "packages/engine/src",
+    "packages/engine/test",
+    "packages/captions/src",
+    "packages/captions/test",
+    "packages/colour/src",
+    "packages/colour/test",
+    "packages/music/src",
+    "packages/music/test",
+    "packages/photo/src",
+    "packages/photo/test",
+    "packages/director/src",
+    "packages/director/test",
+    "packages/craft/src",
+    "packages/craft/test",
+    "apps/daemon/src",
+    "apps/daemon/test",
+    "packages/ingest/src",
+    "packages/ingest/test",
+    "tests/integration"
+  ]
+}

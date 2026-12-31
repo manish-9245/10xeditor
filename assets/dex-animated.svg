@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Dex, the 10xeditor mascot, bobbing and waving</title>
+  <desc id="desc">Animated Dex: a lime and violet aperture and play-button creature with headphones, a film-strip scarf, a spinning colour-wheel cheek and a glowing playhead tail. Motion stops when reduced motion is preferred.</desc>
+  <defs>
+    <linearGradient id="body-anim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d4ff3a"/><stop offset=".55" stop-color="#7ee787"/><stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="belly-anim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffbe6"/><stop offset="1" stop-color="#e9e4ff"/>
+    </linearGradient>
+    <linearGradient id="word-anim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#d4ff3a"/><stop offset=".55" stop-color="#22d3ee"/><stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+    <linearGradient id="rule-anim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#d4ff3a"/><stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <radialGradient id="glowL-anim" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#d4ff3a" stop-opacity=".28"/><stop offset="1" stop-color="#d4ff3a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowV-anim" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#7c3aed" stop-opacity=".45"/><stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots-anim" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.6" fill="#8b5cf6" opacity=".22"/>
+    </pattern>
+  </defs>
+  <style>
+    .bob { animation: bob 2.6s ease-in-out infinite; }
+    .eyes { animation: blink 4.4s ease-in-out infinite; }
+    .wheel { animation: spin 7s linear infinite; }
+    .arm { animation: wave 2.6s ease-in-out infinite; }
+    .note { animation: floaty 3.2s ease-in-out infinite; }
+    .note2 { animation: floaty 3.2s ease-in-out -1.6s infinite; }
+    @keyframes bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+    @keyframes blink { 0%,92%,100% { transform: scaleY(1); } 95% { transform: scaleY(.08); } }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes wave { 0%,100% { transform: rotate(0deg); } 50% { transform: rotate(-14deg); } }
+    @keyframes floaty { 0%,100% { transform: translateY(0); opacity:.95; } 50% { transform: translateY(-12px); opacity:.65; } }
+    @media (prefers-reduced-motion: reduce) {
+      .bob, .eyes, .wheel, .arm, .note, .note2 { animation: none; }
+    }
+  </style>
+  <rect width="512" height="512" rx="72" fill="#08080f"/>
+  <rect width="512" height="512" rx="72" fill="url(#dots-anim)"/>
+  <ellipse cx="256" cy="250" rx="240" ry="220" fill="url(#glowV-anim)"/>
+  <ellipse cx="150" cy="150" rx="180" ry="150" fill="url(#glowL-anim)"/>
+  <text class="note" x="404" y="128" font-family="Geist, Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="44" font-weight="800" fill="#d4ff3a">♪</text>
+  <text class="note2" x="58" y="108" font-family="Geist, Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="36" font-weight="800" fill="#c4b5fd">♫</text>
+  <g transform="translate(76,76) scale(3)">
+  <g class="bob">
+    <path d="M96 92 q18 6 15 -14" fill="none" stroke="#d4ff3a" stroke-width="4" stroke-linecap="round"/>
+    <path d="M103 68 l11 9 -13 4 z" fill="#d4ff3a"/>
+    <path d="M28 52 a34 34 0 0 1 64 0" fill="none" stroke="#2a2150" stroke-width="7" stroke-linecap="round"/>
+    <rect x="17" y="47" width="15" height="25" rx="7.5" fill="#7c3aed" stroke="#241a4d" stroke-width="2"/>
+    <rect x="88" y="47" width="15" height="25" rx="7.5" fill="#7c3aed" stroke="#241a4d" stroke-width="2"/>
+    <circle cx="24.5" cy="59.5" r="4" fill="#d4ff3a"/><circle cx="95.5" cy="59.5" r="4" fill="#d4ff3a"/>
+    <g class="arm" style="transform-origin:94px 62px">
+      <path d="M94 62 q16 -6 18 -21" fill="none" stroke="#241a4d" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="113" cy="39" r="6.5" fill="#d4ff3a" stroke="#241a4d" stroke-width="2.4"/>
+    </g>
+    <circle cx="60" cy="62" r="38" fill="url(#body-anim)" stroke="#241a4d" stroke-width="3"/>
+    <g stroke="#241a4d" stroke-width="2.4" opacity=".5" fill="none">
+      <path d="M60 24 L74 48 M93 44 L70 56 M93 82 L68 72 M60 100 L46 76 M27 82 L50 68 M27 44 L52 52"/>
+    </g>
+    <ellipse cx="60" cy="77" rx="22" ry="18" fill="url(#belly-anim)" opacity=".94"/>
+    <g class="eyes" style="transform-origin:60px 56px">
+      <circle cx="47" cy="56" r="6.5" fill="#ffffff"/><circle cx="73" cy="56" r="6.5" fill="#ffffff"/>
+      <circle cx="48" cy="57" r="3.4" fill="#1b1438"/><circle cx="74" cy="57" r="3.4" fill="#1b1438"/>
+      <circle cx="49.4" cy="55.4" r="1.2" fill="#ffffff"/><circle cx="75.4" cy="55.4" r="1.2" fill="#ffffff"/>
+    </g>
+    <path d="M54 66 l15 7.5 -15 7.5 z" fill="#241a4d" stroke="#d4ff3a" stroke-width="1.6" stroke-linejoin="round"/>
+    <g class="wheel" style="transform-origin:86px 72px">
+      <circle cx="86" cy="72" r="8.5" fill="#ffffff" stroke="#241a4d" stroke-width="2"/>
+      <path d="M86 63.5 a8.5 8.5 0 0 1 7.4 4.3 L86 72 z" fill="#ec4899"/>
+      <path d="M93.4 67.8 a8.5 8.5 0 0 1 -2.1 9.6 L86 72 z" fill="#f59e0b"/>
+      <path d="M91.3 77.4 a8.5 8.5 0 0 1 -10.6 0 L86 72 z" fill="#22d3ee"/>
+      <path d="M80.7 77.4 a8.5 8.5 0 0 1 -2.1-9.6 L86 72 z" fill="#7c3aed"/>
+    </g>
+    <circle cx="34" cy="72" r="5" fill="#f9a8d4" opacity=".85"/>
+    <path d="M33 93 q27 13 54 0 l-3 11 q-24 10 -48 0 z" fill="#241a4d"/>
+    <g fill="#d4ff3a"><rect x="41" y="97" width="7" height="5" rx="1"/><rect x="53" y="99" width="7" height="5" rx="1"/><rect x="65" y="99" width="7" height="5" rx="1"/><rect x="77" y="97" width="7" height="5" rx="1"/></g>
+  </g></g>
+  <!-- SMIL fallback motion for renderers without CSS-in-SVG support -->
+  <circle cx="256" cy="452" r="7" fill="#d4ff3a">
+    <animate attributeName="opacity" values="1;.25;1" dur="2.6s" repeatCount="indefinite"/>
+  </circle>
+  <text x="256" y="492" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" letter-spacing="3" fill="#c9c6e4">10xeditor · meet dex</text>
+</svg>

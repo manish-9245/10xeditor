@@ -1,0 +1,9 @@
+{
+  "name": "@10xeditor/providers",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI brain detection and capability routing: coding tools, local models, optional API keys.",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "test": "node --test test/*.test.ts" }
+}

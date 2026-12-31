@@ -1,0 +1,1 @@
+{"description":"Human-craft rules as code for 10xeditor: taste presets, restraint budgets, Murch cut scoring, J/L planning, caption/colour/photo/music QC and the export QC gate.","exports":{".":"./src/index.ts"},"name":"@10xeditor/craft","private":true,"scripts":{"test":"node --test test/*.test.ts"},"type":"module","version":"0.1.0"}

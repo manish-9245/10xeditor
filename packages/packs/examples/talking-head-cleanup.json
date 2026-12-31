@@ -1,0 +1,21 @@
+{
+  "id": "talking-head-cleanup",
+  "name": "Talking Head Cleanup",
+  "version": "1.0.0",
+  "kind": "recipe",
+  "description": "Turn a raw talking-head take into a tight, captioned cut: transcribe, cut silences and filler, punch in on emphasis, add captions.",
+  "author": "10xeditor",
+  "license": "MIT",
+  "tags": ["talking-head", "youtube", "cleanup"],
+  "requires": ["asr", "director"],
+  "payload": {
+    "steps": [
+      { "id": "transcribe", "title": "Transcribe with word timings", "action": "asr.transcribe", "params": { "wordTimings": true } },
+      { "id": "cut-silence", "title": "Remove silences longer than 400ms", "action": "timeline.removeSilence", "params": { "minSilenceMs": 400, "padMs": 80 } },
+      { "id": "cut-filler", "title": "Remove filler words (um, uh, like)", "action": "timeline.removeFillerWords", "params": { "words": ["um", "uh", "like"] } },
+      { "id": "punch-in", "title": "Punch in 115% on emphasised phrases", "action": "timeline.punchIn", "params": { "scale": 1.15 } },
+      { "id": "captions", "title": "Add word-timed captions", "action": "captions.generate", "params": { "stylePack": "karaoke-captions" } },
+      { "id": "loudness", "title": "Normalise loudness to -14 LUFS", "action": "audio.normalizeLoudness", "params": { "targetLufs": -14 } }
+    ]
+  }
+}
