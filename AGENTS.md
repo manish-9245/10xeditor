@@ -1,7 +1,7 @@
 # Working on 10xeditor (for coding agents and contributors)
 
 10xeditor lets Claude Code edit video in Kdenlive and make music in GarageBand through two MCP servers, plus two skills. It is **local-first and personal-use**
-(PolyForm Noncommercial: contributions are welcome under that license). Read the issue you were given, then this file.
+(Apache-2.0: contributions are welcome under that license). Read the issue you were given, then this file.
 
 ## Layout
 | Path | What |
@@ -31,7 +31,7 @@ export KDENLIVE_PRO_ROOT=$PWD/.scratch/projects TENX_HOME=$PWD/.scratch/tenx   #
 4. **No secrets, no personal paths, no competitor names** in code, docs, issues or the site. Scan before you push:
    `grep -rIlE "AIza[0-9A-Za-z_-]{30}|/Users/[a-z]+" . --exclude-dir=.git` must print nothing.
 5. **Keep counts honest.** If you add or remove a tool, update the tool count in `README.md`, `llms.txt`, `site/llms.txt`, `site/llms-full.txt` and `site/index.html` (grep for the old number), and add the tool to `skills/kdenlive-pro/SKILL.md`.
-6. **Do not edit** `site/10xeditor-kit.tar.gz` or `site/kit.sha256` (the maintainer rebuilds and deploys the site), and do not change `LICENSE`.
+6. **Do not edit** `site/10xeditor-kit.tar.gz` or `site/kit.sha256` (the maintainer rebuilds and deploys the site). Do not change `LICENSE` without maintainer approval.
 7. One focused PR per issue, small commits, no unrelated reformatting.
 
 ## PR checklist
