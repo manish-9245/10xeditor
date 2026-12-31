@@ -1,7 +1,7 @@
 # 10xeditor design system — Liquid Glass, pro-editor discipline
 
 <!-- dex-doc-header -->
-<p><img src="../assets/dex-animated-colour.svg" alt="Dex holding colour wheels" width="72" /></p>
+<p><img src="../assets/dex-animated-colour.svg" width="48" height="46" style="max-width:100%;height:auto" alt="Dex holding colour wheels" /></p>
 
 > **Purpose:** Liquid Glass control layer over matte judgement surfaces: tokens, motion, accessibility, performance budgets.
 >
@@ -122,6 +122,6 @@ Everything else uses **regular** glass (more frosting, legible text).
 ---
 
 <!-- dex-doc-footer -->
-<p><img src="../assets/dex-animated-celebrate.svg" alt="Dex celebrating" width="48" /></p>
+<p><img src="../assets/dex-animated-celebrate.svg" width="48" height="48" style="max-width:100%;height:auto" alt="Dex celebrating" /></p>
 
 10xeditor is open source under [Apache-2.0](../LICENSE) — preserve copyright/licence notices and any `NOTICE` file contents on redistribution; third-party media and components keep their own terms ([licensing](licensing.md)). Contributions welcome: [CONTRIBUTING](../CONTRIBUTING.md) · [Docs index](README.md) · [Project README](../README.md). Your agent does the edit — you approve every diff.

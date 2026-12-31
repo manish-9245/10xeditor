@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="10xeditor logo — a rounded play triangle extending into an x, lime to violet on a dark squircle" width="160" />
+  <img src="assets/logo.svg" alt="10xeditor logo — a rounded play triangle extending into an x, lime to violet on a dark squircle" width="96" height="96" style="max-width:100%;height:auto" />
 </p>
 
 <p align="center">
-  <img src="assets/dex-hero.svg" alt="Animated Dex, a lime-and-violet aperture and play-button mascot wearing headphones and a film-strip scarf, bobbing, blinking and waving on a transparent background" width="300" />
+  <img src="assets/dex-hero.svg" alt="Animated Dex, a lime-and-violet aperture and play-button mascot wearing headphones and a film-strip scarf, bobbing, blinking and waving on a transparent background" width="720" height="203" style="max-width:100%;height:auto" />
 </p>
 
 <h1 align="center">10xeditor — the open-source, local-first AI media studio</h1>
@@ -15,11 +15,11 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-d4ff3a?style=flat-square&amp;labelColor=08080f" alt="Licence: Apache-2.0" /></a>
-  <img src="https://img.shields.io/badge/local--first-no%20account%2C%20no%20key-7c3aed?style=flat-square&amp;labelColor=08080f" alt="Local-first: no account, no key required" />
-  <img src="https://img.shields.io/badge/MCP-coding--agent%20ready-22d3ee?style=flat-square&amp;labelColor=08080f" alt="MCP: coding-agent ready" />
-  <img src="https://img.shields.io/badge/node-%E2%89%A522.18-ec4899?style=flat-square&amp;labelColor=08080f" alt="Node 22.18 or newer" />
-  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/packs-welcome-f59e0b?style=flat-square&amp;labelColor=08080f" alt="Pack contributions welcome" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-d4ff3a?style=flat-square&amp;labelColor=08080f" alt="Licence: Apache-2.0" height="20" style="max-width:100%;height:20px" /></a>
+  <img src="https://img.shields.io/badge/local--first-no%20account%2C%20no%20key-7c3aed?style=flat-square&amp;labelColor=08080f" alt="Local-first: no account, no key required" height="20" style="max-width:100%;height:20px" />
+  <img src="https://img.shields.io/badge/MCP-coding--agent%20ready-22d3ee?style=flat-square&amp;labelColor=08080f" alt="MCP: coding-agent ready" height="20" style="max-width:100%;height:20px" />
+  <img src="https://img.shields.io/badge/node-%E2%89%A522.18-ec4899?style=flat-square&amp;labelColor=08080f" alt="Node 22.18 or newer" height="20" style="max-width:100%;height:20px" />
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/packs-welcome-f59e0b?style=flat-square&amp;labelColor=08080f" alt="Pack contributions welcome" height="20" style="max-width:100%;height:20px" /></a>
 </p>
 
 <p align="center">
@@ -100,16 +100,16 @@ diff. Brand guidelines, palette and provenance: [docs/brand.md](docs/brand.md).
 
 | Wave | Director (Video) | Colour | Photo | Music | Celebrate |
 |:---:|:---:|:---:|:---:|:---:|:---:|
-| <img src="assets/dex-wave.webp" alt="Dex waving hello" width="130" /> | <img src="assets/dex-director.webp" alt="Dex holding a clapperboard, directing the edit" width="130" /> | <img src="assets/dex-colour.webp" alt="Dex holding colour wheels" width="130" /> | <img src="assets/dex-photo.webp" alt="Dex taking a photo" width="130" /> | <img src="assets/dex-music.webp" alt="Dex DJing with headphones" width="130" /> | <img src="assets/dex-celebrate.webp" alt="Dex celebrating an export" width="130" /> |
+| <img src="assets/dex-wave.webp" width="120" height="109" style="width:120px;height:120px;object-fit:contain;max-width:100%" alt="Dex waving hello" /> | <img src="assets/dex-director.webp" width="120" height="112" style="width:120px;height:120px;object-fit:contain;max-width:100%" alt="Dex holding a clapperboard, directing the edit" /> | <img src="assets/dex-colour.webp" width="120" height="114" style="width:120px;height:120px;object-fit:contain;max-width:100%" alt="Dex holding colour wheels" /> | <img src="assets/dex-photo.webp" width="120" height="122" style="width:120px;height:120px;object-fit:contain;max-width:100%" alt="Dex taking a photo" /> | <img src="assets/dex-music.webp" width="120" height="120" style="width:120px;height:120px;object-fit:contain;max-width:100%" alt="Dex DJing with headphones" /> | <img src="assets/dex-celebrate.webp" width="120" height="120" style="width:120px;height:120px;object-fit:contain;max-width:100%" alt="Dex celebrating an export" /> |
 | Onboarding, empty states | Video studio, planning | Colour studio, grades | Photo studio, cull/batch | Music studio, remix | Export success, milestones |
 
 <p align="center">
-  <img src="assets/logo.svg" alt="10xeditor logo — a rounded play triangle extending into an x, lime to violet on a dark squircle" width="160" />
+  <img src="assets/logo.svg" alt="10xeditor logo — a rounded play triangle extending into an x, lime to violet on a dark squircle" width="96" height="96" style="max-width:100%;height:auto" />
 </p>
 
 <p align="center">
-  <img src="assets/dex-hero.svg" alt="Animated Dex bobbing, blinking and waving, with a spinning colour-wheel cheek" width="220" />
-  <img src="assets/dex-character-sheet.webp" alt="Dex character sheet: waving, directing with a clapperboard, holding colour wheels, taking a photo, DJing, and celebrating" width="420" />
+  <img src="assets/dex-hero.svg" alt="Animated Dex bobbing, blinking and waving, with a spinning colour-wheel cheek" width="720" height="203" style="max-width:100%;height:auto" /><br />
+  <img src="assets/dex-character-sheet.webp" alt="Dex character sheet: waving, directing with a clapperboard, holding colour wheels, taking a photo, DJing, and celebrating" width="720" height="900" style="max-width:100%;height:auto" />
 </p>
 
 The six poses above are **animated transparent cutouts**
@@ -369,6 +369,6 @@ silently. Details: [docs/licensing.md](docs/licensing.md).
 ---
 
 <p align="center">
-  <img src="assets/dex-celebrate.webp" alt="Dex celebrating" width="72" /><br />
+  <img src="assets/dex-celebrate.webp" alt="Dex celebrating" width="64" height="64" style="max-width:100%;height:auto" /><br />
   <sub>Built in the open. Your agent does the edit — you approve every diff.</sub>
 </p>
