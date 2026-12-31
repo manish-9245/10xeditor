@@ -4,7 +4,9 @@ The Director loop: **plan → ops → diff → approve → QC**. No API key requ
 
 ```ts
 import { Director } from "./src/index.ts"; // @10xeditor/director once wired
+import { createProject } from "../core-ir/src/index.ts";
 
+const project = createProject("Talking head"); // or load an existing Project
 const director = new Director(); // builtin rule-based brain
 const plan = await director.plan(
   "Clean up this talking head, add captions, teal grade, 9:16 variant, lofi score",
@@ -20,8 +22,8 @@ const { project: edited, qc } = director.approve(plan, project, { acknowledgeFla
   invalid plans are reported with the failing step/op, never applied.
 - **Builtin brain** — deterministic rules over prompt keywords + project
   state. Real ops for silence/filler cuts (from word timings, all tracks
-  re-timed), word-timed captions, punch-ins, colour grades, reframe variant
-  effect tracks, and a generated MIDI music score. Steps it cannot honestly
+  re-timed), word-timed captions, punch-ins, colour grades, reframe focal
+  keyframes on picture clips, and a generated MIDI music score. Steps it cannot honestly
   do (transcription, loudness rendering) are deferred with the capability
   they need — never fake ops.
 - **Provider brains** — `discoverBrains()` reuses `@10xeditor/providers`
@@ -37,7 +39,7 @@ const { project: edited, qc } = director.approve(plan, project, { acknowledgeFla
 - **Human craft** — taste presets (`natural` default, `retention`,
   `cinematic`, `podcast`), restraint budgets (cuts/punch-ins per minute,
   pause floor 250ms natural / 120ms retention, filler-density preservation
-  in long-form), J/L-cut audio markers at joins, skin-protection saturation
+  in long-form), J/L-cut audio offsets at joins, skin-protection saturation
   caps, caption CPS target 17 / hard gate 20, loudness -14 social / -16
   podcast with -1 dBTP ceiling. Low-confidence/taste steps (grade, music,
   reframe, over-budget cleanup) are diff-flagged in `plan.diff.flaggedSteps`
