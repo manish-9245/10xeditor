@@ -26,6 +26,7 @@
     "apps/daemon/src",
     "apps/daemon/test",
     "packages/ingest/src",
-    "packages/ingest/test"
+    "packages/ingest/test",
+    "tests/integration"
   ]
 }

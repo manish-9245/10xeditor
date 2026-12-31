@@ -82,11 +82,15 @@ export async function handleIngestRoute(
     if (path === "/ingest/url") {
       const rights = rightsOf(body);
       const sourceUrl = String(body.url ?? "");
-      const kind = classifyLinkReference(sourceUrl);
-      const ext = extname(new URL(sourceUrl).pathname) || ".bin";
-      const dest = join(destDir, `ingest-${Date.now().toString(36)}${ext}`);
-      const { assertRightsAssertion } = await import("../../../packages/ingest/src/index.ts");
+      // Rights gate first, then URL validation: a malformed URL must be a
+      // coded 400, not a bare TypeError from `new URL` surfacing as 500.
+      const { assertRightsAssertion, validatePublicHttpsUrl } =
+        await import("../../../packages/ingest/src/index.ts");
       assertRightsAssertion(rights);
+      const parsed = validatePublicHttpsUrl(sourceUrl);
+      const kind = classifyLinkReference(sourceUrl);
+      const ext = extname(parsed.pathname) || ".bin";
+      const dest = join(destDir, `ingest-${Date.now().toString(36)}${ext}`);
       const dl = await downloadUrl(sourceUrl, dest, { verify: async (part) => { await probe(part); } });
       const p = await probe(dl.path);
       const asset: ProvenancedAsset = {
@@ -150,11 +154,29 @@ export async function handleIngestRoute(
     return true;
   } catch (e) {
     if (e instanceof IngestError) {
-      const status = e.code === "ytdlp_missing" ? 501 : e.code === "body_too_large" ? 413 : 400;
+      const status = e.code === "ytdlp_missing" || e.code === "ffmpeg_missing" ? 501
+        : e.code === "body_too_large" ? 413
+        : e.code === "file_not_found" || e.code === "asset_not_found" ? 404
+        : 400;
       send(req, res, status, { error: { code: e.code, message: e.message } });
       return true;
     }
-    send(req, res, 500, { error: { code: "internal_error", message: e instanceof Error ? e.message : "ingest failed" } });
+    // Engine errors carry stable codes too (e.g. file_not_found from probe
+    // inside reference/extract-audio): map the client-error ones instead
+    // of masking them as 500s.
+    const code = (e as { code?: unknown })?.code;
+    if (typeof code === "string" && e instanceof Error) {
+      const status = code === "file_not_found" || code === "asset_not_found" ? 404
+        : code === "ffmpeg_missing" ? 503
+        : code.startsWith("invalid_") || code === "path_not_allowed" ? 400
+        : undefined;
+      if (status !== undefined) {
+        send(req, res, status, { error: { code, message: e.message } });
+        return true;
+      }
+    }
+    console.error("ingest error:", e);
+    send(req, res, 500, { error: { code: "internal_error", message: "unexpected ingest error" } });
     return true;
   }
 }

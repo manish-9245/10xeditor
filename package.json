@@ -9,12 +9,16 @@
     "packages/*"
   ],
   "engines": {
-    "node": ">=22.6"
+    "node": ">=22.18"
   },
   "scripts": {
     "daemon": "node apps/daemon/src/index.ts",
     "mcp": "node packages/mcp-server/src/server.ts",
-    "test": "node --test packages/core-ir/test/*.test.ts packages/providers/test/*.test.ts packages/packs/test/*.test.ts packages/mcp-server/test/*.test.ts packages/engine/test/*.test.ts packages/captions/test/*.test.ts packages/colour/test/*.test.ts packages/music/test/*.test.ts packages/photo/test/*.test.ts packages/director/test/*.test.ts packages/craft/test/*.test.ts apps/daemon/test/*.test.ts",
+    "test": "node --test packages/core-ir/test/*.test.ts packages/providers/test/*.test.ts packages/packs/test/*.test.ts packages/mcp-server/test/*.test.ts packages/engine/test/*.test.ts packages/captions/test/*.test.ts packages/colour/test/*.test.ts packages/music/test/*.test.ts packages/photo/test/*.test.ts packages/director/test/*.test.ts packages/craft/test/*.test.ts packages/ingest/test/*.test.ts apps/daemon/test/*.test.ts",
+    "test:integration": "node --test tests/integration/*.test.ts",
+    "test:all": "npm test && npm run test:integration",
+    "test:report": "node scripts/test-report.mjs",
+    "test:goldens:update": "node scripts/update-goldens.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "node bin/10xeditor.mjs"
   },
