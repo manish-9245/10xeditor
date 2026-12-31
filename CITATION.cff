@@ -6,7 +6,7 @@ authors:
   - name: "Manish (manish-9245)"
 repository-code: "https://github.com/manish-9245/10xeditor"
 url: "https://10xeditor.buildwithmanish.com"
-license: PolyForm-Noncommercial-1.0.0
+license: Apache-2.0
 version: 1.0.0
 date-released: "2026-12-14"
 keywords: [claude-code, mcp, kdenlive, garageband, video-editing, motion-graphics, music-production, agent-skills]

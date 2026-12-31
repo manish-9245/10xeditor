@@ -33,8 +33,10 @@ export KDENLIVE_PRO_ROOT=$PWD/.scratch/projects TENX_HOME=$PWD/.scratch/tenx   #
 5. **Keep counts honest.** If you add or remove a tool, update the tool count in `README.md`, `llms.txt`, `site/llms.txt`, `site/llms-full.txt` and `site/index.html` (grep for the old number), and add the tool to `skills/kdenlive-pro/SKILL.md`.
 6. **Do not edit** `site/10xeditor-kit.tar.gz` or `site/kit.sha256` (the maintainer rebuilds and deploys the site). Do not change `LICENSE` without maintainer approval.
 7. One focused PR per issue, small commits, no unrelated reformatting.
+8. **DCO sign-off on every commit** (`git commit -s`); inbound = outbound under Apache-2.0, no CLA. See `docs/licensing.md`.
 
 ## PR checklist
+- [ ] commits signed off (`git commit -s`, DCO)
 - [ ] tool loads; new test passes
 - [ ] SKILL.md updated; counts updated if tools changed
 - [ ] secrets / competitor-name scan clean

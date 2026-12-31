@@ -63,7 +63,7 @@ llms.txt         machine-readable summary for AI assistants
 ```
 
 ## FAQ
-**Is it free?** Yes — open source under Apache-2.0. Commercial use allowed, no watermark, no credits.
+**Is it free?** Yes — open source under Apache-2.0. Commercial use allowed, no watermark and no in-app credit requirement. Third-party components and media keep their own licence/notice requirements (Apache-2.0 notices must be preserved on redistribution, and downloaded assets' licences are logged in `credits.json`); see [docs/licensing.md](docs/licensing.md).
 
 **Do I need API keys?** No. YouTube search and Klipy use optional free keys: `10x key NAME=value`.
 
