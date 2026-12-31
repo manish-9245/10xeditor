@@ -1,0 +1,17 @@
+{
+  "name": "@10xeditor/daemon",
+  "version": "0.1.0",
+  "private": true,
+  "description": "10xeditor local daemon: projects, ops, providers, packs and jobs on 127.0.0.1.",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "start": "node src/index.ts",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@10xeditor/core-ir": "*",
+    "@10xeditor/packs": "*",
+    "@10xeditor/providers": "*"
+  }
+}

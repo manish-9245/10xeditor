@@ -1,9 +1,7 @@
+node_modules/
 .DS_Store
-__pycache__/
-*.pyc
-.wrangler/
-site/10xeditor-kit.tar.gz
-site/kit.sha256
-site/wrangler.jsonc
-__pycache__/
-*.pyc
+.tenx-data/
+*.log
+.env
+.env.*
+!.env.example
