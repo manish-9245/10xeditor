@@ -1,5 +1,13 @@
 # Roadmap
 
+<!-- dex-doc-header -->
+<p><img src="../assets/dex-celebrate.webp" alt="Dex celebrating an export" width="72" /></p>
+
+> **Purpose:** Milestones M0–M3, their gates, and what is explicitly not now.
+>
+> [← Docs index](README.md) · [Project README](../README.md)
+
+
 One hero workflow first, studios second, launch claims only for shipped
 features. Milestones map to the foundation issue set (01–22).
 
@@ -37,18 +45,27 @@ without a shipped, reproducible feature.
 ## Later (explicitly not now)
 Tauri desktop packaging, collaboration (CRDT over op-log), generative
 video/voice cloning (consent + provenance first), hosted sync/render
-(open-core), paid pack marketplace, Resolve/Premiere panels, mobile.
+(open-core), paid pack marketplace, panels for other NLEs, mobile.
 
 ## Migration note (existing work)
 Base: `manish-9245/10xeditor` main `c6ad862`. Open PRs #24/#26/#29–#32 and
 issues #33–#40 (local fixes implemented/tested, not yet pushed; #35 blocked
 on GitHub App `workflows` permission) are dispositioned in issue 22 —
 keep / port / close with successor link, maintainer sign-off before closing.
-Prototype recipes/skills port to packs; Kdenlive/MLT becomes an export
-backend; GarageBand an optional sidecar. Nothing is silently abandoned.
+Prototype recipes/skills port to packs; the existing editor backend
+becomes an export backend; the existing music app an optional sidecar.
+Nothing is silently abandoned. (Names and per-item disposition:
+`docs/migration.md`.)
 
 ## Kill / pivot criteria
 Activation <15% after demo+install fixes → narrow to one recipe as a
 standalone tool. No external packs by M2 gate → packs are a feature, not a
 flywheel; cut marketplace ambitions. QC can't pass talking-head reliably →
 delay launch; quality is the brand.
+
+---
+
+<!-- dex-doc-footer -->
+<p><img src="../assets/dex-celebrate.webp" alt="Dex celebrating" width="48" /></p>
+
+10xeditor is open source under [Apache-2.0](../LICENSE) — preserve copyright/licence notices and any `NOTICE` file contents on redistribution; third-party media and components keep their own terms ([licensing](licensing.md)). Contributions welcome: [CONTRIBUTING](../CONTRIBUTING.md) · [Docs index](README.md) · [Project README](../README.md). Your agent does the edit — you approve every diff.

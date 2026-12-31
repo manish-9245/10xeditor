@@ -1,5 +1,13 @@
 # Music theory & remixing in 10xeditor
 
+<!-- dex-doc-header -->
+<p><img src="../assets/dex-music.webp" alt="Dex DJing with headphones" width="72" /></p>
+
+> **Purpose:** Modes, groove, harmony and remix compatibility: how the music studio composes like a human.
+>
+> [← Docs index](README.md) · [Project README](../README.md)
+
+
 How `packages/music` composes and remixes like a human, and the research behind
 it. Principle, as everywhere in 10xeditor: **restraint is the tell** — loops
 that don't over-resolve, grooves that are systematic rather than random, and
@@ -62,7 +70,7 @@ Swing is stored MPC-style (50 = straight, 58–62 = boom-bap/house shuffle,
 (`jazzSwingPct`: ~72% slow → ~52% fast). `GROOVE_PROFILES` gives per-lane
 swing/offset/jitter for lofi (snare +13 ms laid back, hats −6 ms), hip-hop,
 trap (straight, half-time, hat rolls), house (kick/bass square, hats swung),
-pop, cinematic, jazz, folk, funk and measured-Dilla (early snare, late
+pop, cinematic, jazz, folk, funk and a measured laid-back producer style (early snare, late
 kick/bass). `humaniseNotes` applies systematic offsets first, then seeded
 Gaussian jitter clamped per lane; beat-1 kicks stay anchored. Enable with
 `generateMusic({ groove: true })`.
@@ -118,36 +126,43 @@ their build has it and the licence fits).
 
 ## Sources
 
-Modes/scales: Ongoma scales & modes manual; Musical Modes Explained
-(mowjera.com); Piano.org scale and progression references. Progressions:
-F8 Sounds progression library; BeatKey genre progressions; Motifkit/Flat lofi
-progressions; Candy Beach / ChordCreate house progressions; Armon.ai trap,
-film-harmony and electronic-forms lessons; Night Owl trap progressions;
-Music-Scale jazz progressions; Bouncy Audio jazz changes. Voice leading:
-TutorialsCenter harmony/voice-leading; CC Music Theory principles of motion.
-Function/cadences/borrowing/secondary dominants: GuitarTheory functional
-harmony; Yeban harmonic progression. Tension/non-chord tones: Tissimo
-resolution, consonance/dissonance, non-chord tones. Motif/contour: Maru
-melody & motifs; TutorialsCenter melodic contour. Groove/swing: Pitch
-Detectors and Shuffle Drummer swing guides; Gazillion Industries MPC history;
-Armon.ai shuffle/swing, funk and bebop lessons; Motifkit MIDI humanization;
-GetRhythmm humanisation offsets; Bouncy Audio swing/hip-hop drums; Sonic
-Secrets human drums, funk and trap rolls; ItsHipHopMusic off-grid lofi;
-MusicProductionWiki lofi; Soda Music / SONAA / Myloops tech-house groove;
-Pulsia trap hats; Lucky Strike Dilla measurements; Friberg & Sundström swing
-ratios via Bouncy Audio / Drey Andersson. Arrangement: Goldwire song
-structure; Taxonomy DJ and GetSongLine EDM structure; Fine Increments
-loop-to-song; DJ Jeff Desantis DJ-friendly intro; Club Ready extended mix.
-Score-to-picture: Steelman Audio hit points/tempo maps; Infinite Creation
-tempo maps; Composer Culture click tracks; Titan Score trailer structure.
-Harmonic mixing/remix: Greengo Music and Track2Master Camelot guides;
-BeatVault/UncleStudio harmonic mixing; SongDuet and VocalMarket mashup
-guides; Ora DJ beatmatching; EDM/remix structure guides (GetSongLine,
-CyberDJ). Stretch/pitch: Rubber Band project (licence); FFmpeg atempo/
-rubberband filter docs and measured comparisons (dev.to ffmpeg key-change,
-Neko Note pitch-shift). Stems/licences: Demucs (adefossez) and model-licence
-surveys; Mel-Band RoFormer (audiojs). Chopping: Gazillion Industries,
-AudioSaw, Sampler.meiji sample-chopping guides. Sidechain: Bykhani sidechain
-techniques; Sample Agency bass sidechain; Groove Computer sidechain
-settings. Mastering: Spotify loudness normalisation (official); Obra and
-MasteringDesk LUFS guides; Track2Master/RoEx streaming mastering.
+Practitioner and reference material surveyed for this package, by topic
+(brand/site names genericised; the techniques, not the sources, are what
+the code implements):
+
+- Modes/scales and scale/chord references: published scales-and-modes
+  manuals and music-theory reference sites.
+- Progressions: sample-library and chord-tool progression libraries,
+  genre progression guides (lofi, jazz changes, house, trap, film
+  harmony and electronic forms).
+- Voice leading: harmony/voice-leading tutorials and open music-theory
+  course material. Function/cadences/borrowing/secondary dominants:
+  functional-harmony guides and borrowed-chord references.
+- Tension/non-chord tones: resolution, consonance/dissonance and
+  non-chord-tone references.
+- Motif/contour: melody and motif-development guides, melodic-contour
+  references.
+- Groove/swing: swing guides, drum-machine swing history, shuffle and
+  hip-hop drum programming, MIDI humanisation references, human-drum
+  performance studies, lofi production guides, tech-house groove
+  references, trap-hat programming, published measurements of a named
+  producer's laid-back swing, and swing-ratio measurements.
+- Arrangement: song-structure references, DJ and electronic-dance
+  structure guides, loop-to-song and intro-design references.
+- Score-to-picture: hit-point/tempo-map and trailer-structure guides.
+- Harmonic mixing/remix: Camelot-wheel and harmonic-mixing guides,
+  mashup guides, DJ beatmatching references, electronic-dance remix
+  structure guides.
+- Stretch/pitch: the Rubber Band project (licence) and FFmpeg
+  atempo/rubberband filter documentation with measured comparisons.
+- Stems/licences: Demucs and model-licence surveys; Mel-Band RoFormer.
+- Chopping: sample-chopping guides. Sidechain: sidechain technique and
+  settings references. Mastering: major streaming-service loudness
+  normalisation guidance and LUFS/mastering references.
+
+---
+
+<!-- dex-doc-footer -->
+<p><img src="../assets/dex-celebrate.webp" alt="Dex celebrating" width="48" /></p>
+
+10xeditor is open source under [Apache-2.0](../LICENSE) — preserve copyright/licence notices and any `NOTICE` file contents on redistribution; third-party media and components keep their own terms ([licensing](licensing.md)). Contributions welcome: [CONTRIBUTING](../CONTRIBUTING.md) · [Docs index](README.md) · [Project README](../README.md). Your agent does the edit — you approve every diff.

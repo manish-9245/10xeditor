@@ -1,5 +1,13 @@
 # Migration — disposition of prior PRs and issues
 
+<!-- dex-doc-header -->
+<p><img src="../assets/dex-director.webp" alt="Dex holding a clapperboard, directing the edit" width="72" /></p>
+
+> **Purpose:** Disposition of prior PRs and issues: salvaged, superseded, or close candidates — nothing silently abandoned.
+>
+> [← Docs index](README.md) · [Project README](../README.md)
+
+
 The rebuild (monorepo: core-ir, providers, packs, director, daemon, studio,
 MCP server) replaces the prototype architecture, not the ideas in it. This
 doc records what happens to every open item from before the rebuild so
@@ -15,7 +23,8 @@ close with a successor link after maintainer sign-off).
 
 ## Open PRs (#24, #26, #29–#32)
 
-These PRs target the prototype codebase (Kdenlive/MLT + GarageBand sidecars).
+These PRs target the prototype codebase (an external desktop NLE/media
+framework plus consumer-DAW sidecars).
 None should merge as-is into the rebuild; all carry salvageable concepts or
 tests.
 
@@ -25,7 +34,7 @@ tests.
 | #26 | diarize / reframe | **Supersede + salvage** | Diarisation → ASR capability requirements in recipes/packs; reframe logic → reframe variant effect tracks + safe-area QC; speaker-switch timing rules → human-craft defaults | Captions/ASR; reframe/variants |
 | #29 | recipes fix | **Salvage, then close** | Recipe semantics → pack recipe format (`packages/packs`) + `Director.executeRecipe`; regression cases → director recipe tests | Packs SDK/registry; Director |
 | #30 | title styles / transitions | **Supersede + salvage** | Title styles → caption-style/title pack kinds; transition catalogue → effect-track keyframe conventions; style fixtures → pack templates | Packs; studio timeline |
-| #31 | sync_to_kdenlive | **Supersede** | Kdenlive/MLT becomes an *export backend* behind the IR, not the core; sync mapping notes → exporter design | Export/jobs; interop |
+| #31 | sync to external NLE | **Supersede** | The external NLE/framework becomes an *export backend* behind the IR, not the core; sync mapping notes → exporter design | Export/jobs; interop |
 | #32 | review follow-ups | **Salvage checklist, then close** | Each follow-up item triaged: fixed-in-rebuild (link commit), ported as test, or re-filed in #41–#63; nothing carried by reference to the old diff | Foundation hardening |
 
 ## Issues #33–#40 (fixes implemented locally, PRs not yet open)
@@ -71,3 +80,10 @@ must be re-read at closing time (not assumed from this doc):
    the first run is green — not before.
 5. Prototype branches (`fix/33-*` … `fix/40-*`) are kept until their salvage
    row is signed off, then deleted.
+
+---
+
+<!-- dex-doc-footer -->
+<p><img src="../assets/dex-celebrate.webp" alt="Dex celebrating" width="48" /></p>
+
+10xeditor is open source under [Apache-2.0](../LICENSE) — preserve copyright/licence notices and any `NOTICE` file contents on redistribution; third-party media and components keep their own terms ([licensing](licensing.md)). Contributions welcome: [CONTRIBUTING](../CONTRIBUTING.md) · [Docs index](README.md) · [Project README](../README.md). Your agent does the edit — you approve every diff.

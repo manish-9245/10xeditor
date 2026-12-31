@@ -1,5 +1,13 @@
 # Testing 10xeditor
 
+<!-- dex-doc-header -->
+<p><img src="../assets/dex-director.webp" alt="Dex holding a clapperboard, directing the edit" width="72" /></p>
+
+> **Purpose:** How this repo proves it works: unit, integration, goldens, and what to do when something goes red.
+>
+> [← Docs index](README.md) · [Project README](../README.md)
+
+
 How this repo proves it works, how to run every layer, and what to do when
 something goes red. The short version: **deterministic, generated fixtures;
 no retries hiding bugs; every failure leaves an artefact and a reproduction
@@ -579,3 +587,10 @@ matrix axis once ffmpeg-via-brew runtime is acceptable.
 - **Studio (`apps/studio`) has no unit tests**; component logic that
   matters should move into packages (where it gets unit tests) or wait
   for the Playwright layer.
+
+---
+
+<!-- dex-doc-footer -->
+<p><img src="../assets/dex-celebrate.webp" alt="Dex celebrating" width="48" /></p>
+
+10xeditor is open source under [Apache-2.0](../LICENSE) — preserve copyright/licence notices and any `NOTICE` file contents on redistribution; third-party media and components keep their own terms ([licensing](licensing.md)). Contributions welcome: [CONTRIBUTING](../CONTRIBUTING.md) · [Docs index](README.md) · [Project README](../README.md). Your agent does the edit — you approve every diff.
