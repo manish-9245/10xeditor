@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { CAPTIONS, DURATION } from '../data'
-import { fmtTime, useStudio } from '../store'
+import { fmtTime, gradeFilter, useStudio } from '../store'
+import { photoFilter } from './PhotoStudio'
 import Dex from './Dex'
 
 /** Canvas preview: animated synthetic scene (no network, no assets), grade
@@ -8,10 +9,7 @@ import Dex from './Dex'
  *  loop for a <video>/WebGPU surface when real media lands. */
 export default function Preview() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const { mode, playhead, playing, togglePlay, seek, captionsOn, safeAreas, grade, set, tick } = useStudio()
-  const stateRef = useRef({ playhead, mode, grade })
-  stateRef.current = { playhead, mode, grade }
-
+  const { mode, playhead, playing, togglePlay, seek, captionsOn, safeAreas, grade, set, tick, aspect, captionStyle, showBefore, photo, photoPreset, bpm, musicKey } = useStudio()
   // Playback clock
   useEffect(() => {
     if (!playing) return
@@ -67,7 +65,9 @@ export default function Preview() {
   }, [playhead, mode])
 
   const caption = CAPTIONS.find(([a, b]) => playhead >= a && playhead < b)?.[2]
-  const filter = `brightness(${1 + grade.exposure / 220}) contrast(${1 + grade.contrast / 180}) saturate(${1 + grade.saturation / 110}) sepia(${Math.max(0, grade.temperature) / 160}) hue-rotate(${-grade.temperature / 6}deg)`
+  const filter = mode === 'photo' ? photoFilter(photoPreset, photo) : gradeFilter(grade, showBefore)
+  const aspectCss = aspect.replace(':', ' / ')
+  const stageWidth = aspect === '9:16' ? 'min(400px,100%)' : aspect === '4:5' ? 'min(560px,100%)' : aspect === '1:1' ? 'min(620px,100%)' : '100%'
 
   return (
     <section className="preview-card" aria-label="Preview">
@@ -76,17 +76,17 @@ export default function Preview() {
         <span className="preview-tools">
           <button className={captionsOn ? 'on' : ''} onClick={() => set({ captionsOn: !captionsOn })}>CC</button>
           <button className={safeAreas ? 'on' : ''} onClick={() => set({ safeAreas: !safeAreas })}>Safe areas</button>
-          <span className="badge">1080p · local</span>
+          <span className="badge">{aspect} · 1080p · local</span>{showBefore && mode === 'colour' && <span className="badge before-badge">BEFORE</span>}
         </span>
       </div>
 
-      <div className="stage">
+      <div className="stage" style={{ aspectRatio: aspectCss, width: stageWidth, marginInline: 'auto' }}>
         <canvas ref={canvasRef} width={960} height={540} style={{ filter }} aria-label="Program monitor (synthetic demo scene)" />
         <div className="vignette" style={{ opacity: grade.vignette / 130 }} />
         {safeAreas && <><div className="safe safe-action" /><div className="safe safe-title" /><span className="safe-label">9:16 safe</span></>}
         {mode === 'video' && playhead < 3.6 && <div className="hook-title">I rebuilt it<br />in a weekend ✦</div>}
-        {mode === 'music' && <div className="hook-title small">A minor · 92 BPM · lo-fi</div>}
-        {captionsOn && caption && mode !== 'photo' && <div className="caption" key={caption}>{caption}</div>}
+        {mode === 'music' && <div className="hook-title small">{musicKey} · {bpm} BPM · lo-fi</div>}
+        {captionsOn && caption && mode !== 'photo' && <div className={`caption cs-${captionStyle}`} key={caption}>{caption}</div>}
         {!playing && (
           <div className="preview-dex">
             <Dex pose="director" size={44} state="empty" label="Dex the director, ready when you are" />
