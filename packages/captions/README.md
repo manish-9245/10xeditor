@@ -2,7 +2,8 @@
 
 Captions for 10xeditor. Pure logic, zero dependencies, erasable TypeScript
 (runs directly under Node type stripping). All times are milliseconds;
-word times are absolute timeline ms.
+cue/word input times are absolute timeline ms; words stored on caption
+clips are clip-relative.
 
 ## API
 
@@ -24,7 +25,9 @@ word times are absolute timeline ms.
   state, progress, colour and pop scale per word.
 - **Track builder** (`src/track.ts`) — `buildCaptionTrack({cues} | {words})`,
   `captionTrackFromCues/Words`, `captionTrackOps(track)` → core-ir
-  `timeline.addTrack` op.
+  `timeline.addTrack` op. Default track/clip ids are freshly allocated
+  (safe to add to a project that already has `track_captions`); clip word
+  times are clip-relative.
 - **Cleanup** (`src/cleanup.ts`) — `detectSilences(peaks, …)` from a waveform
   peaks array (threshold, min duration, speech padding, edge handling),
   `detectWordGapSilences`, `mergeRanges`, `subtractRanges`,
@@ -34,9 +37,10 @@ word times are absolute timeline ms.
   `detect()` / `transcribe(audioPath)`. Finds `whisper-cli` on PATH
   (or `WHISPER_CLI`) and a ggml model (`WHISPER_MODEL` or common dirs),
   spawns with an argument array (no shell), parses `-ojf` JSON tokens into
-  words (`parseWhisperJson`, `buildWhisperArgs` exported). Absence is
-  graceful: `{ available: false, reason, cues: [], words: [] }`, never a
-  throw. Spawn/fs are injectable for tests.
+  words (`parseWhisperJson`, `buildWhisperArgs` exported). Absence and a
+  non-zero whisper exit are graceful:
+  `{ available: false, reason, cues: [], words: [] }`. Only output
+  read/parse failures reject. Spawn/fs are injectable for tests.
 
 ## Cut-by-transcript op mapping
 
