@@ -23,6 +23,28 @@ test("coding tools are detected on PATH without a shell", async () => {
   assert.match(codex?.detail ?? "", /Not on PATH/);
 });
 
+test("opencode is detected as a director-only coding tool with setup hint", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tenx-bin-"));
+  const stub = join(dir, "opencode");
+  await writeFile(stub, "#!/bin/sh\nexit 0\n");
+  await chmod(stub, 0o755);
+  const providers = await detectCodingTools({ env: { PATH: dir } });
+  const opencode = providers.find((p) => p.id === "opencode");
+  assert.equal(opencode?.available, true);
+  assert.equal(opencode?.binaryPath, stub);
+  assert.equal(opencode?.name, "OpenCode");
+  assert.equal(opencode?.kind, "coding-tool");
+  // Vision is model-dependent in OpenCode, so it must not be advertised.
+  assert.deepEqual(opencode?.capabilities, ["director"]);
+  assert.match(opencode?.detail ?? "", /Vision depends on the model/);
+
+  const missing = (await detectCodingTools({ env: { PATH: "" } }))
+    .find((p) => p.id === "opencode");
+  assert.equal(missing?.available, false);
+  assert.match(missing?.detail ?? "", /opencode auth login/);
+  assert.match(missing?.detail ?? "", /opencode models/);
+});
+
 const fakeFetch: FetchFn = async (url) => {
   if (url.startsWith("http://127.0.0.1:11434")) {
     return { ok: true, status: 200, json: async () => ({ models: [{ name: "llama3.1" }, { name: "qwen2.5-vl" }] }) };

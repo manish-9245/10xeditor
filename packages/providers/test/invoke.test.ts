@@ -9,22 +9,24 @@ import {
   type InvokeFetchFn, type Provider,
 } from "../src/index.ts";
 
-async function fakeBinary(script: string): Promise<string> {
+async function fakeBinary(script: string, name = "claude"): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "tenx-fakebin-"));
-  const path = join(dir, "claude");
+  const path = join(dir, name);
   await writeFile(path, `#!/bin/sh\n${script}\n`);
   await chmod(path, 0o755);
   return path;
 }
 
-function codingTool(binaryPath: string): Provider {
+function codingTool(binaryPath: string, id = "claude-code", name = "Claude Code"): Provider {
   return {
-    id: "claude-code", name: "Claude Code", kind: "coding-tool",
+    id, name, kind: "coding-tool",
     capabilities: ["director"], available: true, detail: "fake",
     badges: { privacy: "cloud", cost: "subscription", latency: "medium" },
     binaryPath,
   };
 }
+
+const opencodeTool = (binaryPath: string) => codingTool(binaryPath, "opencode", "OpenCode");
 
 function apiProvider(id: string): Provider {
   return {
@@ -96,6 +98,116 @@ test("coding tool: timeout kills, output cap kills, non-zero exit is typed", asy
   await assert.rejects(
     () => invokeProvider(codingTool(silent), { prompt: "x" }, { timeoutMs: 10_000 }),
     (e: unknown) => e instanceof ProviderInvokeError && e.code === "invalid_response",
+  );
+});
+
+test("opencode argv: run + plan agent by default, model/agent overrides exact", () => {
+  assert.deepEqual(codingToolArgv("opencode", "cut it"),
+    ["run", "--agent", "plan", "cut it"]);
+  assert.deepEqual(
+    codingToolArgv("opencode", "cut it", { model: "anthropic/claude-sonnet-4-5" }),
+    ["run", "--agent", "plan", "--model", "anthropic/claude-sonnet-4-5", "cut it"]);
+  assert.deepEqual(
+    codingToolArgv("opencode", "cut it", { model: "openrouter/anthropic/claude-sonnet-4.5", agent: "build" }),
+    ["run", "--agent", "build", "--model", "openrouter/anthropic/claude-sonnet-4.5", "cut it"]);
+  // Prompt stays one argv element even when it looks like flags.
+  assert.deepEqual(codingToolArgv("opencode", "--model evil; rm -rf /"),
+    ["run", "--agent", "plan", "--model evil; rm -rf /"]);
+});
+
+test("opencode argv: flag-like / malformed model and agent are rejected", () => {
+  const invalid = (opts: { model?: string; agent?: string }) =>
+    assert.throws(
+      () => codingToolArgv("opencode", "x", opts),
+      (e: unknown) => e instanceof ProviderInvokeError && e.code === "invalid_request",
+      JSON.stringify(opts),
+    );
+  invalid({ model: "--help" });
+  invalid({ model: "-m" });
+  invalid({ model: "no-slash-model" });
+  invalid({ model: "provider/--flag" });
+  invalid({ model: "provider/model; rm -rf /" });
+  invalid({ model: "../etc/passwd" });
+  invalid({ model: "provider/model name" });
+  invalid({ agent: "--agent" });
+  invalid({ agent: "-plan" });
+  invalid({ agent: "plan build" });
+  invalid({ agent: "a/b" });
+});
+
+test("opencode invocation: env model/agent, request model wins, result model set", async () => {
+  const bin = await fakeBinary('echo "argv:$*"', "opencode");
+  const env = {
+    PATH: process.env.PATH, HOME: "/home/tester",
+    TENX_OPENCODE_MODEL: "openai/gpt-5.1-codex",
+    TENX_OPENCODE_AGENT: "build",
+  };
+  const fromEnv = await invokeProvider(opencodeTool(bin), { prompt: "plan the cut" },
+    { env, timeoutMs: 10_000 });
+  assert.equal(fromEnv.text,
+    "argv:run --agent build --model openai/gpt-5.1-codex plan the cut");
+  assert.equal(fromEnv.model, "openai/gpt-5.1-codex");
+  assert.equal(fromEnv.providerId, "opencode");
+
+  const fromReq = await invokeProvider(opencodeTool(bin),
+    { prompt: "plan the cut", model: "anthropic/claude-sonnet-4-5" },
+    { env, timeoutMs: 10_000 });
+  assert.match(fromReq.text, /--model anthropic\/claude-sonnet-4-5/);
+  assert.equal(fromReq.model, "anthropic/claude-sonnet-4-5");
+
+  // No model anywhere: no --model flag (OpenCode config decides), plan agent.
+  const bare = await invokeProvider(opencodeTool(bin), { prompt: "hi" },
+    { env: { PATH: process.env.PATH, HOME: "/home/tester" }, timeoutMs: 10_000 });
+  assert.equal(bare.text, "argv:run --agent plan hi");
+  assert.equal(bare.model, undefined);
+});
+
+test("opencode invocation: invalid model/agent rejected before spawning", async () => {
+  const bin = await fakeBinary('echo "should not run"', "opencode");
+  await assert.rejects(
+    () => invokeProvider(opencodeTool(bin), { prompt: "x", model: "--dangerously-skip-permissions" },
+      { env: { PATH: process.env.PATH }, timeoutMs: 10_000 }),
+    (e: unknown) => e instanceof ProviderInvokeError && e.code === "invalid_request",
+  );
+  await assert.rejects(
+    () => invokeProvider(opencodeTool(bin), { prompt: "x" },
+      { env: { PATH: process.env.PATH, TENX_OPENCODE_AGENT: "--format" }, timeoutMs: 10_000 }),
+    (e: unknown) => e instanceof ProviderInvokeError && e.code === "invalid_request",
+  );
+});
+
+test("opencode invocation: OPENCODE_ config passes, secrets never do", async () => {
+  const bin = await fakeBinary(
+    'echo "config:${OPENCODE_CONFIG:-absent}"; echo "ockey:${OPENCODE_API_KEY:-absent}"; ' +
+    'echo "antkey:${ANTHROPIC_API_KEY:-absent}"; echo "tenx:${TENX_OPENCODE_MODEL:-absent}"',
+    "opencode",
+  );
+  const result = await invokeProvider(opencodeTool(bin), { prompt: "hi" }, {
+    env: {
+      PATH: process.env.PATH, HOME: "/home/tester",
+      OPENCODE_CONFIG: "/home/tester/opencode.json",
+      OPENCODE_API_KEY: "sk-opencode-secret",
+      ANTHROPIC_API_KEY: "sk-secret-value",
+      TENX_OPENCODE_MODEL: "anthropic/claude-sonnet-4-5",
+    },
+    timeoutMs: 10_000,
+  });
+  assert.match(result.text, /config:\/home\/tester\/opencode\.json/);
+  assert.match(result.text, /ockey:absent/, "secret-looking OPENCODE_ keys must be scrubbed");
+  assert.match(result.text, /antkey:absent/);
+  assert.match(result.text, /tenx:absent/, "TENX_ overrides configure argv, not the child env");
+});
+
+test("opencode invocation: timeout and output cap inherited", async () => {
+  const hang = await fakeBinary("sleep 30", "opencode");
+  await assert.rejects(
+    () => invokeProvider(opencodeTool(hang), { prompt: "x" }, { timeoutMs: 300 }),
+    (e: unknown) => e instanceof ProviderInvokeError && e.code === "timeout",
+  );
+  const spew = await fakeBinary("while true; do echo 0123456789abcdef; done", "opencode");
+  await assert.rejects(
+    () => invokeProvider(opencodeTool(spew), { prompt: "x" }, { timeoutMs: 10_000, maxOutputBytes: 4096 }),
+    (e: unknown) => e instanceof ProviderInvokeError && e.code === "output_too_large",
   );
 });
 

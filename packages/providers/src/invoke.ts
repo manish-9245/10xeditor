@@ -55,7 +55,8 @@ export interface InvokeResult {
 export type InvokeErrorCode =
   | "unavailable" | "unsupported" | "missing_key" | "not_loopback"
   | "no_model" | "timeout" | "output_too_large" | "exit_nonzero"
-  | "http_error" | "invalid_response" | "spawn_failed" | "no_provider";
+  | "http_error" | "invalid_response" | "spawn_failed" | "no_provider"
+  | "invalid_request";
 
 export class ProviderInvokeError extends Error {
   code: InvokeErrorCode;
@@ -119,7 +120,10 @@ const ENV_ALLOWLIST = new Set([
   "TMPDIR", "SHELL", "SystemRoot", "windir", "APPDATA", "LOCALAPPDATA",
   "USERPROFILE", "ProgramFiles", "ProgramData", "COMSPEC", "PATHEXT",
 ]);
-const ENV_ALLOW_PREFIXES = ["CLAUDE_", "CODEX_", "CURSOR_", "GEMINI_", "XDG_", "LC_"];
+// OPENCODE_ carries config (OPENCODE_CONFIG, OPENCODE_CONFIG_DIR, …);
+// secret-looking keys under any prefix (e.g. OPENCODE_API_KEY) are still
+// dropped by SECRET_KEY_RE above, which is checked first.
+const ENV_ALLOW_PREFIXES = ["CLAUDE_", "CODEX_", "CURSOR_", "GEMINI_", "OPENCODE_", "XDG_", "LC_"];
 
 /**
  * Environment for a coding-tool child: allowlisted basics (PATH/HOME so
@@ -142,17 +146,70 @@ export function scrubEnv(
   return out;
 }
 
+export interface CodingToolArgvOptions {
+  /** Model override. OpenCode: `provider/model` (see `opencode models`). */
+  model?: string;
+  /** Agent override. OpenCode: built-in `plan`/`build` or a custom agent. */
+  agent?: string;
+}
+
+/**
+ * OpenCode model ids are `provider/model` (extra `/` segments allowed for
+ * routers like openrouter). Each segment must start alphanumeric, which
+ * rejects flag-like values (`--model`, `-m…`), paths (`../x`), whitespace
+ * and shell/argv punctuation before they can reach the child.
+ */
+const OPENCODE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._~+:-]*(\/[A-Za-z0-9][A-Za-z0-9._~+:-]*)+$/;
+const OPENCODE_AGENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** Default OpenCode agent: `plan` is read-only-ish, right for directing. */
+export const OPENCODE_DEFAULT_AGENT = "plan";
+
+function validateOpenCodeModel(model: string): string {
+  if (model.length > 200 || !OPENCODE_MODEL_RE.test(model)) {
+    throw new ProviderInvokeError(
+      "invalid_request",
+      `invalid OpenCode model "${model}": expected provider/model as listed by \`opencode models\``,
+      "opencode",
+    );
+  }
+  return model;
+}
+
+function validateOpenCodeAgent(agent: string): string {
+  if (agent.length > 64 || !OPENCODE_AGENT_RE.test(agent)) {
+    throw new ProviderInvokeError(
+      "invalid_request",
+      `invalid OpenCode agent "${agent}": expected an agent name like "plan" or "build"`,
+      "opencode",
+    );
+  }
+  return agent;
+}
+
 /**
  * Non-interactive argv per coding tool. The prompt is one argv element —
  * with shell:false it cannot be reinterpreted, however hostile its text.
  * Exported so tests (and curious users) can see exactly what would run.
+ * Options only affect tools that take them (OpenCode today); invalid
+ * model/agent values throw ProviderInvokeError("invalid_request").
  */
-export function codingToolArgv(providerId: string, prompt: string): string[] | null {
+export function codingToolArgv(
+  providerId: string, prompt: string, opts: CodingToolArgvOptions = {},
+): string[] | null {
   switch (providerId) {
     case "claude-code": return ["-p", prompt];
     case "codex": return ["exec", prompt];
     case "cursor": return ["-p", prompt];
     case "gemini-cli": return ["-p", prompt];
+    case "opencode": {
+      // https://opencode.ai/v1/docs/cli/ — `opencode run --agent <name>
+      // [--model provider/model] <message>`. No --format json: the
+      // Director wants the reply text, not the event stream.
+      const agent = validateOpenCodeAgent(opts.agent?.trim() || OPENCODE_DEFAULT_AGENT);
+      const model = opts.model?.trim() ? validateOpenCodeModel(opts.model.trim()) : undefined;
+      return ["run", "--agent", agent, ...(model ? ["--model", model] : []), prompt];
+    }
     default: return null;
   }
 }
@@ -233,7 +290,18 @@ async function invokeCodingTool(
     throw new ProviderInvokeError("unavailable", `${provider.name} has no detected binary. ${provider.detail}`, provider.id);
   }
   const prompt = req.system ? `${req.system}\n\n${req.prompt}` : req.prompt;
-  const args = codingToolArgv(provider.id, prompt);
+  // OpenCode model/agent: explicit request model wins, then
+  // TENX_OPENCODE_MODEL / TENX_OPENCODE_AGENT, then OpenCode's own config
+  // (no --model) and the read-only-ish `plan` agent. Values are validated
+  // in codingToolArgv; a flag-like value is rejected, never passed on.
+  const env = opts.env ?? process.env;
+  const model = provider.id === "opencode"
+    ? (req.model?.trim() || env.TENX_OPENCODE_MODEL?.trim() || undefined)
+    : undefined;
+  const agent = provider.id === "opencode"
+    ? (env.TENX_OPENCODE_AGENT?.trim() || undefined)
+    : undefined;
+  const args = codingToolArgv(provider.id, prompt, { model, agent });
   if (!args) {
     throw new ProviderInvokeError("unsupported", `no non-interactive invocation is known for coding tool "${provider.id}"`, provider.id);
   }
@@ -242,7 +310,7 @@ async function invokeCodingTool(
   try {
     const result = await runChild(provider.binaryPath, args, {
       cwd,
-      env: scrubEnv(opts.env ?? process.env, opts.extraEnv),
+      env: scrubEnv(env, opts.extraEnv),
       timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       maxOutputBytes: opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT,
     }).catch((e: unknown) => {
@@ -263,7 +331,7 @@ async function invokeCodingTool(
     }
     return {
       providerId: provider.id, providerName: provider.name, kind: provider.kind,
-      text, durationMs: Date.now() - started,
+      text, ...(model ? { model } : {}), durationMs: Date.now() - started,
     };
   } finally {
     if (ownSandbox) await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
