@@ -12,7 +12,7 @@ export const MODES: { id: StudioMode; label: string; icon: string; hint: string 
 /** Demo provider placeholders — replaced by daemon /providers when it is
  *  reachable. The mock: ids are never sent to the daemon as a brain. */
 export const MOCK_PROVIDERS: ProviderInfo[] = [
-  { id: 'mock:coding-tool', kind: 'coding-tool', label: 'Coding tool', detail: 'Claude Code / Codex / Cursor CLI on this machine', status: 'detected', statusLabel: 'Detected · demo data' },
+  { id: 'mock:coding-tool', kind: 'coding-tool', label: 'Coding tool', detail: 'Claude Code / Codex / Cursor / OpenCode CLI on this machine', status: 'detected', statusLabel: 'Detected · demo data' },
   { id: 'mock:api-key', kind: 'api-key', label: 'API key', detail: 'OpenAI / Anthropic / Gemini — optional, bring your own', status: 'not-configured', statusLabel: 'Not set · optional' },
   { id: 'mock:local-model', kind: 'local-model', label: 'Local model', detail: 'Ollama / LM Studio — fully offline, private', status: 'ready', statusLabel: 'Ready · demo data' },
 ]

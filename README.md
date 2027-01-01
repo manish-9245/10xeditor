@@ -165,7 +165,7 @@ Plus, across every studio:
 
 | Brain | What you need | Best for |
 |---|---|---|
-| **Your coding tool** | Your existing coding agent, connected over MCP | Directing with the agent you already use |
+| **Your coding tool** | Claude Code / Codex / Cursor / Gemini CLI / OpenCode, connected over MCP (or invoked by the daemon) | Directing with the agent you already use |
 | **API key (optional)** | Your own key; detection/routing today, invocation via daemon | Frontier-model judgment + vision QC (planned) |
 | **Local / builtin** | Nothing — rule-based Director; local transcription adapter when installed | Privacy, zero cost, aeroplane mode |
 

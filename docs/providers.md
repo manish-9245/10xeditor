@@ -23,8 +23,8 @@ or your agent send it — prompts, transcript excerpts, frames for vision
 QC — under that provider's terms.
 
 ## 1. Your existing coding tool (MCP) — shipped
-Claude Code, Codex, Cursor, or any MCP client drives 10xeditor through the
-local MCP server. The bundled server exposes exactly these 12 tools today:
+Claude Code, Codex, Cursor, Gemini CLI, OpenCode, or any MCP client drives
+10xeditor through the local MCP server. The bundled server exposes exactly these 12 tools today:
 `list_projects`, `create_project`, `get_project`, `apply_ops`, `undo`,
 `list_packs`, `list_providers`, `render`, `qc`, `analyse`, `preview`,
 `get_job`. Of those, `render`/`qc`/`analyse` queue **stub jobs** (real
@@ -39,6 +39,40 @@ path: a batch is validated atomically (an invalid batch changes nothing),
 then applied immediately, and the resulting diff is returned. Review the
 diff and use `undo` to revert the most recent op. (The Director's
 plan → diff → approve flow is a separate, daemon-side path.)
+
+### OpenCode
+
+[OpenCode](https://opencode.ai) works both ways: as an MCP client driving
+10xeditor, and as a Director brain the daemon invokes directly
+(`opencode run`, sandboxed cwd, scrubbed env, timeout + output cap — same
+treatment as every coding tool). Install it, run `opencode auth login`,
+and check `opencode models` for the `provider/model` ids you can use.
+
+MCP config — in a project `opencode.json` or
+`~/.config/opencode/opencode.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "10xeditor": {
+      "type": "local",
+      "command": ["node", "/path/to/10xeditor/packages/mcp-server/src/server.ts"],
+      "enabled": true
+    }
+  }
+}
+```
+
+Director invocation defaults to OpenCode's read-only-ish `plan` agent and
+whatever model your OpenCode config selects. Override per daemon
+environment: `TENX_OPENCODE_MODEL=provider/model` and
+`TENX_OPENCODE_AGENT=plan|build|<custom agent>` (an explicit model in the
+request wins over the env var). Model/agent values are validated —
+flag-like or malformed values are rejected, never passed through. Because
+OpenCode is model-agnostic, vision depends on the model you configure, so
+10xeditor advertises OpenCode as **director-only**; pick a vision-capable
+model in OpenCode if you want frame critique from it directly.
 
 ## 2. Optional API key — detection shipped, invocation planned
 Bring your own key for a frontier model (directing judgment, vision QC,
