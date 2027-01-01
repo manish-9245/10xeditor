@@ -31,6 +31,8 @@ interface CodingToolSpec {
   binaries: string[];
   capabilities: Capability[];
   setupHint: string;
+  /** Appended to the detail line whether or not the binary was found. */
+  detailNote?: string;
 }
 
 const CODING_TOOLS: CodingToolSpec[] = [
@@ -54,6 +56,17 @@ const CODING_TOOLS: CodingToolSpec[] = [
     capabilities: ["director", "vision"],
     setupHint: "Install the Gemini CLI and sign in; it drives 10xeditor over MCP.",
   },
+  {
+    // OpenCode is model-agnostic: whether the configured model can see
+    // frames depends on the user's opencode.json / `opencode auth login`
+    // choices, so vision is deliberately not advertised — director only.
+    id: "opencode", name: "OpenCode", binaries: ["opencode"],
+    capabilities: ["director"],
+    setupHint: "Install OpenCode (https://opencode.ai), run `opencode auth login`, " +
+      "and check `opencode models`; it drives 10xeditor over MCP or as the " +
+      "Director brain (`opencode run`, plan agent by default).",
+    detailNote: "Vision depends on the model you configure in OpenCode, so it is not advertised.",
+  },
 ];
 
 export async function detectCodingTools(opts: DetectOptions = {}): Promise<Provider[]> {
@@ -71,7 +84,8 @@ export async function detectCodingTools(opts: DetectOptions = {}): Promise<Provi
       kind: "coding-tool",
       capabilities: spec.capabilities,
       available: binaryPath !== null,
-      detail: binaryPath ? `Found at ${binaryPath}` : `Not on PATH. ${spec.setupHint}`,
+      detail: (binaryPath ? `Found at ${binaryPath}` : `Not on PATH. ${spec.setupHint}`) +
+        (spec.detailNote ? ` ${spec.detailNote}` : ""),
       badges: { privacy: "cloud", cost: "subscription", latency: "medium" },
       binaryPath: binaryPath ?? undefined,
     });

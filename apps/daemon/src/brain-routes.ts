@@ -123,7 +123,7 @@ function fail(req: IncomingMessage, res: ServerResponse, status: number, code: s
 function invokeErrorStatus(code: string): number {
   if (code === "unavailable" || code === "missing_key" || code === "no_model" || code === "no_provider") return 503;
   if (code === "timeout") return 504;
-  if (code === "unsupported" || code === "not_loopback") return 400;
+  if (code === "unsupported" || code === "not_loopback" || code === "invalid_request") return 400;
   return 502;
 }
 

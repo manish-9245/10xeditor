@@ -12,7 +12,7 @@
 photo editing, colour grading and music creation in one local web interface.
 The AI "brain" is the user's choice, and **no API key is ever required**:
 
-1. **An existing coding tool** (Claude Code, Codex, Cursor, Gemini CLI)
+1. **An existing coding tool** (Claude Code, Codex, Cursor, Gemini CLI, OpenCode)
    drives the editor through the MCP server in `packages/mcp-server`.
    The user already pays for / is signed into that tool; 10xeditor adds
    no account of its own.
